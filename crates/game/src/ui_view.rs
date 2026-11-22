@@ -299,6 +299,35 @@ impl Ui {
         dialog.place(assets, view, window)
     }
 
+    /// Where the bark bubble stands in a window of `window` pixels, as
+    /// shares of the window (left, top, right, bottom), while a bark shows
+    /// and its layout reads (as `bark_layer` places it).
+    pub fn bark_rect(&mut self, window: (f32, f32)) -> Option<[f32; 4]> {
+        let Ui {
+            assets, bark, vm, ..
+        } = self;
+        let said = vm.bark.as_ref()?;
+        let assets = assets.as_mut()?;
+        let bubble = bark
+            .get_or_insert_with(|| ui::screens::bark::Bubble::read(assets))
+            .as_ref()?;
+        let gui = ui::screens::bark::place(&bubble.gui, assets, bubble.source, said, window)?;
+        let (width, height) = gui.frame();
+        let (scale, [x, y]) = ui::draw::fill(window, (width as f32, height as f32));
+        let extents = gui.controls.iter().map(|control| control.extent);
+        let left = extents.clone().map(|e| e.left).min()?;
+        let top = extents.clone().map(|e| e.top).min()?;
+        let right = extents.clone().map(|e| e.left + e.width).max()?;
+        let bottom = extents.map(|e| e.top + e.height).max()?;
+        let share = |at: i32, offset: f32, side: f32| (offset + at as f32 * scale) / side.max(1.0);
+        Some([
+            share(left, x, window.0),
+            share(top, y, window.1),
+            share(right, x, window.0),
+            share(bottom, y, window.1),
+        ])
+    }
+
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's
     /// physical pixels (`ui::draw::Sizing::at`), for a layer drawn `scale`
     /// window pixels to each of its own pixels in a window of `window`

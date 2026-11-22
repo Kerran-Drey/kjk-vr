@@ -145,9 +145,45 @@ impl Piece {
 #[derive(Resource, Debug, Clone, Default)]
 pub struct VrPanel {
     pub pieces: Vec<Piece>,
+    /// The image the right controller points into (`VrPointer`): where its
+    /// ray meets a piece of it.
+    pub pointer_image: Option<Handle<Image>>,
     pub aspect: f32,
     pub focus: bool,
     pub shown: bool,
+}
+
+/// Where the right controller's ray meets the panel: the point in the
+/// pointer image (`VrPanel::pointer_image`, 0 to 1 from its top left) and
+/// how far from the controller (metres); none while it meets no piece of
+/// that image or the panel is hidden.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct VrPointer {
+    pub at: Option<Vec2>,
+    pub distance: Option<f32>,
+}
+
+/// Where a ray (`from`, `toward`, world space) meets a unit quad placed by
+/// `place` (its local x and y from -0.5 to 0.5, facing +z): the point on
+/// it (local x, y) and how far along the ray; none past its edges or
+/// behind the ray.
+pub fn meets(place: &GlobalTransform, from: Vec3, toward: Vec3) -> Option<(Vec2, f32)> {
+    let local = place.affine().inverse();
+    let start = local.transform_point3(from);
+    let way = local.transform_vector3(toward);
+    if way.z.abs() < 1e-6 {
+        return None;
+    }
+    let along = -start.z / way.z;
+    if along <= 0.0 {
+        return None;
+    }
+    let hit = start + way * along;
+    if hit.x.abs() > 0.5 || hit.y.abs() > 0.5 {
+        return None;
+    }
+    let distance = (place.transform_point(hit) - from).length();
+    Some((hit.truncate(), distance))
 }
 
 /// A quad's image and the material showing it, touched when the image
@@ -227,6 +263,7 @@ pub(crate) struct PanelPlugin;
 impl Plugin for PanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrPanel>()
+            .init_resource::<VrPointer>()
             .add_plugins(MaterialPlugin::<PanelMaterial>::default())
             .add_systems(
                 PostUpdate,
@@ -234,7 +271,8 @@ impl Plugin for PanelPlugin {
                     .chain()
                     .before(TransformSystems::Propagate)
                     .before(crate::FollowAnchor),
-            );
+            )
+            .add_systems(PostUpdate, point.after(TransformSystems::Propagate));
     }
 }
 
@@ -365,6 +403,44 @@ fn make(
         focused: false,
         placed: placed.1,
     });
+}
+
+/// Where the right controller points on the panel (`VrPointer`): the
+/// nearest piece of the pointer image its ray meets.
+fn point(
+    wanted: Res<VrPanel>,
+    aims: Query<(&GlobalTransform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
+    panels: Query<(&Panel, &InheritedVisibility)>,
+    quads: Query<&GlobalTransform>,
+    mut pointer: ResMut<VrPointer>,
+) {
+    let found = (|| {
+        let image = wanted.pointer_image.as_ref()?;
+        let (aim, _) = aims.iter().find(|(_, tracked)| tracked.0)?;
+        let (panel, shown) = panels.single().ok()?;
+        if !shown.get() {
+            return None;
+        }
+        let (from, toward) = (aim.translation(), aim.forward().as_vec3());
+        panel
+            .quads
+            .iter()
+            .filter(|quad| quad.piece.image == *image)
+            .filter_map(|quad| {
+                let (hit, distance) = meets(quads.get(quad.entity).ok()?, from, toward)?;
+                let uv = quad.piece.uv;
+                let at = uv.min + Vec2::new(hit.x + 0.5, 0.5 - hit.y) * uv.size();
+                Some((at, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    })();
+    let now = VrPointer {
+        at: found.map(|(at, _)| at),
+        distance: found.map(|(_, distance)| distance),
+    };
+    if pointer.at != now.at || pointer.distance != now.distance {
+        *pointer = now;
+    }
 }
 
 /// Touches the material of each quad whose image changed (resized, made
@@ -555,6 +631,24 @@ mod tests {
             ];
             assert!((uv[0] - want[0]).abs() < 1e-6 && (uv[1] - want[1]).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_ray_meets_a_quad_where_it_points() {
+        // A quad 2 m ahead (along -z), 1 m wide and 0.5 m tall.
+        let place = GlobalTransform::from(
+            Transform::from_xyz(0.0, 0.0, -2.0).with_scale(Vec3::new(1.0, 0.5, 1.0)),
+        );
+        let (hit, distance) = meets(&place, Vec3::ZERO, Vec3::NEG_Z).unwrap();
+        assert!(hit.abs().max_element() < 1e-6);
+        assert!((distance - 2.0).abs() < 1e-5);
+        // Up and right: a quarter of the way to its top right corner.
+        let toward = Vec3::new(0.25, 0.125, -2.0).normalize();
+        let (hit, _) = meets(&place, Vec3::ZERO, toward).unwrap();
+        assert!((hit - Vec2::new(0.25, 0.25)).abs().max_element() < 1e-5);
+        // Past its edge, and behind.
+        assert!(meets(&place, Vec3::ZERO, Vec3::new(1.0, 0.0, -1.0).normalize()).is_none());
+        assert!(meets(&place, Vec3::ZERO, Vec3::Z).is_none());
     }
 
     #[test]

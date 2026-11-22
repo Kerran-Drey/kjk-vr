@@ -23,6 +23,7 @@
 //! the game renders to its window as before; nothing here turns anything.
 
 mod controls;
+mod laser;
 mod panel;
 
 use bevy::app::PluginGroupBuilder;
@@ -31,8 +32,11 @@ use bevy_mod_openxr::{add_xr_plugins, reference_space::OxrReferenceSpacePlugin};
 use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::XrCamera;
-pub use controls::{ReadControllers, SnapHold, VirtualPad, VrSticks};
-pub use panel::{PANEL_LAYER, Piece, VrPanel};
+pub use controls::{
+    PointerClaim, ReadControllers, RightAim, SnapHold, Tracked, VirtualPad, VrSticks, VrTriggers,
+};
+pub use laser::VrLaser;
+pub use panel::{PANEL_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
@@ -134,7 +138,11 @@ impl Plugin for VrPlugin {
             .init_resource::<VrTuning>()
             .init_resource::<PlaySpace>()
             .init_resource::<HeadTurn>()
-            .add_plugins((controls::ControlsPlugin, panel::PanelPlugin))
+            .add_plugins((
+                controls::ControlsPlugin,
+                panel::PanelPlugin,
+                laser::LaserPlugin,
+            ))
             .add_systems(
                 PreUpdate,
                 turn.in_set(Turned).after(controls::ReadControllers),

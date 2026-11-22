@@ -31,6 +31,9 @@
 //! The eyes draw as the window's cameras do (`scene::encoded_view`: encoded
 //! values, no tonemapping), and see the panel's layer too.
 //!
+//! While a menu or a conversation is up, the right controller points and
+//! its trigger clicks (`point_and_click`).
+//!
 //! A bark's bubble stands at the top middle of the view, not over its
 //! speaker (`bubbles_in_place`); a conversation is laid out in one
 //! left-aligned column (`talk_in_a_column`).
@@ -70,6 +73,7 @@ impl Plugin for VrViewPlugin {
                     .after(vr::Turned),
             )
             .add_systems(Update, (dress_eyes, feed_panel))
+            .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(
                 Update,
                 (
@@ -133,25 +137,82 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
 /// `hud_scale` times as large about its middle (`settings`).
 /// Each image cut in the HUD's three columns, the outer two pushed out,
 /// all three scaled.
-fn hud_pieces(images: &[Handle<Image>], settings: &VrSettings) -> Vec<vr::Piece> {
+fn hud_pieces(
+    images: &[Handle<Image>],
+    settings: &VrSettings,
+    bubble: Option<Rect>,
+) -> Vec<vr::Piece> {
     let (edge, shift, scale) = (settings.hud_edge, settings.hud_shift, settings.hud_scale);
-    images
+    let columns = [
+        (Rect::new(0.0, 0.0, edge, 1.0), -shift),
+        (Rect::new(edge, 0.0, 1.0 - edge, 1.0), 0.0),
+        (Rect::new(1.0 - edge, 0.0, 1.0, 1.0), shift),
+    ];
+    let screens = images.last();
+    let mut pieces: Vec<vr::Piece> = images
         .iter()
         .flat_map(|image| {
-            [
-                (Rect::new(0.0, 0.0, edge, 1.0), -shift),
-                (Rect::new(edge, 0.0, 1.0 - edge, 1.0), 0.0),
-                (Rect::new(1.0 - edge, 0.0, 1.0, 1.0), shift),
-            ]
-            .map(|(uv, shift)| {
-                vr::Piece::part(image.clone(), uv, Vec2::new(shift, 0.0)).scaled(scale)
+            // The bubble is the screens' image's: its columns leave it out.
+            let hole = bubble.filter(|_| Some(image) == screens);
+            columns.iter().flat_map(move |(column, shift)| {
+                without(*column, hole)
+                    .into_iter()
+                    .map(move |part| column_piece(image, *column, *shift, scale, part))
             })
         })
-        .collect()
+        .collect();
+    // The bubble whole, where the middle column would draw it.
+    if let (Some(bubble), Some(screens)) = (bubble, screens) {
+        pieces.push(column_piece(screens, columns[1].0, 0.0, scale, bubble));
+    }
+    pieces
 }
 
+/// The part `part` of `column` as that column draws it: pushed `shift`
+/// across and scaled `scale` about the column's middle.
+fn column_piece(
+    image: &Handle<Image>,
+    column: Rect,
+    shift: f32,
+    scale: f32,
+    part: Rect,
+) -> vr::Piece {
+    let whole = vr::Piece::part(image.clone(), column, Vec2::new(shift, 0.0));
+    let off = (part.center() - column.center()) * Vec2::new(1.0, -1.0) * scale;
+    vr::Piece {
+        uv: part,
+        at: whole.at + off,
+        size: part.size() * scale,
+        ..whole
+    }
+}
+
+/// `whole` without `hole`: up to four parts (above, below, left and right
+/// of it), or `whole` itself where they do not meet.
+fn without(whole: Rect, hole: Option<Rect>) -> Vec<Rect> {
+    let Some(hole) = hole else {
+        return vec![whole];
+    };
+    let cut = whole.intersect(hole);
+    if cut.is_empty() {
+        return vec![whole];
+    }
+    [
+        Rect::new(whole.min.x, whole.min.y, whole.max.x, cut.min.y),
+        Rect::new(whole.min.x, cut.max.y, whole.max.x, whole.max.y),
+        Rect::new(whole.min.x, cut.min.y, cut.min.x, cut.max.y),
+        Rect::new(cut.max.x, cut.min.y, whole.max.x, cut.max.y),
+    ]
+    .into_iter()
+    .filter(|part| part.width() > 1e-4 && part.height() > 1e-4)
+    .collect()
+}
+
+/// How far round the bark bubble (share of the window) is kept whole with it.
+const BUBBLE_MARGIN: f32 = 0.006;
+
 /// How far (in the conversation's frame pixels) the text box reaches past
-/// the replies' left and right.
+/// the line's and the replies' left and right.
 const TALK_MARGIN: f32 = 12.0;
 
 /// In a conversation, of each image only its two bars (the line, the
@@ -165,7 +226,14 @@ fn talk_pieces(
 ) -> Vec<vr::Piece> {
     let extent = placed.gui.extent;
     let (wide, tall) = (extent.width.max(1) as f32, extent.height.max(1) as f32);
-    let [left, right] = placed.across;
+    // Across the line's and the replies' controls both (the replies stand
+    // a little in from the column's edges, the line does not).
+    let controls = placed.gui.controls.iter().map(|control| control.extent);
+    let left = controls.clone().map(|e| e.left).min().unwrap_or(0) as f32;
+    let right = controls
+        .map(|e| e.left + e.width)
+        .max()
+        .unwrap_or(extent.width) as f32;
     let (left, right) = (
         ((left - TALK_MARGIN) / wide).clamp(0.0, 1.0),
         ((right + TALK_MARGIN) / wide).clamp(0.0, 1.0),
@@ -305,15 +373,23 @@ fn feed_panel(
     };
     let images = [hud, composite.screens.clone()];
     let menu = open.is_some_and(|open| open.0);
+    let window = windows
+        .single()
+        .ok()
+        .map(|window| (window.width(), window.height()));
     let talk = if menu {
         None
     } else {
-        windows.single().ok().and_then(|window| {
-            ui_state
-                .as_deref_mut()?
-                .dialog_placed((window.width(), window.height()))
-        })
+        window.and_then(|window| ui_state.as_deref_mut()?.dialog_placed(window))
     };
+    // The bark bubble's place, a little grown, to keep whole.
+    let bubble = window
+        .and_then(|window| ui_state.as_deref_mut()?.bark_rect(window))
+        .map(|[left, top, right, bottom]| {
+            Rect::new(left, top, right, bottom)
+                .inflate(BUBBLE_MARGIN)
+                .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+        });
     // A menu whole; a conversation's two boxes of words; in play the HUD's
     // columns spread.
     panel.pieces = if menu {
@@ -321,8 +397,9 @@ fn feed_panel(
     } else if let Some(placed) = &talk {
         talk_pieces(&images, placed, &settings)
     } else {
-        hud_pieces(&images, &settings)
+        hud_pieces(&images, &settings, bubble)
     };
+    panel.pointer_image = Some(composite.screens.clone());
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu;
     panel.shown = !composite.held;
@@ -356,6 +433,54 @@ fn talk_in_a_column(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSett
     }
 }
 
+/// How far the right trigger is pulled to click, and let go to let go.
+const CLICK_AT: f32 = 0.6;
+const LET_GO_AT: f32 = 0.4;
+
+/// While a menu or a conversation is up, the right controller is the
+/// mouse: the cursor goes where its beam meets the panel (`vr::VrPointer`,
+/// in the screens' image, which is laid out as the window is), and the
+/// right trigger is the left button (the pad does not see it then:
+/// `vr::PointerClaim`). The beam shows meanwhile.
+#[allow(clippy::too_many_arguments)]
+fn point_and_click(
+    pointer: Res<vr::VrPointer>,
+    triggers: Res<vr::VrTriggers>,
+    open: Option<Res<crate::ui_view::UiOpen>>,
+    ui: Option<Res<crate::ui_view::Ui>>,
+    mut claim: ResMut<vr::PointerClaim>,
+    mut laser: ResMut<vr::VrLaser>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut held: Local<bool>,
+) {
+    let menu = open.is_some_and(|open| open.0);
+    let talking = ui.is_some_and(|ui| ui.vm.dialog.is_some());
+    let wanted = menu || talking;
+    if claim.0 != wanted {
+        claim.0 = wanted;
+    }
+    if laser.shown != wanted {
+        laser.shown = wanted;
+    }
+    if wanted
+        && let Some(at) = pointer.at
+        && let Ok(mut window) = windows.single_mut()
+    {
+        let point = at * window.size();
+        if window.cursor_position() != Some(point) {
+            window.set_cursor_position(Some(point));
+        }
+    }
+    let pulled = wanted && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
+    if pulled && !*held {
+        mouse.press(MouseButton::Left);
+    } else if !pulled && *held {
+        mouse.release(MouseButton::Left);
+    }
+    *held = pulled;
+}
+
 /// Lets go of the cursor `sim_host::grab_cursor` takes, while a headset
 /// plays (an OpenXR session came up, so the virtual pad is there).
 fn free_cursor(mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>) {
@@ -380,4 +505,38 @@ fn anchor_to_camera(
     anchor.eye = camera.translation;
     anchor.rotation = camera.rotation;
     anchor.first_person = eyes.is_some_and(|eyes| eyes.0.is_some());
+}
+
+#[cfg(test)]
+mod piece_tests {
+    use super::*;
+
+    #[test]
+    fn a_column_without_the_bubble_leaves_four_parts_round_it() {
+        let column = Rect::new(0.0, 0.0, 0.34, 1.0);
+        let bubble = Rect::new(0.3, 0.2, 0.7, 0.3);
+        let parts = without(column, Some(bubble));
+        assert_eq!(parts.len(), 3, "above, below, left of it: {parts:?}");
+        let area: f32 = parts.iter().map(|part| part.width() * part.height()).sum();
+        let cut = column.intersect(bubble);
+        assert!((area + cut.width() * cut.height() - 0.34).abs() < 1e-5);
+        assert_eq!(without(column, None), vec![column]);
+        assert_eq!(
+            without(column, Some(Rect::new(0.5, 0.5, 0.6, 0.6))),
+            vec![column]
+        );
+    }
+
+    #[test]
+    fn a_part_of_a_column_stands_where_the_whole_column_draws_it() {
+        let image = Handle::<Image>::default();
+        let column = Rect::new(0.0, 0.0, 0.34, 1.0);
+        let whole = column_piece(&image, column, -0.2, 1.2, column);
+        let expected = vr::Piece::part(image.clone(), column, Vec2::new(-0.2, 0.0)).scaled(1.2);
+        assert_eq!(whole, expected);
+        // Its top half stands in the top half of where the column stands.
+        let top = column_piece(&image, column, -0.2, 1.2, Rect::new(0.0, 0.0, 0.34, 0.5));
+        assert!((top.at.y - (whole.at.y + 0.25 * 1.2)).abs() < 1e-6);
+        assert!((top.size.y - 0.6).abs() < 1e-6);
+    }
 }

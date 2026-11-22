@@ -33,6 +33,7 @@ use bevy_mod_openxr::{
     session::OxrSession,
 };
 use bevy_mod_xr::session::{XrSessionCreated, session_available};
+use bevy_mod_xr::spaces::XrSpaceLocationFlags;
 
 const TOUCH: &str = "/interaction_profiles/oculus/touch_controller";
 
@@ -135,9 +136,32 @@ const SQUEEZES: [(GamepadButton, &str); 4] = [
     ),
 ];
 
+/// While true the right trigger is the pointer's (`panel`'s click on a
+/// menu), not the pad's: the pad sees it let go.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct PointerClaim(pub bool);
+
+/// The triggers as pulled this frame (0 to 1), whoever has them.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct VrTriggers {
+    pub left: f32,
+    pub right: f32,
+}
+
+/// The right controller's aiming pose (OpenXR's `aim` pose: from the
+/// controller's front, along where it points), tracked in the play space:
+/// its `Transform` is the pose there (`Tracked` says whether it is).
+#[derive(Component)]
+pub struct RightAim;
+
+/// Whether a tracked pose was found this frame.
+#[derive(Component, Default)]
+pub struct Tracked(pub bool);
+
 #[derive(Resource)]
 struct Actions {
     set: openxr::ActionSet,
+    aim: openxr::Action<openxr::Posef>,
     walk: openxr::Action<openxr::Vector2f>,
     turn: openxr::Action<openxr::Vector2f>,
     buttons: Vec<(GamepadButton, openxr::Action<bool>)>,
@@ -156,6 +180,8 @@ pub(crate) struct ControlsPlugin;
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrSticks>()
+            .init_resource::<PointerClaim>()
+            .init_resource::<VrTriggers>()
             .init_resource::<Snap>()
             .init_resource::<SnapHold>()
             .add_systems(
@@ -163,7 +189,8 @@ impl Plugin for ControlsPlugin {
                 (create_actions, connect_pad).run_if(session_available),
             )
             .add_systems(OxrSendActionBindings, suggest_bindings)
-            .add_systems(XrSessionCreated, attach)
+            .add_systems(XrSessionCreated, (attach, track_aim))
+            .add_systems(PostUpdate, tracked)
             .add_systems(
                 PreUpdate,
                 (
@@ -190,6 +217,7 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
             squeezes.push((button, set.create_action(&name, &name, &[])?));
         }
         Ok(Actions {
+            aim: set.create_action("aim", "Aim", &[])?,
             walk: set.create_action("walk", "Walk", &[])?,
             turn: set.create_action("turn", "Turn", &[])?,
             buttons,
@@ -239,6 +267,7 @@ fn suggest_bindings(
             bindings: vec![path.into()],
         });
     };
+    bind(actions.aim.as_raw(), "/user/hand/right/input/aim/pose");
     bind(actions.walk.as_raw(), "/user/hand/left/input/thumbstick");
     bind(actions.turn.as_raw(), "/user/hand/right/input/thumbstick");
     for ((_, action), (_, path)) in actions.buttons.iter().zip(BUTTONS) {
@@ -252,6 +281,28 @@ fn suggest_bindings(
 fn attach(actions: Option<Res<Actions>>, mut attach: MessageWriter<OxrAttachActionSet>) {
     if let Some(actions) = actions {
         attach.write(OxrAttachActionSet(actions.set.clone()));
+    }
+}
+
+/// The right aim pose as an entity in the play space (an `XrSpace`,
+/// which the runtime's spaces keep placed).
+fn track_aim(actions: Option<Res<Actions>>, session: Res<OxrSession>, mut commands: Commands) {
+    let Some(actions) = actions else { return };
+    match session.create_action_space(&actions.aim, openxr::Path::NULL, Isometry3d::IDENTITY) {
+        Ok(space) => {
+            commands.spawn((space, RightAim, Tracked::default()));
+        }
+        Err(error) => error!("vr: the right hand's aim could not be tracked: {error}"),
+    }
+}
+
+/// Whether each tracked pose was found this frame.
+fn tracked(mut poses: Query<(&XrSpaceLocationFlags, &mut Tracked)>) {
+    for (flags, mut tracked) in &mut poses {
+        let found = flags.position_tracked && flags.rotation_tracked;
+        if tracked.0 != found {
+            tracked.0 = found;
+        }
     }
 }
 
@@ -274,6 +325,8 @@ fn read(
     session: Res<OxrSession>,
     pad: Option<Res<VirtualPad>>,
     hold: Res<SnapHold>,
+    claim: Res<PointerClaim>,
+    mut triggers: ResMut<VrTriggers>,
     mut sticks: ResMut<VrSticks>,
     mut snap: ResMut<Snap>,
     mut raw: MessageWriter<RawGamepadEvent>,
@@ -307,7 +360,20 @@ fn read(
             .map_or(0.0, |state| state.current_state);
         (*button, value)
     });
-    let now: Vec<(GamepadButton, f32)> = pressed.chain(squeezed).collect();
+    let mut now: Vec<(GamepadButton, f32)> = pressed.chain(squeezed).collect();
+    for (button, value) in &mut now {
+        match button {
+            GamepadButton::LeftTrigger2 => triggers.left = *value,
+            GamepadButton::RightTrigger2 => {
+                triggers.right = *value;
+                // The pointer's while it has it: the pad sees it let go.
+                if claim.0 {
+                    *value = 0.0;
+                }
+            }
+            _ => {}
+        }
+    }
     for (i, (button, value)) in now.iter().enumerate() {
         if sent.buttons.get(i).is_none_or(|(_, was)| was != value) {
             raw.write(RawGamepadButtonChangedEvent::new(pad.0, *button, *value).into());
