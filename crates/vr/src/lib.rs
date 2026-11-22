@@ -77,11 +77,15 @@ fn cut(was: Option<Vec3>, now: Option<Vec3>) -> bool {
 }
 
 /// The play space's facing: radians about +Y from Bevy's forward (-Z),
-/// counter-clockwise seen from above. Not `aligned`, it is set at the next
-/// frame so the head faces the anchor's `forward`.
+/// counter-clockwise seen from above; and `head`, where the head stood in
+/// it (metres) when it aligned, which stands at the anchor's eye. Not
+/// `aligned`, both are set at the next frame so the head faces the
+/// anchor's `forward` from its eye. Leaning since moves the view as the
+/// head moves.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct PlaySpace {
     pub yaw: f32,
+    pub head: Vec3,
     pub aligned: bool,
 }
 
@@ -191,6 +195,7 @@ fn step(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn turn(
     cameras: Query<(&XrCamera, &Transform)>,
     anchor: Res<VrAnchor>,
@@ -199,6 +204,8 @@ fn turn(
     mut turned: ResMut<HeadTurn>,
     mut last: Local<Option<f32>>,
     mut last_eye: Local<Option<Vec3>>,
+    time: Res<Time>,
+    mut since: Local<f32>,
 ) {
     let eye = anchor.present.then_some(anchor.eye);
     if cut(*last_eye, eye) {
@@ -210,6 +217,13 @@ fn turn(
         .iter()
         .min_by_key(|(eye, _)| eye.0)
         .and_then(|(_, place)| yaw_of(place.rotation * Vec3::NEG_Z));
+    // Between the eyes.
+    let (sum, eyes) = cameras
+        .iter()
+        .fold((Vec3::ZERO, 0.0), |(sum, n), (_, place)| {
+            (sum + place.translation, n + 1.0)
+        });
+    let between = (eyes > 0.0).then(|| sum / eyes);
     if recentred(head, *last) {
         // The runtime recentred (the Meta button held): the head's yaw
         // jumped, the head did not turn.
@@ -218,17 +232,45 @@ fn turn(
     // Aligned once there is a head to turn and a character to face.
     let facing = eye.and(yaw_of(anchor.forward));
     let done = step(head, *last, snap.take(), *space, facing);
-    if !space.aligned && head.is_some() && facing.is_some() {
-        space.aligned = true;
-    }
+    let aligning = !space.aligned && head.is_some() && facing.is_some();
     space.yaw = done.yaw;
+    if aligning {
+        space.aligned = true;
+        space.head = between.unwrap_or(Vec3::ZERO);
+        info!(
+            target: "vr",
+            facing = facing.map(f32::to_degrees),
+            head = head.map(f32::to_degrees),
+            space = space.yaw.to_degrees(),
+            head_at = ?space.head,
+            "play space aligned"
+        );
+    }
     turned.0 = done.turn;
     *last = head;
+    // Every two seconds, how far the head looks from the camera's facing
+    // (both degrees, counter-clockwise from above): near 0 once aligned.
+    *since += time.delta_secs();
+    if *since > 2.0 {
+        *since = 0.0;
+        if let (Some(head), Some(facing)) = (head, facing) {
+            let looks = wrapped(space.yaw + head);
+            info!(
+                target: "vr",
+                head = looks.to_degrees(),
+                camera = facing.to_degrees(),
+                apart = wrapped(looks - facing).to_degrees(),
+                head_from_eye = ?between.map(|at| at - space.head),
+                "head and camera"
+            );
+        }
+    }
 }
 
 /// The play space's place: at the anchor's eye, turned by its facing.
 pub fn origin(anchor: &VrAnchor, space: &PlaySpace) -> Transform {
-    Transform::from_translation(anchor.eye).with_rotation(Quat::from_rotation_y(space.yaw))
+    let rotation = Quat::from_rotation_y(space.yaw);
+    Transform::from_translation(anchor.eye - rotation * space.head).with_rotation(rotation)
 }
 
 fn follow_anchor(
@@ -249,6 +291,7 @@ mod tests {
 
     const ALIGNED: PlaySpace = PlaySpace {
         yaw: 0.0,
+        head: Vec3::ZERO,
         aligned: true,
     };
 
@@ -272,11 +315,30 @@ mod tests {
             &anchor,
             &PlaySpace {
                 yaw: 1.0,
+                head: Vec3::ZERO,
                 aligned: true,
             },
         );
         assert_eq!(place.translation, anchor.eye);
         assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
+    }
+
+    #[test]
+    fn the_head_where_it_stood_when_aligned_is_at_the_eye() {
+        let anchor = VrAnchor {
+            eye: Vec3::new(1.0, 1.6, 2.0),
+            forward: Vec3::NEG_Z,
+            present: true,
+        };
+        // Sat down and stepped half a metre right of where VR began.
+        let space = PlaySpace {
+            yaw: 0.7,
+            head: Vec3::new(0.5, -0.4, 0.0),
+            aligned: true,
+        };
+        let place = origin(&anchor, &space);
+        let head_in_world = place.transform_point(space.head);
+        assert!(head_in_world.abs_diff_eq(anchor.eye, 1e-5));
     }
 
     #[test]
