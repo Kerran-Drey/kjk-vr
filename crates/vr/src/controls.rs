@@ -254,6 +254,27 @@ const SQUEEZES: [(Control, &str); 4] = [
     (Control::RightGrip, "/user/hand/right/input/squeeze/value"),
 ];
 
+/// The pose and stick actions' names (each action's name, and its
+/// localized name, must differ from every other's, the controls' included,
+/// or the runtime makes none of them: `action_names_are_all_different`).
+const POSES: [&str; 4] = [
+    "right_aim_pose",
+    "left_aim_pose",
+    "right_grip_pose",
+    "left_grip_pose",
+];
+const STICKS: [&str; 2] = ["walk", "turn"];
+
+/// Every action's name.
+#[cfg(test)]
+fn action_names() -> Vec<&'static str> {
+    let controls = BUTTONS
+        .iter()
+        .chain(&SQUEEZES)
+        .map(|(control, _)| control.name());
+    controls.chain(POSES).chain(STICKS).collect()
+}
+
 /// The pad buttons the controls may play.
 const PAD_BUTTONS: [GamepadButton; 16] = {
     use GamepadButton::*;
@@ -381,12 +402,12 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
             squeezes.push((control, set.create_action(name, name, &[])?));
         }
         Ok(Actions {
-            aim: set.create_action("aim", "Aim", &[])?,
-            left_aim: set.create_action("left_aim", "Left aim", &[])?,
-            right_grip: set.create_action("right_grip", "Right grip", &[])?,
-            left_grip: set.create_action("left_grip", "Left grip", &[])?,
-            walk: set.create_action("walk", "Walk", &[])?,
-            turn: set.create_action("turn", "Turn", &[])?,
+            aim: set.create_action(POSES[0], POSES[0], &[])?,
+            left_aim: set.create_action(POSES[1], POSES[1], &[])?,
+            right_grip: set.create_action(POSES[2], POSES[2], &[])?,
+            left_grip: set.create_action(POSES[3], POSES[3], &[])?,
+            walk: set.create_action(STICKS[0], STICKS[0], &[])?,
+            turn: set.create_action(STICKS[1], STICKS[1], &[])?,
             buttons,
             squeezes,
             set,
@@ -622,6 +643,23 @@ fn pad_buttons(bindings: &VrBindings, values: &[f32; Control::COUNT]) -> [f32; P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_names_are_all_different() {
+        let names = action_names();
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+        // OpenXR's well-formed names: lower case, digits, '-', '_', '.'.
+        for name in names {
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c)),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn the_stick_up_jumps_until_it_comes_back() {
