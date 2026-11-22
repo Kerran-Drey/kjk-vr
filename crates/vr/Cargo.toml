@@ -1,0 +1,20 @@
+[package]
+name = "vr"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# OpenXR through bevy_oxr (MIT/Apache-2.0). Its crates.io release lags Bevy,
+# so this points at a local clone of its main branch, beside this repo
+# (`../bevy_oxr` from the repo's root), with its crate versions fixed to
+# 0.6.0. To move to a git fork once CI builds this.
+[dependencies]
+bevy.workspace = true
+bevy_mod_xr = { path = "../../../bevy_oxr/crates/bevy_xr" }
+bevy_mod_openxr = { path = "../../../bevy_oxr/crates/bevy_openxr" }
+openxr = "0.21.1"
+
+[lints]
+workspace = true

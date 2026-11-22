@@ -212,6 +212,8 @@ mod view_rng;
 pub mod viewer;
 pub mod viewer_ja;
 pub mod viewer_rig;
+#[cfg(feature = "vr")]
+mod vr_view;
 mod wardrobe;
 mod warmup;
 mod weapon_set_view;

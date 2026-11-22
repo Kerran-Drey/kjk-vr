@@ -63,6 +63,8 @@ probes = ["game/probes", "dep:original_hook"]
 steam = ["game/steam"]
 # DLSS as an anti-aliasing choice (`game/dlss`); needs NVIDIA's SDK to build.
 dlss = ["game/dlss"]
+# VR through an OpenXR runtime (`game/vr`).
+vr = ["game/vr"]
 
 [lints]
 workspace = true

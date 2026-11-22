@@ -51,6 +51,8 @@ image.workspace = true
 winit = { version = "0.30", default-features = false }
 tracing-chrome.workspace = true
 rfd.workspace = true
+# VR through OpenXR (`vr` feature, `src/vr_view.rs`).
+vr = { workspace = true, optional = true }
 
 # The `dlss` feature's Bevy (`bevy/dlss` is `bevy_internal/dlss`).
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
@@ -64,6 +66,8 @@ steam = ["net/steam"]
 # Bevy's `dlss` through `bevy_internal`, on those two systems alone: on a Mac
 # the feature builds nothing (`build.rs`), so `--all-features` builds there.
 dlss = ["dep:bevy_internal"]
+# VR: the window's game also rendered to an OpenXR headset (`vr_view`).
+vr = ["dep:vr"]
 # The layers' probes, and the game's own (`probe_kit`, `minigame_bot`, the
 # views' checks) that `launcher`'s verbs and the approved tests run; off,
 # the game alone. `launcher`'s own `probes` turns it on.

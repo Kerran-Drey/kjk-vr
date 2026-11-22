@@ -253,7 +253,16 @@ struct OverlayPart;
 pub struct OverlayCamera;
 
 /// The scene's 3D cameras, not the loading screen's.
+#[cfg(not(feature = "vr"))]
 pub type SceneCamera = (With<Camera3d>, Without<OverlayCamera>);
+/// The scene's 3D cameras, not the loading screen's nor the headset's eyes
+/// (`vr_view`): the views keep reading the window's camera.
+#[cfg(feature = "vr")]
+pub type SceneCamera = (
+    With<Camera3d>,
+    Without<OverlayCamera>,
+    Without<vr::XrCamera>,
+);
 
 /// Drawn as it is (the texture, or white, times `tint`), blended by the
 /// tint's alpha.

@@ -170,12 +170,18 @@ pub fn run(options: RunOptions) -> AppExit {
             },
         ));
     } else {
-        app.add_plugins(DefaultPlugins.set(log).set(render).set(WindowPlugin {
+        let plugins = DefaultPlugins.set(log).set(render).set(WindowPlugin {
             primary_window: Some(game_window()),
             ..default()
-        }))
-        .add_plugins(crate::window_icon::WindowIconPlugin)
-        .insert_resource(CaptureTarget::PrimaryWindow);
+        });
+        // VR: OpenXR makes the render device (`vr_view`).
+        #[cfg(feature = "vr")]
+        let plugins = vr::with_xr(plugins);
+        app.add_plugins(plugins)
+            .add_plugins(crate::window_icon::WindowIconPlugin)
+            .insert_resource(CaptureTarget::PrimaryWindow);
+        #[cfg(feature = "vr")]
+        app.add_plugins(crate::vr_view::VrViewPlugin);
     }
     laps.lap("engine (window, render device)");
     app.add_plugins((
