@@ -9,7 +9,7 @@
 //! play space's facing is set from the anchor's (`PlaySpace::aligned`
 //! false), so the player looks where the character faces, whenever the
 //! camera cuts (it first shows, or jumps: a load, an area's start, a
-//! transition, `CUT_METRES`) and when the runtime recentres (the Meta
+//! transition, `CUT_METRES`; or goes into or out of the character's eyes) and when the runtime recentres (the Meta
 //! button held, `RECENTRE_JUMP`).
 //!
 //! The controllers play as a gamepad (`controls`); what the game draws
@@ -247,11 +247,19 @@ fn turn(
     mut since: Local<f32>,
     mut still: Local<f32>,
     mut last_facing: Local<Option<f32>>,
+    mut was_first: Local<Option<bool>>,
 ) {
     let eye = anchor.present.then_some(anchor.eye);
     if cut(*last_eye, eye) {
         space.aligned = false;
     }
+    // Into or out of the character's eyes (a conversation's end, F1) is a
+    // cut too, however near the two cameras stood.
+    let first = anchor.present.then_some(anchor.first_person);
+    if was_first.is_some() && first.is_some() && *was_first != first {
+        space.aligned = false;
+    }
+    *was_first = first.or(*was_first);
     *last_eye = eye;
     // The left eye's facing is the head's (both eyes face alike).
     let head_rotation = cameras

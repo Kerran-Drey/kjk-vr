@@ -14,11 +14,22 @@
 //! quad's material is touched whenever its image changes (`rebind`), which
 //! makes Bevy bind the new texture.
 //!
+//! The panel draws over the world whatever stands between it and the head
+//! (`OnTop`): a character in a conversation's shot, a wall close by.
+//!
 //! The images' values are taken as they are (the game's flat images hold
 //! encoded values, premultiplied by their alpha, for an encoded target).
 
 use bevy::camera::visibility::RenderLayers;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+    MaterialPlugin,
+};
 use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, CompareFunction, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+};
 use bevy_mod_xr::session::XrTrackingRoot;
 
 use crate::{XrCamera, wrapped, yaw_of};
@@ -38,12 +49,51 @@ const BELOW: f32 = 0.1;
 const FOLLOW: f32 = 0.6;
 const SWING: f32 = 0.12;
 
+/// A standard material drawn over everything: no depth test, no depth
+/// written (as Bevy's forward decals turn the test off).
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct OnTop {}
+
+impl MaterialExtension for OnTop {
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = Some(CompareFunction::Always);
+            depth.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
+type PanelMaterial = ExtendedMaterial<StandardMaterial, OnTop>;
+
+fn on_top(base: StandardMaterial) -> PanelMaterial {
+    ExtendedMaterial {
+        base,
+        extension: OnTop {},
+    }
+}
+
 /// What the panel shows, set by the game: its images, back to front, of
-/// width over height `aspect`; `focus` while the game wants it in front of
-/// the head (a menu open); `shown` false hides it.
+/// width over height `aspect`, each spread (`spread`, how many times the
+/// panel's size it is drawn; 1 where missing); `focus` while the game
+/// wants it in front of the head (a menu open); `shown` false hides it.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct VrPanel {
     pub layers: Vec<Handle<Image>>,
+    pub spread: Vec<f32>,
     pub aspect: f32,
     pub focus: bool,
     pub shown: bool,
@@ -54,13 +104,14 @@ pub struct VrPanel {
 #[derive(Component)]
 struct ShowsImage {
     image: AssetId<Image>,
-    material: Handle<StandardMaterial>,
+    material: Handle<PanelMaterial>,
 }
 
 /// The panel's root, in the play space, and its quads.
 #[derive(Component)]
 struct Panel {
     quads: Vec<(Entity, Handle<Image>)>,
+    spread: Vec<f32>,
     /// A dark backing behind the images while the panel has focus (a menu
     /// open), so the screens read over a bright world.
     backing: Entity,
@@ -75,13 +126,15 @@ pub(crate) struct PanelPlugin;
 
 impl Plugin for PanelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VrPanel>().add_systems(
-            PostUpdate,
-            (make, rebind, place)
-                .chain()
-                .before(TransformSystems::Propagate)
-                .before(crate::FollowAnchor),
-        );
+        app.init_resource::<VrPanel>()
+            .add_plugins(MaterialPlugin::<PanelMaterial>::default())
+            .add_systems(
+                PostUpdate,
+                (make, rebind, place)
+                    .chain()
+                    .before(TransformSystems::Propagate)
+                    .before(crate::FollowAnchor),
+            );
     }
 }
 
@@ -92,7 +145,7 @@ fn make(
     roots: Query<Entity, With<XrTrackingRoot>>,
     mut panels: Query<(Entity, &mut Panel)>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<PanelMaterial>>,
 ) {
     let Ok(root) = roots.single() else { return };
     let panel = match panels.single_mut() {
@@ -106,6 +159,7 @@ fn make(
                 .iter()
                 .zip(&wanted.layers)
                 .all(|((_, a), b)| a == b)
+            && panel.spread == wanted.spread
     });
     if same {
         return;
@@ -129,14 +183,13 @@ fn make(
     let backing = commands
         .spawn((
             Mesh3d(quad.clone()),
-            MeshMaterial3d(materials.add(StandardMaterial {
+            MeshMaterial3d(materials.add(on_top(StandardMaterial {
                 base_color: Color::linear_rgba(0.0, 0.0, 0.0, 0.7),
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
                 cull_mode: None,
-                depth_bias: 1.0e6,
                 ..default()
-            })),
+            }))),
             Transform::from_xyz(0.0, 0.0, -0.001).with_scale(Vec3::splat(1.04)),
             RenderLayers::layer(PANEL_LAYER),
             Visibility::Hidden,
@@ -148,15 +201,14 @@ fn make(
         .iter()
         .enumerate()
         .map(|(i, image)| {
-            let material = materials.add(StandardMaterial {
+            let material = materials.add(on_top(StandardMaterial {
                 base_color_texture: Some(image.clone()),
                 unlit: true,
                 alpha_mode: AlphaMode::Premultiplied,
                 cull_mode: None,
-                // Over the world it hangs in front of, walls and all.
-                depth_bias: 1.0e6,
                 ..default()
-            });
+            }));
+            let spread = wanted.spread.get(i).copied().unwrap_or(1.0);
             let quad = commands
                 .spawn((
                     Mesh3d(quad.clone()),
@@ -166,7 +218,8 @@ fn make(
                         material,
                     },
                     // Each layer a millimetre nearer than the one behind.
-                    Transform::from_xyz(0.0, 0.0, i as f32 * 0.001),
+                    Transform::from_xyz(0.0, 0.0, i as f32 * 0.001)
+                        .with_scale(Vec3::new(spread, spread, 1.0)),
                     RenderLayers::layer(PANEL_LAYER),
                     ChildOf(entity),
                 ))
@@ -176,6 +229,7 @@ fn make(
         .collect();
     commands.entity(entity).insert(Panel {
         quads,
+        spread: wanted.spread.clone(),
         backing,
         yaw: placed.0,
         toward: placed.0,
@@ -189,7 +243,7 @@ fn make(
 fn rebind(
     mut changes: MessageReader<AssetEvent<Image>>,
     quads: Query<&ShowsImage>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<PanelMaterial>>,
 ) {
     let changed: Vec<AssetId<Image>> = changes
         .read()
@@ -206,7 +260,7 @@ fn rebind(
             && let Some(mut material) = materials.get_mut(&quad.material)
         {
             // Written, so Bevy prepares it (and binds the texture) again.
-            material.unlit = true;
+            material.base.unlit = true;
         }
     }
 }

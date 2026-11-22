@@ -107,6 +107,9 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
     }
 }
 
+/// How many times the panel's size the HUD is drawn (`feed_panel`).
+const HUD_SPREAD: f32 = 1.45;
+
 /// Our copy of the HUD camera, drawing into the panel's HUD image.
 #[derive(Component)]
 struct VrHudCamera;
@@ -192,6 +195,10 @@ fn feed_panel(
         }
     };
     panel.layers = vec![hud, composite.screens.clone()];
+    // The HUD drawn wider than the screens: its corners (the map, the
+    // portraits, the action bar) out toward the edges of sight, the middle
+    // (where it draws nothing) left to the world.
+    panel.spread = vec![HUD_SPREAD, 1.0];
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = open.is_some_and(|open| open.0);
     panel.shown = !composite.held;
