@@ -1066,5 +1066,7 @@ pub(crate) fn decode_command(input: &mut Reader) -> Result<Command, DecodeError>
             true => input.u8()?,
             false => 0,
         },
+        // Live only (`Command::hand`): a save keeps no hand.
+        hand: None,
     })
 }

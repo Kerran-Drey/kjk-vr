@@ -154,6 +154,18 @@ pub struct VrTriggers {
 #[derive(Component)]
 pub struct RightAim;
 
+/// The left controller's aiming pose, as `RightAim` is the right's.
+#[derive(Component)]
+pub struct LeftAim;
+
+/// Each controller's grip pose (OpenXR's `grip` pose: in the middle of
+/// the closed hand, -Z out of the fist's thumb side along the tunnel the
+/// fingers make), tracked in the play space as the aim poses are.
+#[derive(Component)]
+pub struct RightGrip;
+#[derive(Component)]
+pub struct LeftGrip;
+
 /// Whether a tracked pose was found this frame.
 #[derive(Component, Default)]
 pub struct Tracked(pub bool);
@@ -162,6 +174,9 @@ pub struct Tracked(pub bool);
 struct Actions {
     set: openxr::ActionSet,
     aim: openxr::Action<openxr::Posef>,
+    left_aim: openxr::Action<openxr::Posef>,
+    right_grip: openxr::Action<openxr::Posef>,
+    left_grip: openxr::Action<openxr::Posef>,
     walk: openxr::Action<openxr::Vector2f>,
     turn: openxr::Action<openxr::Vector2f>,
     buttons: Vec<(GamepadButton, openxr::Action<bool>)>,
@@ -218,6 +233,9 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
         }
         Ok(Actions {
             aim: set.create_action("aim", "Aim", &[])?,
+            left_aim: set.create_action("left_aim", "Left aim", &[])?,
+            right_grip: set.create_action("right_grip", "Right grip", &[])?,
+            left_grip: set.create_action("left_grip", "Left grip", &[])?,
             walk: set.create_action("walk", "Walk", &[])?,
             turn: set.create_action("turn", "Turn", &[])?,
             buttons,
@@ -268,6 +286,15 @@ fn suggest_bindings(
         });
     };
     bind(actions.aim.as_raw(), "/user/hand/right/input/aim/pose");
+    bind(actions.left_aim.as_raw(), "/user/hand/left/input/aim/pose");
+    bind(
+        actions.right_grip.as_raw(),
+        "/user/hand/right/input/grip/pose",
+    );
+    bind(
+        actions.left_grip.as_raw(),
+        "/user/hand/left/input/grip/pose",
+    );
     bind(actions.walk.as_raw(), "/user/hand/left/input/thumbstick");
     bind(actions.turn.as_raw(), "/user/hand/right/input/thumbstick");
     for ((_, action), (_, path)) in actions.buttons.iter().zip(BUTTONS) {
@@ -284,15 +311,34 @@ fn attach(actions: Option<Res<Actions>>, mut attach: MessageWriter<OxrAttachActi
     }
 }
 
-/// The right aim pose as an entity in the play space (an `XrSpace`,
-/// which the runtime's spaces keep placed).
+/// The hands' aim and grip poses as entities in the play space (each an
+/// `XrSpace`, which the runtime's spaces keep placed).
 fn track_aim(actions: Option<Res<Actions>>, session: Res<OxrSession>, mut commands: Commands) {
     let Some(actions) = actions else { return };
-    match session.create_action_space(&actions.aim, openxr::Path::NULL, Isometry3d::IDENTITY) {
-        Ok(space) => {
-            commands.spawn((space, RightAim, Tracked::default()));
+    let mut track = |action: &openxr::Action<openxr::Posef>, name: &str| match session
+        .create_action_space(action, openxr::Path::NULL, Isometry3d::IDENTITY)
+    {
+        Ok(space) => Some(commands.spawn((space, Tracked::default())).id()),
+        Err(error) => {
+            error!("vr: the {name} could not be tracked: {error}");
+            None
         }
-        Err(error) => error!("vr: the right hand's aim could not be tracked: {error}"),
+    };
+    let right_aim = track(&actions.aim, "right hand's aim");
+    let left_aim = track(&actions.left_aim, "left hand's aim");
+    let right_grip = track(&actions.right_grip, "right hand's grip");
+    let left_grip = track(&actions.left_grip, "left hand's grip");
+    if let Some(pose) = right_aim {
+        commands.entity(pose).insert(RightAim);
+    }
+    if let Some(pose) = left_aim {
+        commands.entity(pose).insert(LeftAim);
+    }
+    if let Some(pose) = right_grip {
+        commands.entity(pose).insert(RightGrip);
+    }
+    if let Some(pose) = left_grip {
+        commands.entity(pose).insert(LeftGrip);
     }
 }
 

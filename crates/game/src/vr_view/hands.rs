@@ -1,0 +1,383 @@
+//! The player's hands in a headset, while it looks through its own eyes
+//! (first person):
+//!
+//! - **The body is hidden**, its weapons out of hand with it; tracked hand
+//!   models may come later.
+//! - **The weapons in hand hang from the controllers**: each hand's
+//!   (`play_view::OwnHeld`, from `weapons::Wielded::in_hand`) placed at
+//!   that controller's grip, a gun's barrel along where the controller
+//!   aims (tipped by `gun_pitch`), a hilt's blade straight out of the fist
+//!   (tipped by `saber_pitch`). They are still the body's: the weapons
+//!   code shows, lights and hangs them as before, and only their place
+//!   under the hand is ours, put back when we let go of them.
+//! - **While a menu is open** (or anything else takes the pointer) the
+//!   weapons are hidden.
+//! - **A gun in the right hand aims the shots** (`sim::Command::hand`,
+//!   through `sim_host::CameraAim`): they leave its muzzle along its
+//!   barrel, and a laser shows along it (`aim_laser`). The head still walks
+//!   and looks. A prototype: the hand is live only (no replay or save
+//!   keeps it). A blade's cuts still come from the body's animation.
+//!
+//! It runs before transforms propagate, so the places are worked out from
+//! the transforms as they stand this frame (`world`).
+
+use std::collections::HashMap;
+
+use bevy::math::Affine3A;
+use bevy::prelude::*;
+
+use super::settings::VrSettings;
+use crate::play_view::OwnHeld;
+use crate::weapons::InHand;
+
+/// What we took over: the body we hid, and each weapon we hang from a
+/// controller with the hand it hung from and its place there before.
+#[derive(Default)]
+pub(super) struct Taken {
+    body: Option<Entity>,
+    weapons: HashMap<Entity, (Entity, Transform)>,
+}
+
+/// The two controllers' poses this frame (Bevy's space), where tracked.
+#[derive(Clone, Copy, Default)]
+struct Hand {
+    grip: Option<Affine3A>,
+    aim: Option<Affine3A>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn hold(
+    held: Option<Res<OwnHeld>>,
+    settings: Res<VrSettings>,
+    claim: Res<vr::PointerClaim>,
+    open: Option<Res<crate::ui_view::UiOpen>>,
+    fire: Option<Res<crate::shots::OwnFire>>,
+    aim: Option<Res<crate::play_view::Aim>>,
+    poses: Query<
+        (
+            Entity,
+            &vr::Tracked,
+            Has<vr::RightGrip>,
+            Has<vr::RightAim>,
+            Has<vr::LeftGrip>,
+            Has<vr::LeftAim>,
+        ),
+        Or<(
+            With<vr::RightGrip>,
+            With<vr::RightAim>,
+            With<vr::LeftGrip>,
+            With<vr::LeftAim>,
+        )>,
+    >,
+    parents: Query<&ChildOf>,
+    mut transforms: Query<&mut Transform>,
+    mut visibility: Query<&mut Visibility>,
+    camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
+    mut laser: ResMut<vr::VrLaser>,
+    mut taken: Local<Taken>,
+) {
+    let (body, held_hands) = held.map_or((None, [None; 2]), |held| (held.body, held.hands));
+    // The controllers.
+    let mut hands = [Hand::default(); 2];
+    let mut right_aim = None;
+    for (pose, tracked, right_grip, right_aim_here, left_grip, left_aim) in &poses {
+        if right_aim_here {
+            right_aim = Some(pose);
+        }
+        if !tracked.0 {
+            continue;
+        }
+        let place = world(pose, &transforms, &parents);
+        match (right_grip, right_aim_here, left_grip, left_aim) {
+            (true, ..) => hands[0].grip = place,
+            (_, true, ..) => hands[0].aim = place,
+            (_, _, true, _) => hands[1].grip = place,
+            _ => hands[1].aim = place,
+        }
+    }
+    let menu = claim.0 || open.is_some_and(|open| open.0);
+
+    // The body.
+    if taken.body != body {
+        if let Some(body) = taken.body.take() {
+            show(body, &mut visibility, Visibility::Inherited);
+        }
+        taken.body = body;
+    }
+    if let Some(body) = taken.body {
+        show(body, &mut visibility, Visibility::Hidden);
+    }
+
+    // The weapons.
+    let mut kept = Vec::new();
+    let mut gun = None;
+    for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
+        let Some(in_hand) = in_hand else { continue };
+        let Ok(parent) = parents.get(in_hand.root).map(ChildOf::parent) else {
+            continue;
+        };
+        let Some(hung_from) = world(parent, &transforms, &parents) else {
+            continue;
+        };
+        let Ok(mut transform) = transforms.get_mut(in_hand.root) else {
+            continue;
+        };
+        let (_, before) = *taken
+            .weapons
+            .entry(in_hand.root)
+            .or_insert((parent, *transform));
+        // Its size in the world as hung from the hand.
+        let (scale, _, _) = hung_from.to_scale_rotation_translation();
+        let Some(place) = place_in_hand(in_hand, hand, &settings, scale * before.scale) else {
+            continue;
+        };
+        let local = Transform::from_matrix((hung_from.inverse() * place).into());
+        if *transform != local {
+            *transform = local;
+        }
+        let shown = if menu {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        show(in_hand.root, &mut visibility, shown);
+        kept.push(in_hand.root);
+        if n == 0 {
+            gun = in_hand.gun.map(|axes| {
+                let muzzle = place.transform_point3(axes.muzzle);
+                let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
+                (muzzle, barrel)
+            });
+        }
+    }
+    let let_go: Vec<Entity> = (taken.weapons.keys())
+        .filter(|weapon| !kept.contains(weapon))
+        .copied()
+        .collect();
+    for weapon in let_go {
+        let Some((parent, before)) = taken.weapons.remove(&weapon) else {
+            continue;
+        };
+        // Back where it hung, unless the weapons code hung it elsewhere.
+        if parents.get(weapon).map(ChildOf::parent).ok() == Some(parent)
+            && let Ok(mut transform) = transforms.get_mut(weapon)
+        {
+            *transform = before;
+        }
+        show(weapon, &mut visibility, Visibility::Inherited);
+    }
+
+    // The shots, and the laser along them.
+    let blaster = fire.is_some_and(|fire| fire.reticle.is_some());
+    let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
+    let aimed = gun
+        .filter(|_| blaster && !menu && taken.body.is_some())
+        .zip(crosshair);
+    if let Some(mut camera_aim) = camera_aim {
+        camera_aim.1 =
+            aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair));
+    }
+    let along = aimed
+        .filter(|_| settings.aim_laser >= 0.5)
+        .and_then(|((muzzle, barrel), _)| {
+            let aim_place = world(right_aim?, &transforms, &parents)?;
+            let toward = aim_place
+                .inverse()
+                .transform_vector3(barrel)
+                .normalize_or_zero();
+            let from = aim_place.inverse().transform_point3(muzzle);
+            Some(Transform::from_translation(from).looking_to(toward, Vec3::Y))
+        });
+    if laser.aim != along {
+        laser.aim = along;
+    }
+}
+
+/// Where `in_hand` stands held by `hand` (Bevy's space), drawn `scale`
+/// times its model's size, if the
+/// controller is tracked: a gun's grip at the controller's grip, its
+/// barrel along the controller's aim (tipped up by `gun_pitch`); anything
+/// else by its middle at the grip, its blade (a hilt's, else its +Z, as a
+/// KOTOR weapon hangs) out of the fist (tipped forward by `saber_pitch`).
+fn place_in_hand(
+    in_hand: &InHand,
+    hand: Hand,
+    settings: &VrSettings,
+    scale: Vec3,
+) -> Option<Affine3A> {
+    let grip = hand.grip.or(hand.aim)?;
+    let (_, grip_turn, at) = grip.to_scale_rotation_translation();
+    let (turn, model) = match in_hand.gun {
+        Some(gun) => {
+            let (_, aim_turn, _) = hand.aim.unwrap_or(grip).to_scale_rotation_translation();
+            let tip = Quat::from_rotation_x(settings.gun_pitch.to_radians());
+            (aim_turn * tip, model_turn(gun.barrel, gun.up))
+        }
+        None => {
+            let blade = in_hand.blade.unwrap_or(Vec3::Z);
+            let tip = Quat::from_rotation_x(-settings.saber_pitch.to_radians());
+            (
+                grip_turn * tip,
+                model_turn(blade, blade.any_orthonormal_vector()),
+            )
+        }
+    };
+    Some(
+        Affine3A::from_rotation_translation(turn * model, at)
+            * Affine3A::from_scale(scale)
+            * Affine3A::from_translation(-in_hand.middle),
+    )
+}
+
+/// The turn that brings a model's `forward` to -Z and its `up` to +Y.
+fn model_turn(forward: Vec3, up: Vec3) -> Quat {
+    let forward = forward.normalize_or(Vec3::NEG_Z);
+    let up = up
+        .reject_from_normalized(forward)
+        .normalize_or(forward.any_orthonormal_vector());
+    // The model's axes for -Z, +Y and +X; their turn's inverse.
+    let side = forward.cross(up);
+    Quat::from_mat3(&Mat3::from_cols(side, up, -forward)).inverse()
+}
+
+/// Where `entity` stands this frame (Bevy's space), from its and its
+/// ancestors' transforms as they stand now (`GlobalTransform` is the last
+/// frame's until they propagate).
+fn world(
+    entity: Entity,
+    transforms: &Query<&mut Transform>,
+    parents: &Query<&ChildOf>,
+) -> Option<Affine3A> {
+    let mut place = transforms.get(entity).ok()?.compute_affine();
+    let mut at = entity;
+    while let Ok(parent) = parents.get(at) {
+        at = parent.parent();
+        place = transforms.get(at).ok()?.compute_affine() * place;
+    }
+    Some(place)
+}
+
+fn show(entity: Entity, visibility: &mut Query<&mut Visibility>, shown: Visibility) {
+    if let Ok(mut visibility) = visibility.get_mut(entity) {
+        visibility.set_if_neq(shown);
+    }
+}
+
+/// A hand at `at` aiming `toward` (Bevy's space) as the sim takes it, off
+/// `crosshair` (metres, the game's Z-up space).
+pub(super) fn hand_aim(at: Vec3, toward: Vec3, crosshair: [f32; 3]) -> sim::HandAim {
+    let to_game = crate::scene::game_to_bevy().inverse();
+    let at = to_game * at;
+    let toward = (to_game * toward).normalize_or_zero();
+    let step = sim::combat::mind::AIM_STEP * collision::UNIT;
+    let from =
+        std::array::from_fn(|i| ((at[i] - crosshair[i]) / step).round().clamp(-127.0, 127.0) as i8);
+    let pitch = (-toward.z).clamp(-1.0, 1.0).asin().to_degrees();
+    let yaw = toward.y.atan2(toward.x).to_degrees();
+    let [pitch, yaw, _] = sim::moves::view_angles(pitch, yaw);
+    sim::HandAim {
+        from,
+        angles: [pitch, yaw],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_beside_the_eye_aims_level_along_its_pointing() {
+        let crosshair = [1.0, 2.0, 1.6];
+        // 0.3 m to the game's +Y of the crosshair point, pointing along +X.
+        let to_bevy = crate::scene::game_to_bevy();
+        let at = to_bevy * Vec3::new(1.0, 2.3, 1.6);
+        let aim = hand_aim(at, to_bevy * Vec3::X, crosshair);
+        let step = sim::combat::mind::AIM_STEP * collision::UNIT;
+        assert_eq!(aim.from, [0, (0.3 / step).round() as i8, 0]);
+        assert_eq!(aim.angles, [0, 0]);
+        // Pointing up and to the left (+Y is left of +X seen from above).
+        let up_left = (Vec3::X + Vec3::Y).normalize() + Vec3::Z;
+        let angles = hand_aim(at, to_bevy * up_left.normalize(), crosshair).angles;
+        let view = sim::HandAim {
+            from: [0; 3],
+            angles,
+        }
+        .view();
+        assert!(view[0] < -30.0, "looks up: {}", view[0]);
+        assert!((view[1] - 45.0).abs() < 0.1, "turned left 45: {}", view[1]);
+    }
+
+    #[test]
+    fn a_gun_points_its_barrel_where_the_hand_aims() {
+        let gun = crate::weapons::GunAxes {
+            muzzle: Vec3::new(0.0, 0.3, 0.05),
+            barrel: Vec3::Y,
+            up: Vec3::Z,
+        };
+        let in_hand = InHand {
+            root: Entity::PLACEHOLDER,
+            middle: Vec3::ZERO,
+            gun: Some(gun),
+            blade: None,
+        };
+        // The controller pointing along +X, upright.
+        let aim = Affine3A::from_rotation_translation(
+            Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::X),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let hand = Hand {
+            grip: Some(Affine3A::from_translation(Vec3::new(0.0, 1.0, 0.1))),
+            aim: Some(aim),
+        };
+        let settings = VrSettings::default();
+        let place = place_in_hand(&in_hand, hand, &settings, Vec3::ONE).unwrap();
+        let barrel = place.transform_vector3(gun.barrel);
+        assert!(barrel.abs_diff_eq(Vec3::X, 1e-5), "{barrel}");
+        assert!(place.transform_vector3(gun.up).abs_diff_eq(Vec3::Y, 1e-5));
+        // The grip at the controller's grip.
+        assert!(Vec3::from(place.translation).abs_diff_eq(Vec3::new(0.0, 1.0, 0.1), 1e-5));
+        // Tipped up 30 degrees.
+        let settings = VrSettings {
+            gun_pitch: 30.0,
+            ..settings
+        };
+        let barrel = place_in_hand(&in_hand, hand, &settings, Vec3::ONE)
+            .unwrap()
+            .transform_vector3(gun.barrel);
+        assert!((barrel.y - 0.5).abs() < 1e-5, "{barrel}");
+    }
+
+    #[test]
+    fn a_hilt_holds_its_blade_out_of_the_fist_by_its_middle() {
+        let in_hand = InHand {
+            root: Entity::PLACEHOLDER,
+            middle: Vec3::new(0.0, 0.0, 0.1),
+            gun: None,
+            blade: Some(Vec3::Z),
+        };
+        let grip = Affine3A::from_translation(Vec3::new(0.2, 1.0, -0.3));
+        let hand = Hand {
+            grip: Some(grip),
+            aim: None,
+        };
+        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
+        assert!(
+            place
+                .transform_vector3(Vec3::Z)
+                .abs_diff_eq(Vec3::NEG_Z, 1e-5)
+        );
+        let middle = place.transform_point3(in_hand.middle);
+        assert!(
+            middle.abs_diff_eq(Vec3::new(0.2, 1.0, -0.3), 1e-5),
+            "{middle}"
+        );
+        // Tipped forward 90 degrees: the blade points down.
+        let settings = VrSettings {
+            saber_pitch: 90.0,
+            ..VrSettings::default()
+        };
+        let place = place_in_hand(&in_hand, hand, &settings, Vec3::ONE).unwrap();
+        let blade = place.transform_vector3(Vec3::Z);
+        assert!(blade.abs_diff_eq(Vec3::NEG_Y, 1e-5), "{blade}");
+    }
+}

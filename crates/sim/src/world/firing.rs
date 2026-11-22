@@ -478,8 +478,17 @@ pub(super) fn fire(
                 motion::begin_torso(&mut player.0, &level.0.anims, anim, shown);
             }
             let ps = &player.0;
-            let eye = mind::eye(ps);
-            let muzzle = hand_muzzle(ps, spec.muzzle, if pair { hand } else { 0 });
+            // A player aiming with a tracked hand (`Command::hand`) shoots
+            // from it along it; the view still walks and looks.
+            let tracked = if creature {
+                None
+            } else {
+                fighter.last_command.hand
+            };
+            let held_at = tracked.map(|aim| aim.point(mind::crosshair(ps)));
+            let eye = held_at.unwrap_or_else(|| mind::eye(ps));
+            let muzzle = held_at
+                .unwrap_or_else(|| hand_muzzle(ps, spec.muzzle, if pair { hand } else { 0 }));
             let share = (1000 / u16::from(spec.shards.max(1))).max(1);
             // A player's shot meets the others as it saw them (I25, C18).
             let view = match avatar {
@@ -527,10 +536,11 @@ pub(super) fn fire(
             } else {
                 (kick, cone)
             };
-            let aim_view = [ps.view[0] + kick[0], ps.view[1] + kick[1], ps.view[2]];
+            let looking = tracked.map_or(ps.view, |aim| aim.view());
+            let aim_view = [looking[0] + kick[0], looking[1] + kick[1], looking[2]];
             let (forward, ..) = math::angle_vectors(aim_view);
             let aimed_at = (!creature).then(|| {
-                let from = mind::crosshair(ps);
+                let from = held_at.unwrap_or_else(|| mind::crosshair(ps));
                 let end = math::mad(from, weapons::HITSCAN_RANGE, forward);
                 let seen: Vec<Body> = bodies.iter().copied().chain(blades.bodies(id.0)).collect();
                 let met = level.0.with(states.as_deref(), |world| {

@@ -199,6 +199,10 @@ pub struct CameraTaken(pub bool);
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Drawn;
 
+/// `OwnHeld` is filled in this set, after `Drawn`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OwnHeldSet;
+
 /// This seat's remote droid as the view shows it this frame, from its own
 /// predictions (`cast::remote_in`), for its model (`remote_view`): the
 /// camera and the droid it follows move together.
@@ -209,6 +213,23 @@ pub struct OwnRemote(pub Option<sim::remote::Remote>);
 /// views (`gui_scene`).
 #[derive(Resource, Default)]
 pub struct OwnBody(pub Option<usize>);
+
+/// While the player looks through its own eyes: its body's root and the
+/// weapons its hands hold out (right first), for a headset's view, which
+/// hides the body and hangs the weapons from the controllers (`vr_view`).
+#[derive(Resource, Default)]
+pub struct OwnHeld {
+    pub body: Option<Entity>,
+    pub hands: [Option<crate::weapons::InHand>; 2],
+}
+
+fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
+    let me = eyes.0;
+    held.body = me.and_then(|me| Some(view.cast.drawn_body(me)?.root));
+    held.hands = me
+        .and_then(|me| view.cast.wielded(me))
+        .map_or([None; 2], crate::weapons::Wielded::in_hand);
+}
 
 fn own_body(
     view: Res<View>,
@@ -602,6 +623,7 @@ impl Plugin for PlayViewPlugin {
             .init_resource::<crate::severing::Cuts>()
             .init_resource::<crate::severing::Smoulders>()
             .init_resource::<OwnBody>()
+            .init_resource::<OwnHeld>()
             .init_resource::<OwnRemote>()
             .init_resource::<Aim>()
             .init_resource::<CameraTaken>()
@@ -614,6 +636,14 @@ impl Plugin for PlayViewPlugin {
                 cast_shadows
                     .in_set(ShadowsCast)
                     .after(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
+                own_held
+                    .run_if(resource_exists::<View>)
+                    .in_set(OwnHeldSet)
+                    .after(Drawn)
+                    .before(bevy::transform::TransformSystems::Propagate),
             )
             .add_systems(
                 PostUpdate,

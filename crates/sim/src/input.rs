@@ -45,6 +45,38 @@ pub struct Command {
     /// Bits held beyond `buttons` (`holds`): the duel modes' block and
     /// kick (`saber::duel`), and a blaster's aim and feat attack.
     pub holds: u8,
+    /// The aiming hand of a player who aims with a tracked hand (VR):
+    /// where it is and where it points (`HandAim`). None for everyone
+    /// else, whose shots go along the view. Live only: neither snapshots
+    /// nor replays keep it yet (the fork's prototype, `docs` of the VR
+    /// fork: `vr-6dof-combat.md`).
+    pub hand: Option<HandAim>,
+}
+
+/// A tracked aiming hand: its point off the crosshair point
+/// (`combat::mind::crosshair`) in `combat::mind::AIM_STEP`s along the
+/// game's x, y and z, and its pitch and yaw as the command's angles are
+/// (65 536 to the turn, pitch positive looking down, yaw positive turning
+/// left from +X). A player's shots leave from that point along those
+/// angles (`world::firing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HandAim {
+    pub from: [i8; 3],
+    pub angles: [i16; 2],
+}
+
+impl HandAim {
+    /// Its pitch and yaw, degrees, as a view (no roll).
+    pub fn view(&self) -> [f32; 3] {
+        let degrees = |short: i16| f32::from(short) * 360.0 / 65_536.0;
+        [degrees(self.angles[0]), degrees(self.angles[1]), 0.0]
+    }
+
+    /// Its point, off `crosshair` (units).
+    pub fn point(&self, crosshair: [f32; 3]) -> [f32; 3] {
+        let step = crate::combat::mind::AIM_STEP;
+        std::array::from_fn(|i| crosshair[i] + f32::from(self.from[i]) * step)
+    }
 }
 
 impl Command {
@@ -249,6 +281,8 @@ impl TickInput {
                 reply,
                 aim,
                 holds,
+                // Live only (`Command::hand`): a replay plays without it.
+                hand: _,
             } = *command;
             for angle in angles {
                 out.u16(angle as u16);
@@ -309,6 +343,7 @@ impl TickInput {
                 reply: input.u8()?,
                 aim: [input.i8()?, input.i8()?, input.i8()?],
                 holds: input.u8()?,
+                hand: None,
             };
             commands.insert(Seat(seat), command);
         }
@@ -343,5 +378,27 @@ impl TickInput {
             views,
             actions,
         })
+    }
+}
+
+#[cfg(test)]
+mod hand_tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_points_where_its_angles_say_from_its_offset() {
+        let hand = HandAim {
+            from: [2, -4, 6],
+            angles: [-8_192, 16_384],
+        };
+        let [pitch, yaw, roll] = hand.view();
+        assert!((pitch + 45.0).abs() < 1e-3, "looks up 45: {pitch}");
+        assert!((yaw - 90.0).abs() < 1e-3, "turned left 90: {yaw}");
+        assert_eq!(roll, 0.0);
+        let step = crate::combat::mind::AIM_STEP;
+        assert_eq!(
+            hand.point([10.0, 20.0, 30.0]),
+            [10.0 + 2.0 * step, 20.0 - 4.0 * step, 30.0 + 6.0 * step]
+        );
     }
 }

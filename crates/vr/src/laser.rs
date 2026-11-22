@@ -1,6 +1,8 @@
 //! A thin beam from the right controller along its aim (`RightAim`), seen
-//! by the eyes alone, shown while the game asks (`VrLaser::shown`: a menu
-//! to point at), up to where it meets the panel (`VrPointer`).
+//! by the eyes alone, shown while the game asks: a menu to point at
+//! (`VrLaser::shown`), up to where it meets the panel (`VrPointer`); or a
+//! gun to aim (`VrLaser::aim`), from its muzzle along its barrel, its
+//! whole length.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -16,6 +18,9 @@ const THICK: f32 = 0.003;
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct VrLaser {
     pub shown: bool,
+    /// A gun's muzzle and barrel (-Z) in the right aim's space, while the
+    /// beam shows along it; `shown` wins.
+    pub aim: Option<Transform>,
 }
 
 /// The beam, a child of the right aim.
@@ -63,20 +68,28 @@ fn show(
     mut beams: Query<(&mut Visibility, &mut Transform), With<Beam>>,
 ) {
     let tracked = aims.iter().any(|tracked| tracked.0);
-    let shown = if wanted.shown && tracked {
+    let on = wanted.shown || wanted.aim.is_some();
+    let shown = if on && tracked {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    // Up to where it meets the panel, else its whole length.
-    let length = pointer.distance.unwrap_or(LENGTH).min(LENGTH);
+    // Pointing, up to where it meets the panel, else its whole length.
+    let (from, length) = match (wanted.shown, wanted.aim) {
+        (false, Some(from)) => (from, LENGTH),
+        _ => (
+            Transform::IDENTITY,
+            pointer.distance.unwrap_or(LENGTH).min(LENGTH),
+        ),
+    };
     for (mut beam, mut place) in &mut beams {
         beam.set_if_neq(shown);
-        let wanted = Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(
-            1.0,
-            1.0,
-            length / LENGTH,
-        ));
+        let wanted = from
+            * Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(
+                1.0,
+                1.0,
+                length / LENGTH,
+            ));
         if *place != wanted {
             *place = wanted;
         }

@@ -33,6 +33,9 @@ pub struct VrSettings {
     pub panel_distance: f32,
     pub panel_width: f32,
     pub snap_degrees: f32,
+    pub aim_laser: f32,
+    pub gun_pitch: f32,
+    pub saber_pitch: f32,
 }
 
 impl Default for VrSettings {
@@ -50,6 +53,9 @@ impl Default for VrSettings {
             panel_distance: 0.0,
             panel_width: 0.0,
             snap_degrees: 0.0,
+            aim_laser: 0.0,
+            gun_pitch: 0.0,
+            saber_pitch: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -67,7 +73,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 12] = [
+const KEYS: [Key; 15] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -151,6 +157,27 @@ const KEYS: [Key; 12] = [
         default: 0.3,
         range: (0.05, 0.95),
         field: |s| &mut s.bark_height,
+    },
+    Key {
+        name: "aim_laser",
+        about: "With a blaster out, a laser shows where it aims (1 = on, 0 = off).",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.aim_laser,
+    },
+    Key {
+        name: "gun_pitch",
+        about: "How far a gun in your hand tips its barrel up from where the controller points (degrees; negative tips it down). Shots go where the barrel points.",
+        default: 0.0,
+        range: (-90.0, 90.0),
+        field: |s| &mut s.gun_pitch,
+    },
+    Key {
+        name: "saber_pitch",
+        about: "How far a hilt in your hand tips its blade forward from straight out of your fist (degrees; negative tips it back).",
+        default: 0.0,
+        range: (-90.0, 90.0),
+        field: |s| &mut s.saber_pitch,
     },
 ];
 

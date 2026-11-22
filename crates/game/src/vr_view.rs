@@ -40,6 +40,9 @@
 //!
 //! The settings a player tunes are in `vr.ini` (`settings`).
 //!
+//! In first person the body is hidden and the weapons in hand hang from
+//! the controllers; a gun in the right hand aims the shots (`hands`).
+//!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
 //!
@@ -53,6 +56,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+mod hands;
 mod settings;
 
 use settings::VrSettings;
@@ -98,6 +102,17 @@ impl Plugin for VrViewPlugin {
                     .after(crate::play_view::Drawn)
                     .before(vr::FollowAnchor)
                     .before(TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
+                // The controllers placed in the play space, the weapons in
+                // hand known, before the places and visibility propagate.
+                hands::hold
+                    .after(crate::play_view::OwnHeldSet)
+                    .after(vr::FollowAnchor)
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .run_if(resource_exists::<vr::VirtualPad>),
             );
     }
 }

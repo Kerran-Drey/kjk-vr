@@ -1487,6 +1487,29 @@ pub struct Drawn {
     pub blades: Vec<(usize, usize)>,
     /// Each powered item's clip (`Power::show`).
     pub powered: Vec<&'static str>,
+    /// The slot of the weapon each hand holds out (the right hand's first),
+    /// hung from it and shown (`Wielded::in_hand`).
+    pub in_hand: [Option<usize>; 2],
+}
+
+/// A weapon a hand holds out (`Wielded::in_hand`): its model's root, the
+/// point it is held by and turns about (its own space, metres; the model's
+/// origin is its grip), a gun's muzzle, barrel and up, a hilt's first
+/// blade's way out of it.
+#[derive(Debug, Clone, Copy)]
+pub struct InHand {
+    pub root: Entity,
+    pub middle: Vec3,
+    pub gun: Option<GunAxes>,
+    pub blade: Option<Vec3>,
+}
+
+/// A gun's muzzle, barrel and up in its own space (`GunShape`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GunAxes {
+    pub muzzle: Vec3,
+    pub barrel: Vec3,
+    pub up: Vec3,
 }
 
 /// A character's state for its weapons at the drawn moment.
@@ -1844,6 +1867,24 @@ impl Wielded {
         })
     }
 
+    /// The weapon each hand holds out as last drawn, the right hand's
+    /// first: for a headset's view, which hangs them from the controllers.
+    pub fn in_hand(&self) -> [Option<InHand>; 2] {
+        self.drawn.in_hand.map(|slot| {
+            let wield = self.slots.get(slot?)?.as_ref()?;
+            Some(InHand {
+                root: wield.root,
+                middle: wield.middle,
+                gun: wield.gun.as_ref().map(|gun| GunAxes {
+                    muzzle: gun.muzzle,
+                    barrel: gun.barrel,
+                    up: gun.up,
+                }),
+                blade: wield.ends.first().map(|&(_, dir)| dir),
+            })
+        })
+    }
+
     pub fn drawn(&self) -> &Drawn {
         &self.drawn
     }
@@ -1977,6 +2018,9 @@ impl Wielded {
                     wield.away = false;
                 }
                 _ => {}
+            }
+            if shown && hung == Hung::Hand && !wield.away {
+                drawn.in_hand[usize::from(hand == Hand::Left)] = Some(slot);
             }
             for (n, &spec) in wield.blades.iter().enumerate() {
                 let sim = lit.iter().position(|lit| {

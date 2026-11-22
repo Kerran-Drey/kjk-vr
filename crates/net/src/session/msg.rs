@@ -569,7 +569,9 @@ const BUTTONS: u16 = 1 << 6;
 const SELECT: u16 = 1 << 7;
 const AIM: u16 = 1 << 8;
 const HOLDS: u16 = 1 << 9;
-const ALL: u16 = (HOLDS << 1) - 1;
+/// The tracked aiming hand (`Command::hand`, the VR fork's).
+const HAND: u16 = 1 << 10;
+const ALL: u16 = (HAND << 1) - 1;
 
 /// Appends `command` coded against `before`: a varint mask of the fields
 /// that changed (one byte while only the first seven do), then each.
@@ -587,6 +589,7 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         reply,
         aim,
         holds,
+        hand,
     } = *command;
     let mut body = Vec::new();
     let mut mask = 0;
@@ -624,6 +627,19 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
     if holds != before.holds {
         mask |= HOLDS;
         body.push(holds);
+    }
+    if hand != before.hand {
+        mask |= HAND;
+        match hand {
+            None => body.push(0),
+            Some(hand) => {
+                body.push(1);
+                body.extend(hand.from.map(|step| step as u8));
+                for angle in hand.angles {
+                    put_u16(&mut body, angle as u16);
+                }
+            }
+        }
     }
     put_varint(out, u64::from(mask));
     out.extend(body);
@@ -696,6 +712,24 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
             return Err(WireError::Invalid { what: "holds" });
         }
     }
+    let mut hand = before.hand;
+    if mask & HAND != 0 {
+        hand = match input.u8("hand")? {
+            0 => None,
+            1 => {
+                let mut from = [0i8; 3];
+                for step in &mut from {
+                    *step = input.u8("hand")? as i8;
+                }
+                let angles = [input.u16("hand")? as i16, input.u16("hand")? as i16];
+                Some(sim::HandAim { from, angles })
+            }
+            _ => return Err(WireError::Invalid { what: "hand" }),
+        };
+        if hand == before.hand {
+            return Err(WireError::Invalid { what: "hand" });
+        }
+    }
     let [forward, right, up] = axes;
     Ok(Command {
         angles,
@@ -708,6 +742,7 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
         reply,
         aim,
         holds,
+        hand,
     })
 }
 
@@ -1006,5 +1041,42 @@ impl<'a> Fragment<'a> {
             count,
             bytes,
         })
+    }
+}
+
+#[cfg(test)]
+mod hand_tests {
+    use super::*;
+
+    fn round_trip(before: &Command, command: &Command) -> Command {
+        let mut bytes = Vec::new();
+        put_command(&mut bytes, before, command);
+        read_command(&mut Reader::new(&bytes), before).expect("reads back")
+    }
+
+    #[test]
+    fn a_tracked_hand_comes_and_goes_through_the_wire() {
+        let none = Command::default();
+        let held = Command {
+            hand: Some(sim::HandAim {
+                from: [-12, 30, -40],
+                angles: [-2_000, 16_384],
+            }),
+            ..none
+        };
+        assert_eq!(round_trip(&none, &held), held);
+        let moved = Command {
+            hand: Some(sim::HandAim {
+                from: [5, 0, -1],
+                angles: [100, -16_384],
+            }),
+            ..held
+        };
+        assert_eq!(round_trip(&held, &moved), moved);
+        assert_eq!(round_trip(&moved, &none), none);
+        // Unchanged, it costs nothing beyond the mask.
+        let mut bytes = Vec::new();
+        put_command(&mut bytes, &held, &held);
+        assert_eq!(bytes, [0]);
     }
 }
