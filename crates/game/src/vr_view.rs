@@ -2,8 +2,12 @@
 //!
 //! The play space stands at the scene camera, which in first person (F1)
 //! is the player's eyes (in third person the headset floats at the chase
-//! camera). It faces where the character faced when VR began, and turns
-//! only by the right stick's snap turn (`vr::PlaySpace`).
+//! camera). It faces where the character faces whenever the camera cuts
+//! (a load, an area's start, F1) or the right stick is clicked, and
+//! otherwise turns only by the right stick's snap turn (`vr::PlaySpace`).
+//!
+//! The rooms' occlusion queries are off in a VR build (`room_queries`):
+//! they are made from the window's camera, which the headset looks past.
 //!
 //! The head leads the character: what the headset turns each frame comes
 //! into `Actions` as a pad's right stick would (`Actions::turn`), so the
@@ -51,8 +55,10 @@ fn into_actions(turn: Res<vr::HeadTurn>, sticks: Res<vr::VrSticks>, mut actions:
 
 fn anchor_to_camera(cameras: Query<&Transform, SceneCamera>, mut anchor: ResMut<vr::VrAnchor>) {
     let Ok(camera) = cameras.single() else {
+        anchor.present = false;
         return;
     };
+    anchor.present = true;
     anchor.eye = camera.translation;
     anchor.forward = *camera.forward();
 }

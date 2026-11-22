@@ -124,8 +124,10 @@ impl Plugin for RoomQueriesPlugin {
     }
 }
 
+/// Off in a VR build: the queries are made from the window's camera, which
+/// the headset's views look past (`vr_view`).
 fn enabled() -> bool {
-    std::env::var("KJK_ROOM_QUERIES").as_deref() != Ok("off")
+    !cfg!(feature = "vr") && std::env::var("KJK_ROOM_QUERIES").as_deref() != Ok("off")
 }
 
 /// The box's 8 corners. Bit 0 of a corner's index picks the high x, bit 1

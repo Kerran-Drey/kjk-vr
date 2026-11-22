@@ -6,9 +6,10 @@
 //! The head leads the body: what the headset turns each frame (and each
 //! snap turn) is handed to the game as a turn of the view (`HeadTurn`),
 //! as the mouse's would be, so the player walks where they look. The
-//! play space's facing is first set from the anchor's (`PlaySpace::aligned`
-//! false), so the player starts looking where the character faces;
-//! clicking the right stick sets it so again.
+//! play space's facing is set from the anchor's (`PlaySpace::aligned`
+//! false), so the player looks where the character faces, whenever the
+//! camera cuts (it first shows, or jumps: a load, an area's start, a
+//! transition, `CUT_METRES`) and when the right stick is clicked.
 //!
 //! The anchor is in Bevy's space, where the game draws: Y up, metres (the
 //! game's own Z-up space is turned into it by `scene::game_to_bevy`).
@@ -39,11 +40,13 @@ pub fn with_xr<G: PluginGroup>(plugins: G) -> PluginGroupBuilder {
 
 /// Where the play space stands, in Bevy's space: the eye. `forward`, the
 /// way the character faces, sets the play space's facing when it is not
-/// aligned (`PlaySpace`).
+/// aligned (`PlaySpace`). `present` while the game has a camera to stand
+/// at (none on the loading screen or in the menus without a scene).
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct VrAnchor {
     pub eye: Vec3,
     pub forward: Vec3,
+    pub present: bool,
 }
 
 impl Default for VrAnchor {
@@ -51,7 +54,22 @@ impl Default for VrAnchor {
         Self {
             eye: Vec3::ZERO,
             forward: Vec3::NEG_Z,
+            present: false,
         }
+    }
+}
+
+/// A camera moving farther than this (metres) in one frame cut: the play
+/// space re-aligns. A run is some 6 m/s, under 0.1 m a frame.
+pub const CUT_METRES: f32 = 1.5;
+
+/// Whether the camera cut between two frames' eyes (`None` with no camera):
+/// it showed, or jumped past `CUT_METRES`.
+fn cut(was: Option<Vec3>, now: Option<Vec3>) -> bool {
+    match (was, now) {
+        (None, Some(_)) => true,
+        (Some(was), Some(now)) => was.distance(now) > CUT_METRES,
+        _ => false,
     }
 }
 
@@ -168,7 +186,13 @@ fn turn(
     mut space: ResMut<PlaySpace>,
     mut turned: ResMut<HeadTurn>,
     mut last: Local<Option<f32>>,
+    mut last_eye: Local<Option<Vec3>>,
 ) {
+    let eye = anchor.present.then_some(anchor.eye);
+    if cut(*last_eye, eye) {
+        space.aligned = false;
+    }
+    *last_eye = eye;
     // The left eye's facing is the head's (both eyes face alike).
     let head = cameras
         .iter()
@@ -178,8 +202,10 @@ fn turn(
         space.aligned = false;
         snap.recentre = false;
     }
-    let done = step(head, *last, snap.take(), *space, yaw_of(anchor.forward));
-    if !space.aligned && head.is_some() {
+    // Aligned once there is a head to turn and a character to face.
+    let facing = eye.and(yaw_of(anchor.forward));
+    let done = step(head, *last, snap.take(), *space, facing);
+    if !space.aligned && head.is_some() && facing.is_some() {
         space.aligned = true;
     }
     space.yaw = done.yaw;
@@ -227,6 +253,7 @@ mod tests {
         let anchor = VrAnchor {
             eye: Vec3::new(1.0, 1.6, 2.0),
             forward: Vec3::NEG_Z,
+            present: true,
         };
         let place = origin(
             &anchor,
@@ -267,6 +294,23 @@ mod tests {
         let done = step(Some(-PI + 0.05), Some(PI - 0.05), 0, ALIGNED, None);
         // 0.1 rad to the left, not 2π - 0.1 to the right.
         assert!((done.turn.x + 0.1f32.to_degrees()).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_camera_that_shows_or_jumps_cuts() {
+        let here = Vec3::new(1.0, 1.6, 2.0);
+        assert!(cut(None, Some(here)));
+        assert!(cut(Some(here), Some(here + Vec3::X * 2.0)));
+        assert!(!cut(Some(here), Some(here + Vec3::X * 0.1)));
+        assert!(!cut(Some(here), None));
+        assert!(!cut(None, None));
+    }
+
+    #[test]
+    fn with_no_character_to_face_the_space_waits() {
+        let done = step(Some(0.5), None, 0, PlaySpace::default(), None);
+        assert_eq!(done.yaw, 0.0);
+        assert_eq!(done.turn, Vec2::ZERO);
     }
 
     #[test]
