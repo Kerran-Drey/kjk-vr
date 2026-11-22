@@ -488,7 +488,12 @@ fn track_aim(actions: Option<Res<Actions>>, session: Res<OxrSession>, mut comman
     let mut track = |action: &openxr::Action<openxr::Posef>, name: &str| match session
         .create_action_space(action, openxr::Path::NULL, Isometry3d::IDENTITY)
     {
-        Ok(space) => Some(commands.spawn((space, Tracked::default())).id()),
+        // Shown, so what the game hangs from it shows as it says.
+        Ok(space) => Some(
+            commands
+                .spawn((space, Tracked::default(), Visibility::Visible))
+                .id(),
+        ),
         Err(error) => {
             error!("vr: the {name} could not be tracked: {error}");
             None

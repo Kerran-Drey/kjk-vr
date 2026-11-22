@@ -1501,6 +1501,8 @@ pub struct Drawn {
 #[derive(Debug, Clone, Copy)]
 pub struct InHand {
     pub root: Entity,
+    /// The hand node it hangs from, and its place there.
+    pub hand: Entity,
     pub local: Transform,
     pub middle: Vec3,
     pub gun: Option<GunAxes>,
@@ -1878,6 +1880,7 @@ impl Wielded {
             let wield = self.slots.get(slot?)?.as_ref()?;
             Some(InHand {
                 root: wield.root,
+                hand: wield.hand,
                 local: wield.local,
                 middle: wield.middle,
                 gun: wield.gun.as_ref().map(|gun| GunAxes {

@@ -14,10 +14,13 @@
 //!   straight up with the controller held level). Both pistols of a pair
 //!   are in their own hands. A lit blade's way out of its hilt is measured
 //!   where it was drawn (`scene::DrawnBlades`) rather than taken from the
-//!   model, once (`Measured`). The weapons are still the body's: the
-//!   weapons code shows, lights and hangs them as before, and only their
-//!   place under the hand is ours, put back as that code has it
-//!   (`InHand::local`) when we let go of them.
+//!   model, once (`Measured`). While held, a weapon hangs from the
+//!   controller's grip pose itself (an `XrSpace` entity), so nothing done
+//!   to the hidden body moves it; let go, it hangs from its hand node again
+//!   at the place the weapons code gives it there (`InHand::hand`,
+//!   `InHand::local`). The weapons code still shows and lights them, and
+//!   whenever it hangs one elsewhere (a saber thrown, put away), that
+//!   stands.
 //! - **While a menu is open** (or anything else takes the pointer) the
 //!   weapons are hidden.
 //! - **A gun in hand aims the shots** (`sim::Command::hand`, and
@@ -43,13 +46,26 @@ use crate::weapons::InHand;
 const MEASURE_FROM_M: f32 = 0.3;
 
 /// What we took over: the body we hid and whose it is, and each weapon we
-/// hang from a controller with the hand it hung from and its place there
-/// as the weapons code has it.
+/// hang from a controller.
 #[derive(Default)]
 pub(super) struct Taken {
     body: Option<(Entity, Option<sim::SimId>)>,
-    weapons: HashMap<Entity, (Entity, Transform)>,
+    weapons: HashMap<Entity, Held>,
 }
+
+/// A weapon hung from a controller's grip pose (`grip`): the hand node it
+/// hung from, its place there as the weapons code has it, and its size in
+/// the world as it hung there.
+#[derive(Clone, Copy)]
+struct Held {
+    grip: Entity,
+    hand: Entity,
+    local: Transform,
+    scale: Vec3,
+}
+
+/// How often the held blades' ways are logged (seconds).
+const LOG_EVERY_S: f32 = 2.0;
 
 /// Each held hilt's first blade as drawn, in the hilt's own space: where
 /// it leaves it and which way it runs.
@@ -63,15 +79,20 @@ struct Hand {
     aim: Option<Affine3A>,
 }
 
+/// Seconds since the held blades' ways were last logged.
+#[derive(Default)]
+pub(super) struct Logged(f32);
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn hold(
     held: Option<Res<OwnHeld>>,
     settings: Res<VrSettings>,
-    claim: Res<vr::PointerClaim>,
-    open: Option<Res<crate::ui_view::UiOpen>>,
-    fire: Option<Res<crate::shots::OwnFire>>,
-    aim: Option<Res<crate::play_view::Aim>>,
-    drawn: Option<Res<crate::scene::DrawnBlades>>,
+    (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
+    (fire, aim, drawn): (
+        Option<Res<crate::shots::OwnFire>>,
+        Option<Res<crate::play_view::Aim>>,
+        Option<Res<crate::scene::DrawnBlades>>,
+    ),
     poses: Query<
         (
             Entity,
@@ -94,7 +115,9 @@ pub(super) fn hold(
     mut visibility: Query<&mut Visibility>,
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
-    (mut taken, mut measured): (Local<Taken>, Local<Measured>),
+    mut commands: Commands,
+    time: Res<Time>,
+    (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
     let (who, body, held_hands) = held.map_or((None, None, [None; 2]), |held| {
         (held.who, held.body, held.hands)
@@ -102,12 +125,19 @@ pub(super) fn hold(
     // The controllers.
     let mut hands = [Hand::default(); 2];
     let mut aims = [None; 2];
+    let mut grips = [None; 2];
     for (pose, tracked, right_grip, right_aim, left_grip, left_aim) in &poses {
         if right_aim {
             aims[0] = Some(pose);
         }
         if left_aim {
             aims[1] = Some(pose);
+        }
+        if right_grip {
+            grips[0] = Some(pose);
+        }
+        if left_grip {
+            grips[1] = Some(pose);
         }
         if !tracked.0 {
             continue;
@@ -139,49 +169,75 @@ pub(super) fn hold(
     // The weapons.
     let mut kept = Vec::new();
     let mut guns = [None; 2];
+    let mut blades = Vec::new();
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
+        let (Some(grip), Some(grip_at)) = (grips[n], hand.grip) else {
+            continue;
+        };
         let Ok(parent) = parents.get(in_hand.root).map(ChildOf::parent) else {
             continue;
         };
-        let Some(hung_from) = world(parent, &transforms, &parents) else {
-            continue;
+        // Taken from its hand node (or hung there again by the weapons
+        // code): its size there.
+        let was = taken.weapons.get(&in_hand.root).copied();
+        let scale = match was {
+            Some(held) if parent == held.grip => held.scale,
+            _ => {
+                let Some(hung_from) = world(parent, &transforms, &parents) else {
+                    continue;
+                };
+                let (scale, _, _) = hung_from.to_scale_rotation_translation();
+                scale * in_hand.local.scale
+            }
         };
         // A lit blade's way as drawn last frame, in the hilt's space.
         if let (Some(spec), Some(drawn)) = (in_hand.blade_spec, drawn.as_deref())
-            && !measured.0.contains_key(&in_hand.root)
             && let Some(Some([from, tip])) = drawn.0.get(spec)
             && let Ok(hilt) = globals.get(in_hand.root)
         {
             let to_bevy = crate::scene::game_to_bevy();
             let (from, tip) = (to_bevy * *from, to_bevy * *tip);
             if from.distance(tip) >= MEASURE_FROM_M {
-                let into = hilt.affine().inverse();
-                let start = into.transform_point3(from);
-                let way = into.transform_vector3(tip - from).normalize_or_zero();
-                info!(
-                    "vr: a held blade measured: from {start:?} along {way:?} in its hilt (its model says {:?})",
-                    in_hand.blade
-                );
-                measured.0.insert(in_hand.root, (start, way));
+                blades.push((n, (tip - from).normalize_or_zero()));
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    measured.0.entry(in_hand.root)
+                {
+                    let into = hilt.affine().inverse();
+                    let start = into.transform_point3(from);
+                    let way = into.transform_vector3(tip - from).normalize_or_zero();
+                    info!(
+                        "vr: a held blade measured: from {start:?} along {way:?} in its hilt (its model says {:?})",
+                        in_hand.blade
+                    );
+                    entry.insert((start, way));
+                }
             }
         }
-        let Ok(mut transform) = transforms.get_mut(in_hand.root) else {
-            continue;
-        };
-        taken.weapons.insert(in_hand.root, (parent, in_hand.local));
-        // Its size in the world as hung from the hand.
-        let (scale, _, _) = hung_from.to_scale_rotation_translation();
         let holding = InHand {
             blade: measured.0.get(&in_hand.root).copied().or(in_hand.blade),
             ..*in_hand
         };
-        let Some(place) = place_in_hand(&holding, hand, &settings, scale * in_hand.local.scale)
-        else {
+        let Some(place) = place_in_hand(&holding, hand, &settings, scale) else {
             continue;
         };
-        let local = Transform::from_matrix((hung_from.inverse() * place).into());
-        if *transform != local {
+        taken.weapons.insert(
+            in_hand.root,
+            Held {
+                grip,
+                hand: in_hand.hand,
+                local: in_hand.local,
+                scale,
+            },
+        );
+        // Hung from the controller's grip, at the place there.
+        if parent != grip {
+            commands.entity(in_hand.root).insert(ChildOf(grip));
+        }
+        let local = Transform::from_matrix((grip_at.inverse() * place).into());
+        if let Ok(mut transform) = transforms.get_mut(in_hand.root)
+            && *transform != local
+        {
             *transform = local;
         }
         let shown = if menu {
@@ -202,17 +258,33 @@ pub(super) fn hold(
         .copied()
         .collect();
     for weapon in let_go {
-        let Some((parent, local)) = taken.weapons.remove(&weapon) else {
+        let Some(held) = taken.weapons.remove(&weapon) else {
             continue;
         };
-        // Back where the weapons code hangs it in that hand, unless it hung
-        // it elsewhere since.
-        if parents.get(weapon).map(ChildOf::parent).ok() == Some(parent)
-            && let Ok(mut transform) = transforms.get_mut(weapon)
-        {
-            *transform = local;
+        // Back on its hand node where the weapons code hangs it, unless
+        // that code hung it elsewhere since.
+        if parents.get(weapon).map(ChildOf::parent).ok() == Some(held.grip) {
+            commands
+                .entity(weapon)
+                .insert((ChildOf(held.hand), held.local));
         }
         show(weapon, &mut visibility, Visibility::Inherited);
+    }
+    // Which way the held blades point as drawn, in their controller's aim
+    // (-Z where it points, +Y its top), now and then.
+    logged.0 += time.delta_secs();
+    if logged.0 >= LOG_EVERY_S && !blades.is_empty() {
+        logged.0 = 0.0;
+        for (n, way) in &blades {
+            if let Some(aim) = hands[*n].aim {
+                let along = aim.inverse().transform_vector3(*way).normalize_or_zero();
+                info!(
+                    "vr: the {} hand's blade as drawn points {along:?} in its controller's aim (wanted {:?})",
+                    ["right", "left"][*n],
+                    Quat::from_rotation_x(settings.saber_angle.to_radians()) * Vec3::NEG_Z
+                );
+            }
+        }
     }
     measured.0.retain(|hilt, _| kept.contains(hilt));
 
@@ -391,6 +463,7 @@ mod tests {
         };
         let in_hand = InHand {
             root: Entity::PLACEHOLDER,
+            hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
             middle: Vec3::ZERO,
@@ -429,6 +502,7 @@ mod tests {
         // The blade leaves the hilt's top, 0.25 m over where it is held.
         let mut in_hand = InHand {
             root: Entity::PLACEHOLDER,
+            hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
             middle: Vec3::new(0.0, 0.0, 0.1),
