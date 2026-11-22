@@ -247,6 +247,7 @@ impl Script {
                     aim: [0; 3],
                     holds: segment.holds,
                     hand: None,
+                    left_hand: None,
                 };
             }
             from = to;

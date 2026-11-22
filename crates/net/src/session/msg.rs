@@ -569,9 +569,11 @@ const BUTTONS: u16 = 1 << 6;
 const SELECT: u16 = 1 << 7;
 const AIM: u16 = 1 << 8;
 const HOLDS: u16 = 1 << 9;
-/// The tracked aiming hand (`Command::hand`, the VR fork's).
+/// The tracked aiming hands (`Command::hand`, `Command::left_hand`, the
+/// VR fork's).
 const HAND: u16 = 1 << 10;
-const ALL: u16 = (HAND << 1) - 1;
+const LEFT_HAND: u16 = 1 << 11;
+const ALL: u16 = (LEFT_HAND << 1) - 1;
 
 /// Appends `command` coded against `before`: a varint mask of the fields
 /// that changed (one byte while only the first seven do), then each.
@@ -590,6 +592,7 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         aim,
         holds,
         hand,
+        left_hand,
     } = *command;
     let mut body = Vec::new();
     let mut mask = 0;
@@ -628,21 +631,54 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         mask |= HOLDS;
         body.push(holds);
     }
-    if hand != before.hand {
-        mask |= HAND;
-        match hand {
-            None => body.push(0),
-            Some(hand) => {
-                body.push(1);
-                body.extend(hand.from.map(|step| step as u8));
-                for angle in hand.angles {
-                    put_u16(&mut body, angle as u16);
-                }
-            }
+    for (hand, before, bit) in [
+        (hand, before.hand, HAND),
+        (left_hand, before.left_hand, LEFT_HAND),
+    ] {
+        if hand != before {
+            mask |= bit;
+            put_hand(&mut body, hand);
         }
     }
     put_varint(out, u64::from(mask));
     out.extend(body);
+}
+
+/// A tracked hand: 0 for none, else 1, its offset and its angles.
+fn put_hand(body: &mut Vec<u8>, hand: Option<sim::HandAim>) {
+    match hand {
+        None => body.push(0),
+        Some(hand) => {
+            body.push(1);
+            body.extend(hand.from.map(|step| step as u8));
+            for angle in hand.angles {
+                put_u16(body, angle as u16);
+            }
+        }
+    }
+}
+
+/// A tracked hand as `put_hand` codes it, changed from `before`.
+fn read_hand(
+    input: &mut Reader,
+    before: Option<sim::HandAim>,
+) -> Result<Option<sim::HandAim>, WireError> {
+    let hand = match input.u8("hand")? {
+        0 => None,
+        1 => {
+            let mut from = [0i8; 3];
+            for step in &mut from {
+                *step = input.u8("hand")? as i8;
+            }
+            let angles = [input.u16("hand")? as i16, input.u16("hand")? as i16];
+            Some(sim::HandAim { from, angles })
+        }
+        _ => return Err(WireError::Invalid { what: "hand" }),
+    };
+    if hand == before {
+        return Err(WireError::Invalid { what: "hand" });
+    }
+    Ok(hand)
 }
 
 /// The selections a command carries, sent together.
@@ -714,21 +750,11 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
     }
     let mut hand = before.hand;
     if mask & HAND != 0 {
-        hand = match input.u8("hand")? {
-            0 => None,
-            1 => {
-                let mut from = [0i8; 3];
-                for step in &mut from {
-                    *step = input.u8("hand")? as i8;
-                }
-                let angles = [input.u16("hand")? as i16, input.u16("hand")? as i16];
-                Some(sim::HandAim { from, angles })
-            }
-            _ => return Err(WireError::Invalid { what: "hand" }),
-        };
-        if hand == before.hand {
-            return Err(WireError::Invalid { what: "hand" });
-        }
+        hand = read_hand(input, before.hand)?;
+    }
+    let mut left_hand = before.left_hand;
+    if mask & LEFT_HAND != 0 {
+        left_hand = read_hand(input, before.left_hand)?;
     }
     let [forward, right, up] = axes;
     Ok(Command {
@@ -743,6 +769,7 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
         aim,
         holds,
         hand,
+        left_hand,
     })
 }
 
@@ -1074,6 +1101,17 @@ mod hand_tests {
         };
         assert_eq!(round_trip(&held, &moved), moved);
         assert_eq!(round_trip(&moved, &none), none);
+        // Both hands, each on its own.
+        let both = Command {
+            left_hand: Some(sim::HandAim {
+                from: [-5, 7, 0],
+                angles: [-100, 300],
+            }),
+            ..moved
+        };
+        assert_eq!(round_trip(&moved, &both), both);
+        assert_eq!(round_trip(&none, &both), both);
+        assert_eq!(round_trip(&both, &held), held);
         // Unchanged, it costs nothing beyond the mask.
         let mut bytes = Vec::new();
         put_command(&mut bytes, &held, &held);

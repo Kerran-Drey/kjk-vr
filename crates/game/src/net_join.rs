@@ -867,7 +867,8 @@ pub(crate) fn advance(
     // Its shots go where the middle of its screen looks.
     let command = sim::Command {
         aim: camera_aim.0,
-        hand: camera_aim.1,
+        hand: camera_aim.1[0],
+        left_hand: camera_aim.1[1],
         ..command
     };
     // The frame makes its commands with the client locked (the net thread

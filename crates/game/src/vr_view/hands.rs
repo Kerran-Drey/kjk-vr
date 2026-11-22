@@ -6,15 +6,18 @@
 //! - **The weapons in hand hang from the controllers**: each hand's
 //!   (`play_view::OwnHeld`, from `weapons::Wielded::in_hand`) placed at
 //!   that controller's grip, a gun's barrel along where the controller
-//!   aims (tipped by `gun_pitch`), a hilt's blade straight out of the fist
-//!   (tipped by `saber_pitch`). They are still the body's: the weapons
+//!   aims (tipped by `gun_pitch`), a lightsaber's or a melee weapon's
+//!   blade standing up from where it aims (`saber_angle` above it: 90,
+//!   straight up with the controller held level; both pistols of a pair
+//!   in their own hands). They are still the body's: the weapons
 //!   code shows, lights and hangs them as before, and only their place
 //!   under the hand is ours, put back when we let go of them.
 //! - **While a menu is open** (or anything else takes the pointer) the
 //!   weapons are hidden.
-//! - **A gun in the right hand aims the shots** (`sim::Command::hand`,
-//!   through `sim_host::CameraAim`): they leave its muzzle along its
-//!   barrel, and a laser shows along it (`aim_laser`). The head still walks
+//! - **A gun in hand aims the shots** (`sim::Command::hand`, and
+//!   `left_hand` for the left gun of a pair, through
+//!   `sim_host::CameraAim`): they leave its muzzle along its barrel, and a
+//!   laser shows along the right one (`aim_laser`). The head still walks
 //!   and looks. A prototype: the hand is live only (no replay or save
 //!   keeps it). A blade's cuts still come from the body's animation.
 //!
@@ -110,7 +113,7 @@ pub(super) fn hold(
 
     // The weapons.
     let mut kept = Vec::new();
-    let mut gun = None;
+    let mut guns = [None; 2];
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
         let Ok(parent) = parents.get(in_hand.root).map(ChildOf::parent) else {
@@ -142,13 +145,11 @@ pub(super) fn hold(
         };
         show(in_hand.root, &mut visibility, shown);
         kept.push(in_hand.root);
-        if n == 0 {
-            gun = in_hand.gun.map(|axes| {
-                let muzzle = place.transform_point3(axes.muzzle);
-                let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
-                (muzzle, barrel)
-            });
-        }
+        guns[n] = in_hand.gun.map(|axes| {
+            let muzzle = place.transform_point3(axes.muzzle);
+            let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
+            (muzzle, barrel)
+        });
     }
     let let_go: Vec<Entity> = (taken.weapons.keys())
         .filter(|weapon| !kept.contains(weapon))
@@ -170,14 +171,14 @@ pub(super) fn hold(
     // The shots, and the laser along them.
     let blaster = fire.is_some_and(|fire| fire.reticle.is_some());
     let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
-    let aimed = gun
-        .filter(|_| blaster && !menu && taken.body.is_some())
-        .zip(crosshair);
+    let aiming = blaster && !menu && taken.body.is_some();
+    let aimed = guns.map(|gun| gun.filter(|_| aiming).zip(crosshair));
     if let Some(mut camera_aim) = camera_aim {
-        camera_aim.1 =
-            aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair));
+        camera_aim.1 = aimed.map(|aimed| {
+            aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
+        });
     }
-    let along = aimed
+    let along = aimed[0]
         .filter(|_| settings.aim_laser >= 0.5)
         .and_then(|((muzzle, barrel), _)| {
             let aim_place = world(right_aim?, &transforms, &parents)?;
@@ -198,7 +199,9 @@ pub(super) fn hold(
 /// controller is tracked: a gun's grip at the controller's grip, its
 /// barrel along the controller's aim (tipped up by `gun_pitch`); anything
 /// else by its middle at the grip, its blade (a hilt's, else its +Z, as a
-/// KOTOR weapon hangs) out of the fist (tipped forward by `saber_pitch`).
+/// KOTOR weapon hangs) `saber_angle` up from the controller's aim (90:
+/// straight up as the controller points level). The aim pose turns both:
+/// held by the grip pose's turn, a hilt pointed back at the player.
 fn place_in_hand(
     in_hand: &InHand,
     hand: Hand,
@@ -206,27 +209,35 @@ fn place_in_hand(
     scale: Vec3,
 ) -> Option<Affine3A> {
     let grip = hand.grip.or(hand.aim)?;
-    let (_, grip_turn, at) = grip.to_scale_rotation_translation();
-    let (turn, model) = match in_hand.gun {
-        Some(gun) => {
-            let (_, aim_turn, _) = hand.aim.unwrap_or(grip).to_scale_rotation_translation();
-            let tip = Quat::from_rotation_x(settings.gun_pitch.to_radians());
-            (aim_turn * tip, model_turn(gun.barrel, gun.up))
-        }
+    let (_, _, at) = grip.to_scale_rotation_translation();
+    let (_, aim_turn, _) = hand.aim.unwrap_or(grip).to_scale_rotation_translation();
+    let (tip, model) = match in_hand.gun {
+        Some(gun) => (settings.gun_pitch, model_turn(gun.barrel, gun.up)),
         None => {
-            let blade = in_hand.blade.unwrap_or(Vec3::Z);
-            let tip = Quat::from_rotation_x(-settings.saber_pitch.to_radians());
+            let blade = blade_way(in_hand);
             (
-                grip_turn * tip,
+                settings.saber_angle,
                 model_turn(blade, blade.any_orthonormal_vector()),
             )
         }
     };
+    let turn = aim_turn * Quat::from_rotation_x(tip.to_radians());
     Some(
         Affine3A::from_rotation_translation(turn * model, at)
             * Affine3A::from_scale(scale)
             * Affine3A::from_translation(-in_hand.middle),
     )
+}
+
+/// Which way a held weapon's blade runs in its own space: its hilt's first
+/// blade's way, away from where it is held (a way pointing back into the
+/// hilt is turned round), else +Z (as KOTOR hangs a weapon in hand).
+fn blade_way(in_hand: &InHand) -> Vec3 {
+    match in_hand.blade {
+        Some((from, way)) if (from - in_hand.middle).dot(way) < 0.0 => -way,
+        Some((_, way)) => way,
+        None => Vec3::Z,
+    }
 }
 
 /// The turn that brings a model's `forward` to -Z and its `up` to +Y.
@@ -348,36 +359,63 @@ mod tests {
     }
 
     #[test]
-    fn a_hilt_holds_its_blade_out_of_the_fist_by_its_middle() {
-        let in_hand = InHand {
+    fn a_hilt_stands_its_blade_up_held_by_its_middle() {
+        // The blade leaves the hilt's top, 0.25 m over where it is held.
+        let mut in_hand = InHand {
             root: Entity::PLACEHOLDER,
             middle: Vec3::new(0.0, 0.0, 0.1),
             gun: None,
-            blade: Some(Vec3::Z),
+            blade: Some((Vec3::new(0.0, 0.0, 0.35), Vec3::Z)),
         };
-        let grip = Affine3A::from_translation(Vec3::new(0.2, 1.0, -0.3));
+        // The grip turned about any way (it does not turn the blade); the
+        // controller aiming level along -Z.
         let hand = Hand {
-            grip: Some(grip),
-            aim: None,
+            grip: Some(Affine3A::from_rotation_translation(
+                Quat::from_rotation_y(std::f32::consts::PI),
+                Vec3::new(0.2, 1.0, -0.3),
+            )),
+            aim: Some(Affine3A::from_translation(Vec3::new(0.2, 1.0, -0.35))),
         };
-        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
-        assert!(
-            place
-                .transform_vector3(Vec3::Z)
-                .abs_diff_eq(Vec3::NEG_Z, 1e-5)
-        );
-        let middle = place.transform_point3(in_hand.middle);
+        let blade = |in_hand: &InHand, settings: &VrSettings| {
+            let place = place_in_hand(in_hand, hand, settings, Vec3::ONE).unwrap();
+            (
+                place.transform_vector3(blade_way(in_hand)),
+                place.transform_point3(in_hand.middle),
+            )
+        };
+        let (up, middle) = blade(&in_hand, &VrSettings::default());
+        assert!(up.abs_diff_eq(Vec3::Y, 1e-5), "straight up: {up}");
         assert!(
             middle.abs_diff_eq(Vec3::new(0.2, 1.0, -0.3), 1e-5),
             "{middle}"
         );
-        // Tipped forward 90 degrees: the blade points down.
-        let settings = VrSettings {
-            saber_pitch: 90.0,
-            ..VrSettings::default()
-        };
-        let place = place_in_hand(&in_hand, hand, &settings, Vec3::ONE).unwrap();
-        let blade = place.transform_vector3(Vec3::Z);
-        assert!(blade.abs_diff_eq(Vec3::NEG_Y, 1e-5), "{blade}");
+        // At 0 along where the controller points; at 45 up and forward.
+        for (angle, wanted) in [
+            (0.0, Vec3::NEG_Z),
+            (45.0, Vec3::new(0.0, 1.0, -1.0).normalize()),
+        ] {
+            let settings = VrSettings {
+                saber_angle: angle,
+                ..VrSettings::default()
+            };
+            let (way, _) = blade(&in_hand, &settings);
+            assert!(way.abs_diff_eq(wanted, 1e-5), "{angle}: {way}");
+        }
+        // A blade said to run back into its hilt still stands up, away
+        // from the hand.
+        in_hand.blade = Some((Vec3::new(0.0, 0.0, 0.35), Vec3::NEG_Z));
+        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
+        let tip = place.transform_point3(Vec3::new(0.0, 0.0, 0.35));
+        assert!(tip.y > 1.2, "the blade's start is above the hand: {tip}");
+        assert!(
+            place
+                .transform_vector3(Vec3::NEG_Z)
+                .abs_diff_eq(Vec3::NEG_Y, 1e-5),
+            "the model's -Z runs down"
+        );
+        // A melee weapon without blade ends: its +Z up.
+        in_hand.blade = None;
+        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
+        assert!(place.transform_vector3(Vec3::Z).abs_diff_eq(Vec3::Y, 1e-5));
     }
 }

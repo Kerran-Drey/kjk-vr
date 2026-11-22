@@ -1495,13 +1495,13 @@ pub struct Drawn {
 /// A weapon a hand holds out (`Wielded::in_hand`): its model's root, the
 /// point it is held by and turns about (its own space, metres; the model's
 /// origin is its grip), a gun's muzzle, barrel and up, a hilt's first
-/// blade's way out of it.
+/// blade: where it leaves the hilt and which way it runs.
 #[derive(Debug, Clone, Copy)]
 pub struct InHand {
     pub root: Entity,
     pub middle: Vec3,
     pub gun: Option<GunAxes>,
-    pub blade: Option<Vec3>,
+    pub blade: Option<BladeEnd>,
 }
 
 /// A gun's muzzle, barrel and up in its own space (`GunShape`).
@@ -1880,7 +1880,7 @@ impl Wielded {
                     barrel: gun.barrel,
                     up: gun.up,
                 }),
-                blade: wield.ends.first().map(|&(_, dir)| dir),
+                blade: wield.ends.first().copied(),
             })
         })
     }

@@ -1217,10 +1217,11 @@ impl Controls {
 /// (`Command::aim`, set by `play_view` from its camera's ray; none while no
 /// camera of the player's looks): every own command carries it, so its
 /// shots go where the screen's middle looks.
-/// The second is the tracked aiming hand (`Command::hand`), set by the VR
+/// The second is the tracked aiming hands, right and left (`Command::hand`,
+/// `Command::left_hand`), set by the VR
 /// view (`vr_view`) while a headset's controller aims; none otherwise.
 #[derive(Resource, Default)]
-pub struct CameraAim(pub [i8; 3], pub Option<sim::HandAim>);
+pub struct CameraAim(pub [i8; 3], pub [Option<sim::HandAim>; 2]);
 
 /// The player's command in `kjk play`: the mouse looks, WASD moves (or the
 /// pad's stick, as far as it is pushed: `pad::step`), space
@@ -1294,6 +1295,7 @@ pub(crate) fn player_command(
         .fold(0, |bits, (_, bit)| bits | bit),
         // The tracked hand's, put in as the command is sent (`CameraAim`).
         hand: None,
+        left_hand: None,
     };
     let mut command = share_button(command, actions.block_shared, || *hand);
     let own_key = held(Action::DuelAltAttack);
@@ -2640,7 +2642,8 @@ fn advance(
         let own = match (&authority.source, &authority.driver, own) {
             (Source::Live { .. }, Driver::Player(_), Some(command)) => Some(Command {
                 aim: camera_aim.0,
-                hand: camera_aim.1,
+                hand: camera_aim.1[0],
+                left_hand: camera_aim.1[1],
                 ..command
             }),
             (_, _, own) => own,

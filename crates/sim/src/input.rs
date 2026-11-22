@@ -51,6 +51,9 @@ pub struct Command {
     /// nor replays keep it yet (the fork's prototype, `docs` of the VR
     /// fork: `vr-6dof-combat.md`).
     pub hand: Option<HandAim>,
+    /// The left hand's, as `hand` is the right's: a pair of pistols fires
+    /// the left one's shots from it (`world::firing`).
+    pub left_hand: Option<HandAim>,
 }
 
 /// A tracked aiming hand: its point off the crosshair point
@@ -283,6 +286,7 @@ impl TickInput {
                 holds,
                 // Live only (`Command::hand`): a replay plays without it.
                 hand: _,
+                left_hand: _,
             } = *command;
             for angle in angles {
                 out.u16(angle as u16);
@@ -344,6 +348,7 @@ impl TickInput {
                 aim: [input.i8()?, input.i8()?, input.i8()?],
                 holds: input.u8()?,
                 hand: None,
+                left_hand: None,
             };
             commands.insert(Seat(seat), command);
         }

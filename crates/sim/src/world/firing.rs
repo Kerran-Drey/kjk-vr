@@ -480,10 +480,12 @@ pub(super) fn fire(
             let ps = &player.0;
             // A player aiming with a tracked hand (`Command::hand`) shoots
             // from it along it; the view still walks and looks.
-            let tracked = if creature {
-                None
-            } else {
-                fighter.last_command.hand
+            // A pair's left gun from the left hand.
+            let command = &fighter.last_command;
+            let tracked = match (creature, pair && hand == 1) {
+                (true, _) => None,
+                (false, true) => command.left_hand,
+                (false, false) => command.hand,
             };
             let held_at = tracked.map(|aim| aim.point(mind::crosshair(ps)));
             let eye = held_at.unwrap_or_else(|| mind::eye(ps));

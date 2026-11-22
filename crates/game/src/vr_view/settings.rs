@@ -35,7 +35,7 @@ pub struct VrSettings {
     pub snap_degrees: f32,
     pub aim_laser: f32,
     pub gun_pitch: f32,
-    pub saber_pitch: f32,
+    pub saber_angle: f32,
 }
 
 impl Default for VrSettings {
@@ -55,7 +55,7 @@ impl Default for VrSettings {
             snap_degrees: 0.0,
             aim_laser: 0.0,
             gun_pitch: 0.0,
-            saber_pitch: 0.0,
+            saber_angle: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -173,11 +173,11 @@ const KEYS: [Key; 15] = [
         field: |s| &mut s.gun_pitch,
     },
     Key {
-        name: "saber_pitch",
-        about: "How far a hilt in your hand tips its blade forward from straight out of your fist (degrees; negative tips it back).",
-        default: 0.0,
-        range: (-90.0, 90.0),
-        field: |s| &mut s.saber_pitch,
+        name: "saber_angle",
+        about: "How far a lightsaber's or a melee weapon's blade stands up from where the controller points (degrees: 90 = straight up with the controller held level, 0 = straight ahead like a gun's barrel, 60 = up and leaning forward; -90 if it comes out pointing down).",
+        default: 90.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.saber_angle,
     },
 ];
 
