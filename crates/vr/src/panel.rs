@@ -47,6 +47,9 @@ pub struct VrPanel {
 #[derive(Component)]
 struct Panel {
     quads: Vec<(Entity, Handle<Image>)>,
+    /// A dark backing behind the images while the panel has focus (a menu
+    /// open), so the screens read over a bright world.
+    backing: Entity,
     /// Where it faces (radians, as `yaw_of`), and where it swings to.
     yaw: f32,
     toward: f32,
@@ -98,6 +101,7 @@ fn make(
             for (quad, _) in &panel.quads {
                 commands.entity(*quad).despawn();
             }
+            commands.entity(panel.backing).despawn();
             (entity, (panel.yaw, panel.placed))
         }
         None => {
@@ -108,6 +112,23 @@ fn make(
         }
     };
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let backing = commands
+        .spawn((
+            Mesh3d(quad.clone()),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::linear_rgba(0.0, 0.0, 0.0, 0.7),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                depth_bias: 1.0e6,
+                ..default()
+            })),
+            Transform::from_xyz(0.0, 0.0, -0.001).with_scale(Vec3::splat(1.04)),
+            RenderLayers::layer(PANEL_LAYER),
+            Visibility::Hidden,
+            ChildOf(entity),
+        ))
+        .id();
     let quads = wanted
         .layers
         .iter()
@@ -137,6 +158,7 @@ fn make(
         .collect();
     commands.entity(entity).insert(Panel {
         quads,
+        backing,
         yaw: placed.0,
         toward: placed.0,
         focused: false,
@@ -159,16 +181,40 @@ fn follow(yaw: f32, toward: f32, head: f32, snap: bool) -> (f32, f32) {
     (wrapped(yaw + wrapped(toward - yaw) * SWING), toward)
 }
 
+#[allow(clippy::type_complexity)]
 fn place(
     wanted: Res<VrPanel>,
-    eyes: Query<(&XrCamera, &Transform), Without<Panel>>,
+    eyes: Query<(&XrCamera, &Transform, Option<&RenderLayers>), Without<Panel>>,
     mut panels: Query<(&mut Panel, &mut Transform, &mut Visibility)>,
+    mut backings: Query<&mut Visibility, (Without<Panel>, Without<XrCamera>)>,
+    time: Res<Time>,
+    mut since: Local<f32>,
 ) {
+    // Every two seconds, the panel as it stands (target `vr`).
+    *since += time.delta_secs();
+    let report = *since > 2.0;
+    if report {
+        *since = 0.0;
+        let layers: Vec<_> = eyes.iter().map(|(_, _, layers)| layers.cloned()).collect();
+        info!(
+            target: "vr",
+            panels = panels.iter().count(),
+            layers = wanted.layers.len(),
+            shown = wanted.shown,
+            focus = wanted.focus,
+            aspect = wanted.aspect,
+            eyes = ?layers,
+            "panel wanted"
+        );
+    }
     let Ok((mut panel, mut place, mut visibility)) = panels.single_mut() else {
         return;
     };
-    let head = eyes.iter().min_by_key(|(eye, _)| eye.0).map(|(_, t)| *t);
-    let (sum, n) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), (_, t)| {
+    let head = eyes
+        .iter()
+        .min_by_key(|(eye, _, _)| eye.0)
+        .map(|(_, t, _)| *t);
+    let (sum, n) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), (_, t, _)| {
         (sum + t.translation, n + 1.0)
     });
     let (Some(head), true) = (head, n > 0.0) else {
@@ -199,6 +245,24 @@ fn place(
     } else {
         Visibility::Hidden
     });
+    if let Ok(mut backing) = backings.get_mut(panel.backing) {
+        backing.set_if_neq(if wanted.focus {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    if report {
+        info!(
+            target: "vr",
+            quads = panel.quads.len(),
+            at = ?place.translation,
+            head = ?between,
+            yaw = yaw.to_degrees(),
+            visible = ?*visibility,
+            "panel placed"
+        );
+    }
 }
 
 #[cfg(test)]
