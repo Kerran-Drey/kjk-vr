@@ -57,9 +57,6 @@ const PAD: i32 = 8;
 /// The room the seats' marks keep at the replies' right.
 const MARKS: i32 = 128;
 const MARKED: [f32; 4] = [0.55, 1.0, 0.55, 1.0];
-/// Centred across; from the top, or down to the bottom.
-const CENTRE_TOP: i32 = align::CENTRE | align::TOP;
-const CENTRE_BOTTOM: i32 = align::CENTRE | align::BOTTOM;
 const RIGHT_TOP: i32 = align::RIGHT | align::TOP;
 
 /// The palette the conversation screen is painted with in `campaign`.
@@ -134,7 +131,10 @@ impl Dialog {
         let (_, frame_height) = self.gui.frame();
         let (wide, tall) = self.frame(window);
         let left = self.gui.extent.left;
-        let width = wide - 2 * left;
+        // The replies' width: across the window, or the view's column.
+        let width = view
+            .column
+            .map_or(wide - 2 * left, |column| column.min(wide - 2 * left));
         proto.extent.width += width - list.extent.width;
         let reading = width.min(READING);
         let font = message
@@ -173,13 +173,23 @@ impl Dialog {
             .max(below)
             .min(most);
         let floor = tall - bottom;
-        let (message_top, message_height, alignment) = if answering {
-            (0, top - PAD, CENTRE_BOTTOM)
+        let across = if view.column.is_some() {
+            align::LEFT
         } else {
-            (floor + PAD, bottom - 2 * PAD, CENTRE_TOP)
+            align::CENTRE
+        };
+        let (message_top, message_height, alignment) = if answering {
+            (0, top - PAD, across | align::BOTTOM)
+        } else {
+            (floor + PAD, bottom - 2 * PAD, across | align::TOP)
         };
         message.extent = Rect {
-            left: (wide - reading) / 2,
+            // In a column, at its left with the replies; else centred.
+            left: if view.column.is_some() {
+                left
+            } else {
+                (wide - reading) / 2
+            },
             top: message_top,
             width: reading,
             height: message_height,

@@ -92,8 +92,29 @@ pub struct PlaySpace {
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct HeadTurn(pub Vec2);
 
-/// Snap turn: degrees a flick of the right stick turns the play space.
+/// Snap turn: degrees a flick of the right stick turns the play space, by
+/// default (`VrTuning`).
 pub const SNAP_DEGREES: f32 = 45.0;
+
+/// What a player tunes (the game reads it from its settings): the panel's
+/// distance before the head and width (metres), and the snap turn's angle
+/// (degrees).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct VrTuning {
+    pub panel_distance: f32,
+    pub panel_width: f32,
+    pub snap_degrees: f32,
+}
+
+impl Default for VrTuning {
+    fn default() -> Self {
+        Self {
+            panel_distance: 1.3,
+            panel_width: 1.5,
+            snap_degrees: SNAP_DEGREES,
+        }
+    }
+}
 
 /// Write `VrAnchor` before this set (in `PreUpdate`); `HeadTurn` is ready
 /// after it.
@@ -110,6 +131,7 @@ pub struct VrPlugin;
 impl Plugin for VrPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrAnchor>()
+            .init_resource::<VrTuning>()
             .init_resource::<PlaySpace>()
             .init_resource::<HeadTurn>()
             .add_plugins((controls::ControlsPlugin, panel::PanelPlugin))
@@ -201,12 +223,13 @@ struct Step {
 
 /// One frame: `head` the headset's yaw within the play space (radians,
 /// `None` while it is not tracked), `last` the frame before's; `snap` the
-/// right stick's flick (-1 left, 1 right, 0 none); `space` the play space;
+/// right stick's flick (degrees: negative left, positive right, 0 none);
+/// `space` the play space;
 /// `facing` the character's yaw, to align to.
 fn step(
     head: Option<f32>,
     last: Option<f32>,
-    snap: i8,
+    snap: f32,
     space: PlaySpace,
     facing: Option<f32>,
 ) -> Step {
@@ -222,7 +245,7 @@ fn step(
             turn: Vec2::ZERO,
         };
     }
-    let snapped = -f32::from(snap) * SNAP_DEGREES.to_radians();
+    let snapped = -snap.to_radians();
     let looked = match (head, last) {
         (Some(head), Some(last)) => wrapped(head - last),
         _ => 0.0,
@@ -247,6 +270,7 @@ fn turn(
     mut since: Local<f32>,
     mut still: Local<f32>,
     mut last_facing: Local<Option<f32>>,
+    tuning: Res<VrTuning>,
     mut was_first: Local<Option<bool>>,
 ) {
     let eye = anchor.present.then_some(anchor.eye);
@@ -281,7 +305,8 @@ fn turn(
     }
     // Aligned once there is a head to turn and a character to face.
     let facing = eye.and(camera_yaw(anchor.rotation));
-    let snapped = snap.take();
+    // The flick, in degrees (`VrTuning::snap_degrees`).
+    let snapped = f32::from(snap.take()) * tuning.snap_degrees;
     // Not through the character's eyes (a conversation, a cutscene, the
     // chase camera), the game turns the camera: the play space turns with
     // it, cuts and all, and the head only looks around in it. A snap turns
@@ -290,7 +315,7 @@ fn turn(
     let done = step(
         head,
         *last,
-        if cinematic { 0 } else { snapped },
+        if cinematic { 0.0 } else { snapped },
         *space,
         facing,
     );
@@ -318,7 +343,7 @@ fn turn(
     // In first person the character's look follows the head's: what the
     // turns handed over missed (a turn the game held, a facing a script or a
     // load set) is brought back once the head holds still.
-    let moved = snapped != 0 || done.turn.x.abs() > 0.05 || aligning;
+    let moved = snapped != 0.0 || done.turn.x.abs() > 0.05 || aligning;
     *still = if moved {
         0.0
     } else {
@@ -363,12 +388,12 @@ fn turn(
 /// A frame not through the character's eyes: the play space's facing
 /// `yaw` turned as the camera turned since the frame before (`facing`,
 /// `last`, radians), and the character turned by the snap alone.
-fn cinematic_step(yaw: f32, facing: Option<f32>, last: Option<f32>, snap: i8) -> (f32, Vec2) {
+fn cinematic_step(yaw: f32, facing: Option<f32>, last: Option<f32>, snap: f32) -> (f32, Vec2) {
     let followed = match (facing, last) {
         (Some(facing), Some(last)) => wrapped(yaw + wrapped(facing - last)),
         _ => yaw,
     };
-    (followed, Vec2::new(f32::from(snap) * SNAP_DEGREES, 0.0))
+    (followed, Vec2::new(snap, 0.0))
 }
 
 /// The play space's place: at the anchor's eye, turned by its facing.
@@ -450,7 +475,7 @@ mod tests {
     #[test]
     fn aligning_puts_the_head_on_the_characters_facing() {
         let space = PlaySpace::default();
-        let done = step(Some(0.5), None, 0, space, Some(2.0));
+        let done = step(Some(0.5), None, 0.0, space, Some(2.0));
         assert!((done.yaw - 1.5).abs() < 1e-6);
         assert_eq!(done.turn, Vec2::ZERO);
     }
@@ -458,21 +483,21 @@ mod tests {
     #[test]
     fn the_head_turning_right_turns_the_view_right() {
         // 10 degrees clockwise (to the right) since the last frame.
-        let done = step(Some(-0.1745), Some(0.0), 0, ALIGNED, None);
+        let done = step(Some(-0.1745), Some(0.0), 0.0, ALIGNED, None);
         assert!((done.turn.x - 10.0).abs() < 0.01);
         assert_eq!(done.yaw, 0.0);
     }
 
     #[test]
     fn a_snap_right_turns_the_space_and_the_view_right() {
-        let done = step(Some(0.0), Some(0.0), 1, ALIGNED, None);
+        let done = step(Some(0.0), Some(0.0), SNAP_DEGREES, ALIGNED, None);
         assert!((done.yaw + FRAC_PI_4).abs() < 1e-6);
         assert!((done.turn.x - SNAP_DEGREES).abs() < 1e-4);
     }
 
     #[test]
     fn turning_across_behind_takes_the_short_way() {
-        let done = step(Some(-PI + 0.05), Some(PI - 0.05), 0, ALIGNED, None);
+        let done = step(Some(-PI + 0.05), Some(PI - 0.05), 0.0, ALIGNED, None);
         // 0.1 rad to the left, not 2π - 0.1 to the right.
         assert!((done.turn.x + 0.1f32.to_degrees()).abs() < 0.01);
     }
@@ -489,7 +514,7 @@ mod tests {
 
     #[test]
     fn with_no_character_to_face_the_space_waits() {
-        let done = step(Some(0.5), None, 0, PlaySpace::default(), None);
+        let done = step(Some(0.5), None, 0.0, PlaySpace::default(), None);
         assert_eq!(done.yaw, 0.0);
         assert_eq!(done.turn, Vec2::ZERO);
     }
@@ -546,18 +571,18 @@ mod tests {
     fn a_cinematic_camera_turns_the_space_with_it() {
         // The camera cut half a turn round: the space follows, the head is
         // left free, the character does not turn.
-        let (yaw, turn) = cinematic_step(0.2, Some(PI - 0.1), Some(-0.1), 0);
+        let (yaw, turn) = cinematic_step(0.2, Some(PI - 0.1), Some(-0.1), 0.0);
         assert!((wrapped(yaw - (0.2 + PI))).abs() < 1e-5);
         assert_eq!(turn, Vec2::ZERO);
         // A snap turns the character, not the space.
-        let (yaw, turn) = cinematic_step(0.2, Some(0.5), Some(0.5), 1);
+        let (yaw, turn) = cinematic_step(0.2, Some(0.5), Some(0.5), SNAP_DEGREES);
         assert!((yaw - 0.2).abs() < 1e-6);
         assert_eq!(turn.x, SNAP_DEGREES);
     }
 
     #[test]
     fn an_untracked_head_turns_nothing() {
-        let done = step(None, Some(0.3), 0, ALIGNED, None);
+        let done = step(None, Some(0.3), 0.0, ALIGNED, None);
         assert_eq!(done.turn, Vec2::ZERO);
     }
 }

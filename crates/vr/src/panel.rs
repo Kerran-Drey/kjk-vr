@@ -38,10 +38,8 @@ use crate::{XrCamera, wrapped, yaw_of};
 /// (`XrCamera`), and to no other camera.
 pub const PANEL_LAYER: usize = 20;
 
-/// How far in front of the head the panel hangs, how wide it is (metres),
-/// and how far below the eyes its middle is.
-const DISTANCE: f32 = 1.3;
-const WIDTH: f32 = 1.5;
+/// How far below the eyes the panel's middle is (metres); how far before
+/// the head it hangs and how wide it is are the player's (`VrTuning`).
 const BELOW: f32 = 0.1;
 
 /// The head turned this far from the panel (radians, some 35 degrees)
@@ -419,6 +417,7 @@ fn place(
     mut backings: Query<&mut Visibility, (Without<Panel>, Without<XrCamera>)>,
     time: Res<Time>,
     mut since: Local<f32>,
+    tuning: Res<crate::VrTuning>,
 ) {
     // Every two seconds, the panel as it stands (target `vr`).
     *since += time.delta_secs();
@@ -467,9 +466,10 @@ fn place(
     } else {
         16.0 / 9.0
     };
-    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW, -DISTANCE))
+    let (distance, width) = (tuning.panel_distance, tuning.panel_width);
+    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW, -distance))
         .with_rotation(turn)
-        .with_scale(Vec3::new(WIDTH, WIDTH / aspect, 1.0));
+        .with_scale(Vec3::new(width, width / aspect, 1.0));
     visibility.set_if_neq(if wanted.shown && !panel.quads.is_empty() {
         Visibility::Inherited
     } else {

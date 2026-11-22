@@ -1226,6 +1226,10 @@ pub struct DialogView {
     pub leave: Option<bool>,
     /// The key that leaves, as the row names it.
     pub leave_key: Vec<u8>,
+    /// One column this many frame pixels wide at the frame's left margin,
+    /// the line and the replies both left-aligned in it (the VR fork's
+    /// conversation box); none for the game's layout across the window.
+    pub column: Option<i32>,
 }
 
 /// The requests to join a guest's conversation (R5) as the host's card

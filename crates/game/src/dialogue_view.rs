@@ -619,7 +619,7 @@ pub(crate) fn computer(swap: &SceneSwap, talk: &Conversation) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show(
+pub(crate) fn show(
     screen: Option<ResMut<Screen>>,
     presented: Res<PresentedSnapshot>,
     own: Option<Res<OwnSeat>>,
@@ -656,6 +656,7 @@ fn show(
             host_only: input.host_only(talk).to_vec(),
             leave: leaves,
             leave_key: map.shown(KeyAction::LeaveTalk),
+            column: None,
         }
     });
     let requests = requests(snapshot, own.0, &swap, &map);

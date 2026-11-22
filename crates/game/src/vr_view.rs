@@ -31,8 +31,11 @@
 //! The eyes draw as the window's cameras do (`scene::encoded_view`: encoded
 //! values, no tonemapping), and see the panel's layer too.
 //!
-//! A bark's bubble stands where the screens' layout puts it, not over its
-//! speaker (`bubbles_in_place`).
+//! A bark's bubble stands at the top middle of the view, not over its
+//! speaker (`bubbles_in_place`); a conversation is laid out in one
+//! left-aligned column (`talk_in_a_column`).
+//!
+//! The settings a player tunes are in `vr.ini` (`settings`).
 //!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
@@ -47,6 +50,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+mod settings;
+
+use settings::VrSettings;
+
 use crate::lifecycle_view::SceneCamera;
 use crate::pad::Actions;
 
@@ -54,7 +61,7 @@ pub struct VrViewPlugin;
 
 impl Plugin for VrViewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(vr::VrPlugin)
+        app.add_plugins((vr::VrPlugin, settings::VrSettingsPlugin))
             .add_systems(
                 PreUpdate,
                 into_actions
@@ -65,8 +72,10 @@ impl Plugin for VrViewPlugin {
             .add_systems(Update, (dress_eyes, feed_panel))
             .add_systems(
                 Update,
-                bubbles_in_place
-                    .after(crate::bark_view::show)
+                (
+                    bubbles_in_place.after(crate::bark_view::show),
+                    talk_in_a_column.after(crate::dialogue_view::show),
+                )
                     .before(crate::ui_view::Stepped),
             )
             .add_systems(
@@ -117,37 +126,15 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
 }
 
 /// In play the HUD is cut in three columns down the panel: the left one
-/// (as wide as `HUD_EDGE` of the panel: the map, the action bar) pushed
-/// `HUD_SHIFT` of the panel's width further left, the right one (the
+/// (as wide as `hud_edge` of the panel: the map, the action bar) pushed
+/// `hud_shift` of the panel's width further left, the right one (the
 /// portraits, the menu buttons) as far right, the middle (the crosshair,
 /// the target block, a bark's bubble) left where it is; each drawn
-/// `HUD_SCALE` times as large about its middle. `KJK_VR_HUD=edge,shift,scale`
-/// sets them (the scale may be left out).
-const HUD_EDGE: f32 = 0.34;
-const HUD_SHIFT: f32 = 0.24;
-const HUD_SCALE: f32 = 1.2;
-
-/// The HUD's columns: their edge, their shift and their scale
-/// (`HUD_EDGE`, `HUD_SHIFT`, `HUD_SCALE`, or `KJK_VR_HUD`).
-fn hud_columns() -> (f32, f32, f32) {
-    let defaults = (HUD_EDGE, HUD_SHIFT, HUD_SCALE);
-    let Ok(value) = std::env::var("KJK_VR_HUD") else {
-        return defaults;
-    };
-    let numbers: Vec<f32> = value
-        .split(',')
-        .filter_map(|n| n.trim().parse().ok())
-        .collect();
-    match numbers[..] {
-        [edge, shift] if edge > 0.0 && edge < 0.5 => (edge, shift, HUD_SCALE),
-        [edge, shift, scale] if edge > 0.0 && edge < 0.5 && scale > 0.0 => (edge, shift, scale),
-        _ => defaults,
-    }
-}
-
+/// `hud_scale` times as large about its middle (`settings`).
 /// Each image cut in the HUD's three columns, the outer two pushed out,
 /// all three scaled.
-fn hud_pieces(images: &[Handle<Image>], (edge, shift, scale): (f32, f32, f32)) -> Vec<vr::Piece> {
+fn hud_pieces(images: &[Handle<Image>], settings: &VrSettings) -> Vec<vr::Piece> {
+    let (edge, shift, scale) = (settings.hud_edge, settings.hud_shift, settings.hud_scale);
     images
         .iter()
         .flat_map(|image| {
@@ -167,41 +154,15 @@ fn hud_pieces(images: &[Handle<Image>], (edge, shift, scale): (f32, f32, f32)) -
 /// the replies' left and right.
 const TALK_MARGIN: f32 = 12.0;
 
-/// The conversation's box: drawn `TALK_SCALE` times its size in the
-/// window, its right edge `TALK_RIGHT` of the panel's width right of the
-/// panel's middle, its middle `TALK_DOWN` of the panel's height below the
-/// panel's, and showing `TALK_ALPHA` over the world (its black half see
-/// through, its words as bright). `KJK_VR_TALK=scale,right,alpha` sets
-/// the three.
-const TALK_SCALE: f32 = 0.75;
-const TALK_RIGHT: f32 = 0.7;
-const TALK_DOWN: f32 = 0.05;
-const TALK_ALPHA: f32 = 0.5;
-
-/// The conversation box's scale, right edge and alpha (`TALK_*`, or
-/// `KJK_VR_TALK`).
-fn talk_look() -> (f32, f32, f32) {
-    let defaults = (TALK_SCALE, TALK_RIGHT, TALK_ALPHA);
-    let Ok(value) = std::env::var("KJK_VR_TALK") else {
-        return defaults;
-    };
-    let numbers: Vec<f32> = value
-        .split(',')
-        .filter_map(|n| n.trim().parse().ok())
-        .collect();
-    match numbers[..] {
-        [scale, right, alpha] if scale > 0.0 && (0.0..=1.0).contains(&alpha) => {
-            (scale, right, alpha)
-        }
-        _ => defaults,
-    }
-}
-
 /// In a conversation, of each image only its two bars (the line, the
 /// replies: `ui::screens::dialog::Placed::bars`) cut down to the text's
 /// width and stacked as one box, the line over the replies, off to the
 /// right of sight, half see-through: no bars framing the world.
-fn talk_pieces(images: &[Handle<Image>], placed: &ui::screens::dialog::Placed) -> Vec<vr::Piece> {
+fn talk_pieces(
+    images: &[Handle<Image>],
+    placed: &ui::screens::dialog::Placed,
+    settings: &VrSettings,
+) -> Vec<vr::Piece> {
     let extent = placed.gui.extent;
     let (wide, tall) = (extent.width.max(1) as f32, extent.height.max(1) as f32);
     let [left, right] = placed.across;
@@ -215,19 +176,21 @@ fn talk_pieces(images: &[Handle<Image>], placed: &ui::screens::dialog::Placed) -
         .filter(|[_, _, _, height]| *height > 1.0)
         .map(|[_, top, _, height]| Rect::new(left, top / tall, right, (top + height) / tall))
         .collect();
-    stacked(images, &boxes, talk_look())
+    stacked(images, &boxes, settings)
 }
 
-/// `boxes` (parts of each image) stacked one over the next, `scale`d,
-/// right-aligned at `right` and centred `TALK_DOWN` below the panel's
-/// middle, faded to `alpha`.
-fn stacked(
-    images: &[Handle<Image>],
-    boxes: &[Rect],
-    (scale, right, alpha): (f32, f32, f32),
-) -> Vec<vr::Piece> {
+/// `boxes` (parts of each image) stacked one over the next, drawn
+/// `talk_scale` times as large, right-aligned at `talk_right` and centred
+/// `talk_down` below the panel's middle, faded to `talk_alpha`
+/// (`settings`).
+fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> Vec<vr::Piece> {
+    let (scale, right, alpha) = (
+        settings.talk_scale,
+        settings.talk_right,
+        settings.talk_alpha,
+    );
     let height: f32 = boxes.iter().map(|uv| uv.height() * scale).sum();
-    let mut top = height / 2.0 - TALK_DOWN;
+    let mut top = height / 2.0 - settings.talk_down;
     let placed: Vec<(Rect, Vec2, Vec2)> = boxes
         .iter()
         .map(|uv| {
@@ -278,6 +241,7 @@ fn feed_panel(
     mut copies: Query<(&mut Projection, &mut Transform, &mut RenderLayers), With<VrHudCamera>>,
     hud: Option<Res<VrHud>>,
     open: Option<Res<crate::ui_view::UiOpen>>,
+    settings: Res<VrSettings>,
     (mut ui_state, windows): (
         Option<ResMut<crate::ui_view::Ui>>,
         Query<&Window, With<PrimaryWindow>>,
@@ -355,25 +319,40 @@ fn feed_panel(
     panel.pieces = if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if let Some(placed) = &talk {
-        talk_pieces(&images, placed)
+        talk_pieces(&images, placed, &settings)
     } else {
-        hud_pieces(&images, hud_columns())
+        hud_pieces(&images, &settings)
     };
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu;
     panel.shown = !composite.held;
 }
 
-/// A bark's bubble where the screens' layout puts it, not over its
-/// speaker's head: that place is where the window's camera sees the head,
-/// which the headset's eyes do not share, and across the HUD's columns the
-/// bubble would be cut where they part.
-fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>) {
+/// A bark's bubble at the top middle of the view (`bark_height` down),
+/// not over its speaker's head: that place is where the window's camera
+/// sees the head, which the headset's eyes do not share, and across the
+/// HUD's columns the bubble would be cut where they part. At the middle it
+/// stays inside the middle column.
+fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSettings>) {
+    let wanted = Some([0.5, settings.bark_height]);
     if let Some(mut ui) = ui
         && let Some(bark) = ui.vm.bark.as_mut()
-        && bark.over.is_some()
+        && bark.over != wanted
     {
-        bark.over = None;
+        bark.over = wanted;
+    }
+}
+
+/// A conversation laid out in one column (`talk_column` wide), its line
+/// and replies left-aligned together (`ui::vm::DialogView::column`): a
+/// squarer box, its words lined up.
+fn talk_in_a_column(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSettings>) {
+    let wanted = Some(settings.talk_column.round() as i32);
+    if let Some(mut ui) = ui
+        && let Some(dialog) = ui.vm.dialog.as_mut()
+        && dialog.column != wanted
+    {
+        dialog.column = wanted;
     }
 }
 
