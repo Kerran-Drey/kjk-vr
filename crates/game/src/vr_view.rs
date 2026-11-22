@@ -54,7 +54,12 @@ impl Plugin for VrViewPlugin {
             )
             .add_systems(
                 PostUpdate,
+                // After the play view placed the camera (`play_view::draw`,
+                // which also says whose eyes it is): before it, the camera
+                // still has the free camera's turn (`scene::fly`, in
+                // `Update`), which never moves in play.
                 anchor_to_camera
+                    .after(crate::play_view::Drawn)
                     .before(vr::FollowAnchor)
                     .before(TransformSystems::Propagate),
             );
