@@ -14,6 +14,11 @@
 //! power wheel is open, the right stick is its pointer and does not
 //! snap-turn.
 //!
+//! The mouse does not turn the character in VR: the window never holds the
+//! cursor (`free_cursor`), and the mouse turns the view only while it does
+//! (`sim_host::PlayerInput::read`). It would turn the character away from
+//! the head, which nothing turns back.
+//!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
 //!
@@ -22,6 +27,7 @@
 //! window's.
 
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::lifecycle_view::SceneCamera;
 use crate::pad::Actions;
@@ -37,6 +43,12 @@ impl Plugin for VrViewPlugin {
                     .in_set(crate::pad::Sampled)
                     .after(crate::pad::sample)
                     .after(vr::Turned),
+            )
+            .add_systems(
+                Update,
+                free_cursor
+                    .after(crate::sim_host::grab_cursor)
+                    .run_if(resource_exists::<vr::VirtualPad>),
             )
             .add_systems(
                 PostUpdate,
@@ -61,6 +73,17 @@ fn into_actions(
     hold.0 = wheeling;
     if wheeling && sticks.right != Vec2::ZERO {
         actions.aim = sticks.right;
+    }
+}
+
+/// Lets go of the cursor `sim_host::grab_cursor` takes, while a headset
+/// plays (an OpenXR session came up, so the virtual pad is there).
+fn free_cursor(mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>) {
+    for mut cursor in &mut windows {
+        if cursor.grab_mode != CursorGrabMode::None {
+            cursor.grab_mode = CursorGrabMode::None;
+            cursor.visible = true;
+        }
     }
 }
 
