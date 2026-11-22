@@ -31,6 +31,9 @@
 //! The eyes draw as the window's cameras do (`scene::encoded_view`: encoded
 //! values, no tonemapping), and see the panel's layer too.
 //!
+//! A bark's bubble stands where the screens' layout puts it, not over its
+//! speaker (`bubbles_in_place`).
+//!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
 //!
@@ -60,6 +63,12 @@ impl Plugin for VrViewPlugin {
                     .after(vr::Turned),
             )
             .add_systems(Update, (dress_eyes, feed_panel))
+            .add_systems(
+                Update,
+                bubbles_in_place
+                    .after(crate::bark_view::show)
+                    .before(crate::ui_view::Stepped),
+            )
             .add_systems(
                 Update,
                 free_cursor
@@ -111,55 +120,87 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
 /// (as wide as `HUD_EDGE` of the panel: the map, the action bar) pushed
 /// `HUD_SHIFT` of the panel's width further left, the right one (the
 /// portraits, the menu buttons) as far right, the middle (the crosshair,
-/// the target block) left where it is. `KJK_VR_HUD=edge,shift` sets both.
+/// the target block, a bark's bubble) left where it is; each drawn
+/// `HUD_SCALE` times as large about its middle. `KJK_VR_HUD=edge,shift,scale`
+/// sets them (the scale may be left out).
 const HUD_EDGE: f32 = 0.34;
-const HUD_SHIFT: f32 = 0.2;
+const HUD_SHIFT: f32 = 0.24;
+const HUD_SCALE: f32 = 1.2;
 
-/// The HUD's columns (`HUD_EDGE`, `HUD_SHIFT`, or `KJK_VR_HUD`).
-fn hud_columns() -> (f32, f32) {
-    std::env::var("KJK_VR_HUD")
-        .ok()
-        .and_then(|value| {
-            let (edge, shift) = value.split_once(',')?;
-            Some((edge.trim().parse().ok()?, shift.trim().parse().ok()?))
-        })
-        .filter(|(edge, _): &(f32, f32)| *edge > 0.0 && *edge < 0.5)
-        .unwrap_or((HUD_EDGE, HUD_SHIFT))
+/// The HUD's columns: their edge, their shift and their scale
+/// (`HUD_EDGE`, `HUD_SHIFT`, `HUD_SCALE`, or `KJK_VR_HUD`).
+fn hud_columns() -> (f32, f32, f32) {
+    let defaults = (HUD_EDGE, HUD_SHIFT, HUD_SCALE);
+    let Ok(value) = std::env::var("KJK_VR_HUD") else {
+        return defaults;
+    };
+    let numbers: Vec<f32> = value
+        .split(',')
+        .filter_map(|n| n.trim().parse().ok())
+        .collect();
+    match numbers[..] {
+        [edge, shift] if edge > 0.0 && edge < 0.5 => (edge, shift, HUD_SCALE),
+        [edge, shift, scale] if edge > 0.0 && edge < 0.5 && scale > 0.0 => (edge, shift, scale),
+        _ => defaults,
+    }
 }
 
-/// Each image cut in the HUD's three columns, the outer two pushed out.
-fn hud_pieces(images: &[Handle<Image>], (edge, shift): (f32, f32)) -> Vec<vr::Piece> {
+/// Each image cut in the HUD's three columns, the outer two pushed out,
+/// all three scaled.
+fn hud_pieces(images: &[Handle<Image>], (edge, shift, scale): (f32, f32, f32)) -> Vec<vr::Piece> {
     images
         .iter()
         .flat_map(|image| {
             [
-                vr::Piece::part(
-                    image.clone(),
-                    Rect::new(0.0, 0.0, edge, 1.0),
-                    Vec2::new(-shift, 0.0),
-                ),
-                vr::Piece::part(
-                    image.clone(),
-                    Rect::new(edge, 0.0, 1.0 - edge, 1.0),
-                    Vec2::ZERO,
-                ),
-                vr::Piece::part(
-                    image.clone(),
-                    Rect::new(1.0 - edge, 0.0, 1.0, 1.0),
-                    Vec2::new(shift, 0.0),
-                ),
+                (Rect::new(0.0, 0.0, edge, 1.0), -shift),
+                (Rect::new(edge, 0.0, 1.0 - edge, 1.0), 0.0),
+                (Rect::new(1.0 - edge, 0.0, 1.0, 1.0), shift),
             ]
+            .map(|(uv, shift)| {
+                vr::Piece::part(image.clone(), uv, Vec2::new(shift, 0.0)).scaled(scale)
+            })
         })
         .collect()
 }
 
-/// How far (in the conversation's frame pixels) the text boxes reach past
+/// How far (in the conversation's frame pixels) the text box reaches past
 /// the replies' left and right.
 const TALK_MARGIN: f32 = 12.0;
 
-/// In a conversation, of each image only its two bars (the line and the
-/// replies, `ui::screens::dialog::Placed::bars`), cut down to the text's
-/// width: two boxes of words, not bars across the world.
+/// The conversation's box: drawn `TALK_SCALE` times its size in the
+/// window, its right edge `TALK_RIGHT` of the panel's width right of the
+/// panel's middle, its middle `TALK_DOWN` of the panel's height below the
+/// panel's, and showing `TALK_ALPHA` over the world (its black half see
+/// through, its words as bright). `KJK_VR_TALK=scale,right,alpha` sets
+/// the three.
+const TALK_SCALE: f32 = 0.75;
+const TALK_RIGHT: f32 = 0.7;
+const TALK_DOWN: f32 = 0.05;
+const TALK_ALPHA: f32 = 0.5;
+
+/// The conversation box's scale, right edge and alpha (`TALK_*`, or
+/// `KJK_VR_TALK`).
+fn talk_look() -> (f32, f32, f32) {
+    let defaults = (TALK_SCALE, TALK_RIGHT, TALK_ALPHA);
+    let Ok(value) = std::env::var("KJK_VR_TALK") else {
+        return defaults;
+    };
+    let numbers: Vec<f32> = value
+        .split(',')
+        .filter_map(|n| n.trim().parse().ok())
+        .collect();
+    match numbers[..] {
+        [scale, right, alpha] if scale > 0.0 && (0.0..=1.0).contains(&alpha) => {
+            (scale, right, alpha)
+        }
+        _ => defaults,
+    }
+}
+
+/// In a conversation, of each image only its two bars (the line, the
+/// replies: `ui::screens::dialog::Placed::bars`) cut down to the text's
+/// width and stacked as one box, the line over the replies, off to the
+/// right of sight, half see-through: no bars framing the world.
 fn talk_pieces(images: &[Handle<Image>], placed: &ui::screens::dialog::Placed) -> Vec<vr::Piece> {
     let extent = placed.gui.extent;
     let (wide, tall) = (extent.width.max(1) as f32, extent.height.max(1) as f32);
@@ -174,12 +215,38 @@ fn talk_pieces(images: &[Handle<Image>], placed: &ui::screens::dialog::Placed) -
         .filter(|[_, _, _, height]| *height > 1.0)
         .map(|[_, top, _, height]| Rect::new(left, top / tall, right, (top + height) / tall))
         .collect();
+    stacked(images, &boxes, talk_look())
+}
+
+/// `boxes` (parts of each image) stacked one over the next, `scale`d,
+/// right-aligned at `right` and centred `TALK_DOWN` below the panel's
+/// middle, faded to `alpha`.
+fn stacked(
+    images: &[Handle<Image>],
+    boxes: &[Rect],
+    (scale, right, alpha): (f32, f32, f32),
+) -> Vec<vr::Piece> {
+    let height: f32 = boxes.iter().map(|uv| uv.height() * scale).sum();
+    let mut top = height / 2.0 - TALK_DOWN;
+    let placed: Vec<(Rect, Vec2, Vec2)> = boxes
+        .iter()
+        .map(|uv| {
+            let size = uv.size() * scale;
+            let at = Vec2::new(right - size.x / 2.0, top - size.y / 2.0);
+            top -= size.y;
+            (*uv, at, size)
+        })
+        .collect();
     images
         .iter()
         .flat_map(|image| {
-            boxes
-                .iter()
-                .map(|uv| vr::Piece::part(image.clone(), *uv, Vec2::ZERO))
+            placed.iter().map(|(uv, at, size)| vr::Piece {
+                image: image.clone(),
+                uv: *uv,
+                at: *at,
+                size: *size,
+                alpha,
+            })
         })
         .collect()
 }
@@ -295,6 +362,19 @@ fn feed_panel(
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu;
     panel.shown = !composite.held;
+}
+
+/// A bark's bubble where the screens' layout puts it, not over its
+/// speaker's head: that place is where the window's camera sees the head,
+/// which the headset's eyes do not share, and across the HUD's columns the
+/// bubble would be cut where they part.
+fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>) {
+    if let Some(mut ui) = ui
+        && let Some(bark) = ui.vm.bark.as_mut()
+        && bark.over.is_some()
+    {
+        bark.over = None;
+    }
 }
 
 /// Lets go of the cursor `sim_host::grab_cursor` takes, while a headset

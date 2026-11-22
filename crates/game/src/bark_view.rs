@@ -131,7 +131,7 @@ pub(crate) fn over(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show(
+pub(crate) fn show(
     presented: Res<PresentedSnapshot>,
     swap: Option<Res<SceneSwap>>,
     screen: Option<ResMut<Screen>>,

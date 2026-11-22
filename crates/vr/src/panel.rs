@@ -96,6 +96,10 @@ pub struct Piece {
     pub uv: Rect,
     pub at: Vec2,
     pub size: Vec2,
+    /// How much of the image shows over what is behind (1 all of it; at
+    /// one half its black lets half the world through, its words stay as
+    /// bright).
+    pub alpha: f32,
 }
 
 impl Piece {
@@ -105,7 +109,21 @@ impl Piece {
             uv: Rect::new(0.0, 0.0, 1.0, 1.0),
             at: Vec2::ZERO,
             size: Vec2::ONE,
+            alpha: 1.0,
         }
+    }
+
+    /// This piece `factor` times as large about its middle.
+    pub fn scaled(self, factor: f32) -> Piece {
+        Piece {
+            size: self.size * factor,
+            ..self
+        }
+    }
+
+    /// This piece showing `alpha` of itself over what is behind.
+    pub fn faded(self, alpha: f32) -> Piece {
+        Piece { alpha, ..self }
     }
 
     /// The part `uv` of `image`, where it stands on the panel moved by
@@ -117,6 +135,7 @@ impl Piece {
             uv,
             at: Vec2::new(middle.x - 0.5, 0.5 - middle.y) + shift,
             size: uv.size(),
+            alpha: 1.0,
         }
     }
 }
@@ -146,7 +165,14 @@ struct ShowsImage {
 struct Quad {
     entity: Entity,
     mesh: Handle<Mesh>,
+    material: Handle<PanelMaterial>,
     piece: Piece,
+}
+
+/// The tint that shows `alpha` of a piece (its image premultiplied: the
+/// colour kept, the coverage scaled).
+fn tint(alpha: f32) -> Color {
+    Color::linear_rgba(1.0, 1.0, 1.0, alpha.clamp(0.0, 1.0))
 }
 
 /// A unit quad showing the part `uv` of an image.
@@ -257,6 +283,11 @@ fn make(
             {
                 set_uv(&mut mesh, piece.uv);
             }
+            if quad.piece.alpha != piece.alpha
+                && let Some(mut material) = materials.get_mut(&quad.material)
+            {
+                material.base.base_color = tint(piece.alpha);
+            }
             commands.entity(quad.entity).insert(piece_place(&piece, i));
             quad.piece = piece;
         }
@@ -299,6 +330,7 @@ fn make(
         .enumerate()
         .map(|(i, piece)| {
             let material = materials.add(on_top(StandardMaterial {
+                base_color: tint(piece.alpha),
                 base_color_texture: Some(piece.image.clone()),
                 unlit: true,
                 alpha_mode: AlphaMode::Premultiplied,
@@ -312,7 +344,7 @@ fn make(
                     MeshMaterial3d(material.clone()),
                     ShowsImage {
                         image: piece.image.id(),
-                        material,
+                        material: material.clone(),
                     },
                     piece_place(piece, i),
                     RenderLayers::layer(PANEL_LAYER),
@@ -322,6 +354,7 @@ fn make(
             Quad {
                 entity,
                 mesh,
+                material,
                 piece: piece.clone(),
             }
         })
