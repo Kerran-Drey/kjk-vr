@@ -2,10 +2,12 @@
 //! tracked controllers hang under one origin, which follows an anchor the
 //! game sets each frame (`VrAnchor`).
 //!
-//! The world is kjk's: Z up, metres. OpenXR's is Y up, so the origin is
-//! turned to put the headset's up on Z and its forward on the anchor's
-//! facing across the ground. Only the anchor's yaw is taken: pitch from the
-//! mouse or stick would tilt the world under the player's head.
+//! The anchor is in Bevy's space, where the game draws: Y up, metres (the
+//! game's own Z-up space is turned into it by `scene::game_to_bevy`).
+//! OpenXR is Y up too, so the origin only turns about Y, to put the
+//! headset's forward on the anchor's facing across the ground. The anchor's
+//! pitch and roll are dropped: pitch from the mouse or stick would tilt the
+//! world under the player's head.
 //!
 //! With no OpenXR runtime (or no headset), `with_xr` logs the failure and
 //! the game renders to its window as before.
@@ -27,8 +29,8 @@ pub fn with_xr<G: PluginGroup>(plugins: G) -> PluginGroupBuilder {
     })
 }
 
-/// Where the headset's origin goes: the eye, and the direction faced (only
-/// its part across the ground counts).
+/// Where the headset's origin goes, in Bevy's space: the eye, and the
+/// direction faced (only its part across the ground counts).
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct VrAnchor {
     pub eye: Vec3,
@@ -39,7 +41,7 @@ impl Default for VrAnchor {
     fn default() -> Self {
         Self {
             eye: Vec3::ZERO,
-            forward: Vec3::Y,
+            forward: Vec3::NEG_Z,
         }
     }
 }
@@ -63,11 +65,11 @@ impl Plugin for VrPlugin {
 }
 
 /// The origin's place for `anchor`: at the eye, its -Z (OpenXR's forward)
-/// along the facing across the ground, its +Y (OpenXR's up) on +Z.
+/// along the facing across the ground, its +Y (OpenXR's up) on +Y.
 pub fn origin(anchor: &VrAnchor) -> Transform {
-    let across = Vec3::new(anchor.forward.x, anchor.forward.y, 0.0);
-    let forward = across.try_normalize().unwrap_or(Vec3::Y);
-    Transform::from_translation(anchor.eye).looking_to(forward, Vec3::Z)
+    let across = Vec3::new(anchor.forward.x, 0.0, anchor.forward.z);
+    let forward = across.try_normalize().unwrap_or(Vec3::NEG_Z);
+    Transform::from_translation(anchor.eye).looking_to(forward, Vec3::Y)
 }
 
 fn follow_anchor(anchor: Res<VrAnchor>, mut roots: Query<&mut Transform, With<XrTrackingRoot>>) {
@@ -82,15 +84,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn headset_up_is_world_up_and_forward_follows_the_anchor() {
+    fn headset_up_stays_up_and_forward_follows_the_anchor() {
         let anchor = VrAnchor {
-            eye: Vec3::new(1.0, 2.0, 1.6),
+            eye: Vec3::new(1.0, 1.6, 2.0),
             // Looking down and along +X: only the +X counts.
-            forward: Vec3::new(1.0, 0.0, -0.5),
+            forward: Vec3::new(1.0, -0.5, 0.0),
         };
         let place = origin(&anchor);
         assert_eq!(place.translation, anchor.eye);
-        assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Z, 1e-6));
+        assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
         assert!((place.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-6));
     }
 
@@ -98,9 +100,9 @@ mod tests {
     fn straight_down_keeps_a_facing() {
         let place = origin(&VrAnchor {
             eye: Vec3::ZERO,
-            forward: Vec3::NEG_Z,
+            forward: Vec3::NEG_Y,
         });
         assert!(place.rotation.is_finite());
-        assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Z, 1e-6));
+        assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
     }
 }
