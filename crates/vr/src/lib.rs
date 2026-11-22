@@ -12,7 +12,8 @@
 //! transition, `CUT_METRES`) and when the runtime recentres (the Meta
 //! button held, `RECENTRE_JUMP`).
 //!
-//! The controllers play as a gamepad (`controls`).
+//! The controllers play as a gamepad (`controls`); what the game draws
+//! flat (menus, HUD) hangs on a panel before the head (`panel`).
 //!
 //! The anchor is in Bevy's space, where the game draws: Y up, metres (the
 //! game's own Z-up space is turned into it by `scene::game_to_bevy`).
@@ -22,6 +23,7 @@
 //! the game renders to its window as before; nothing here turns anything.
 
 mod controls;
+mod panel;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
@@ -30,6 +32,7 @@ use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::XrCamera;
 pub use controls::{ReadControllers, SnapHold, VirtualPad, VrSticks};
+pub use panel::{PANEL_LAYER, VrPanel};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
@@ -109,7 +112,7 @@ impl Plugin for VrPlugin {
         app.init_resource::<VrAnchor>()
             .init_resource::<PlaySpace>()
             .init_resource::<HeadTurn>()
-            .add_plugins(controls::ControlsPlugin)
+            .add_plugins((controls::ControlsPlugin, panel::PanelPlugin))
             .add_systems(
                 PreUpdate,
                 turn.in_set(Turned).after(controls::ReadControllers),

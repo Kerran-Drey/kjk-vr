@@ -1,0 +1,238 @@
+//! A floating panel for what the game draws flat (its menus and HUD):
+//! images (`VrPanel::layers`, back to front) on quads in front of the
+//! head, seen by the headset's eyes alone (`PANEL_LAYER`).
+//!
+//! The panel hangs in the play space, so it walks and snap-turns with the
+//! player. It follows the head lazily: it stays where it is until the head
+//! has turned `FOLLOW` away from it, then swings back in front. When the
+//! game asks for it (`VrPanel::focus` turning on: a menu opened) it is put
+//! straight in front of the head.
+//!
+//! The images' values are taken as they are (the game's flat images hold
+//! encoded values, premultiplied by their alpha, for an encoded target).
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::prelude::*;
+use bevy_mod_xr::session::XrTrackingRoot;
+
+use crate::{XrCamera, wrapped, yaw_of};
+
+/// The render layer the panel is drawn on: give it to the eyes
+/// (`XrCamera`), and to no other camera.
+pub const PANEL_LAYER: usize = 20;
+
+/// How far in front of the head the panel hangs, how wide it is (metres),
+/// and how far below the eyes its middle is.
+const DISTANCE: f32 = 1.3;
+const WIDTH: f32 = 1.5;
+const BELOW: f32 = 0.1;
+
+/// The head turned this far from the panel (radians, some 35 degrees)
+/// brings it back in front; it swings there at `SWING` of the way a frame.
+const FOLLOW: f32 = 0.6;
+const SWING: f32 = 0.12;
+
+/// What the panel shows, set by the game: its images, back to front, of
+/// width over height `aspect`; `focus` while the game wants it in front of
+/// the head (a menu open); `shown` false hides it.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct VrPanel {
+    pub layers: Vec<Handle<Image>>,
+    pub aspect: f32,
+    pub focus: bool,
+    pub shown: bool,
+}
+
+/// The panel's root, in the play space, and its quads.
+#[derive(Component)]
+struct Panel {
+    quads: Vec<(Entity, Handle<Image>)>,
+    /// Where it faces (radians, as `yaw_of`), and where it swings to.
+    yaw: f32,
+    toward: f32,
+    focused: bool,
+    placed: bool,
+}
+
+pub(crate) struct PanelPlugin;
+
+impl Plugin for PanelPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<VrPanel>().add_systems(
+            PostUpdate,
+            (make, place)
+                .chain()
+                .before(TransformSystems::Propagate)
+                .before(crate::FollowAnchor),
+        );
+    }
+}
+
+/// The quads for the panel's images, made (or remade) when they change.
+fn make(
+    mut commands: Commands,
+    wanted: Res<VrPanel>,
+    roots: Query<Entity, With<XrTrackingRoot>>,
+    mut panels: Query<(Entity, &mut Panel)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok(root) = roots.single() else { return };
+    let panel = match panels.single_mut() {
+        Ok((entity, panel)) => Some((entity, panel)),
+        Err(_) => None,
+    };
+    let same = panel.as_ref().is_some_and(|(_, panel)| {
+        panel.quads.len() == wanted.layers.len()
+            && panel
+                .quads
+                .iter()
+                .zip(&wanted.layers)
+                .all(|((_, a), b)| a == b)
+    });
+    if same {
+        return;
+    }
+    let (entity, placed) = match panel {
+        Some((entity, panel)) => {
+            for (quad, _) in &panel.quads {
+                commands.entity(*quad).despawn();
+            }
+            (entity, (panel.yaw, panel.placed))
+        }
+        None => {
+            let entity = commands
+                .spawn((Transform::default(), Visibility::Hidden, ChildOf(root)))
+                .id();
+            (entity, (0.0, false))
+        }
+    };
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let quads = wanted
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(i, image)| {
+            let material = materials.add(StandardMaterial {
+                base_color_texture: Some(image.clone()),
+                unlit: true,
+                alpha_mode: AlphaMode::Premultiplied,
+                cull_mode: None,
+                // Over the world it hangs in front of, walls and all.
+                depth_bias: 1.0e6,
+                ..default()
+            });
+            let quad = commands
+                .spawn((
+                    Mesh3d(quad.clone()),
+                    MeshMaterial3d(material),
+                    // Each layer a millimetre nearer than the one behind.
+                    Transform::from_xyz(0.0, 0.0, i as f32 * 0.001),
+                    RenderLayers::layer(PANEL_LAYER),
+                    ChildOf(entity),
+                ))
+                .id();
+            (quad, image.clone())
+        })
+        .collect();
+    commands.entity(entity).insert(Panel {
+        quads,
+        yaw: placed.0,
+        toward: placed.0,
+        focused: false,
+        placed: placed.1,
+    });
+}
+
+/// Where the panel faces next: `yaw` now, swinging to `toward`, for the
+/// head at `head` (radians); `snap` puts it in front of the head at once.
+/// Returns (yaw, toward).
+fn follow(yaw: f32, toward: f32, head: f32, snap: bool) -> (f32, f32) {
+    if snap {
+        return (head, head);
+    }
+    let toward = if wrapped(head - toward).abs() > FOLLOW {
+        head
+    } else {
+        toward
+    };
+    (wrapped(yaw + wrapped(toward - yaw) * SWING), toward)
+}
+
+fn place(
+    wanted: Res<VrPanel>,
+    eyes: Query<(&XrCamera, &Transform), Without<Panel>>,
+    mut panels: Query<(&mut Panel, &mut Transform, &mut Visibility)>,
+) {
+    let Ok((mut panel, mut place, mut visibility)) = panels.single_mut() else {
+        return;
+    };
+    let head = eyes.iter().min_by_key(|(eye, _)| eye.0).map(|(_, t)| *t);
+    let (sum, n) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), (_, t)| {
+        (sum + t.translation, n + 1.0)
+    });
+    let (Some(head), true) = (head, n > 0.0) else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let Some(head_yaw) = yaw_of(head.rotation * Vec3::NEG_Z) else {
+        return;
+    };
+    let snap = !panel.placed || (wanted.focus && !panel.focused);
+    let (yaw, toward) = follow(panel.yaw, panel.toward, head_yaw, snap);
+    panel.yaw = yaw;
+    panel.toward = toward;
+    panel.focused = wanted.focus;
+    panel.placed = true;
+    let turn = Quat::from_rotation_y(yaw);
+    let between = sum / n;
+    let aspect = if wanted.aspect > 0.0 {
+        wanted.aspect
+    } else {
+        16.0 / 9.0
+    };
+    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW, -DISTANCE))
+        .with_rotation(turn)
+        .with_scale(Vec3::new(WIDTH, WIDTH / aspect, 1.0));
+    visibility.set_if_neq(if wanted.shown && !panel.quads.is_empty() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_stays_until_the_head_turns_well_away() {
+        let (yaw, toward) = follow(0.0, 0.0, 0.3, false);
+        assert_eq!((yaw, toward), (0.0, 0.0));
+        let (yaw, toward) = follow(0.0, 0.0, 0.9, false);
+        assert_eq!(toward, 0.9);
+        assert!(yaw > 0.0 && yaw < 0.9, "swings, not jumps: {yaw}");
+    }
+
+    #[test]
+    fn swinging_settles_in_front_of_the_head() {
+        let (mut yaw, mut toward) = (0.0, 0.0);
+        for _ in 0..100 {
+            (yaw, toward) = follow(yaw, toward, 1.2, false);
+        }
+        assert!((yaw - 1.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_menu_opening_puts_it_in_front_at_once() {
+        assert_eq!(follow(0.0, 0.0, 0.3, true), (0.3, 0.3));
+    }
+
+    #[test]
+    fn it_swings_the_short_way_across_behind() {
+        let (yaw, toward) = follow(2.8, 2.8, -2.6, false);
+        assert_eq!(toward, -2.6);
+        // From 2.8 rad to -2.6 rad the short way is up through π.
+        assert!(yaw > 2.8, "{yaw}");
+    }
+}
