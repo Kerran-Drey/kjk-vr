@@ -10,7 +10,9 @@
 //! The head leads the character: what the headset turns each frame comes
 //! into `Actions` as a pad's right stick would (`Actions::turn`), so the
 //! view, and with it where the keys and the left stick walk, follows the
-//! head. The controllers play as a gamepad (`vr::VirtualPad`); while the
+//! head. In first person the character's look is also drawn onto the
+//! head's, its pitch too (where blasters aim), so nothing the game turns
+//! on its own leaves them apart (`vr::keep_up`). The controllers play as a gamepad (`vr::VirtualPad`); while the
 //! power wheel is open, the right stick is its pointer and does not
 //! snap-turn.
 //!
@@ -87,12 +89,17 @@ fn free_cursor(mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>) {
     }
 }
 
-fn anchor_to_camera(cameras: Query<&Transform, SceneCamera>, mut anchor: ResMut<vr::VrAnchor>) {
+fn anchor_to_camera(
+    cameras: Query<&Transform, SceneCamera>,
+    eyes: Option<Res<crate::first_person::Eyes>>,
+    mut anchor: ResMut<vr::VrAnchor>,
+) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
         return;
     };
     anchor.present = true;
     anchor.eye = camera.translation;
-    anchor.forward = *camera.forward();
+    anchor.rotation = camera.rotation;
+    anchor.first_person = eyes.is_some_and(|eyes| eyes.0.is_some());
 }

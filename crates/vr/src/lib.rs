@@ -41,25 +41,18 @@ pub fn with_xr<G: PluginGroup>(plugins: G) -> PluginGroupBuilder {
     })
 }
 
-/// Where the play space stands, in Bevy's space: the eye. `forward`, the
-/// way the character faces, sets the play space's facing when it is not
-/// aligned (`PlaySpace`). `present` while the game has a camera to stand
-/// at (none on the loading screen or in the menus without a scene).
-#[derive(Resource, Debug, Clone, Copy)]
+/// Where the play space stands, in Bevy's space: the eye, and the game
+/// camera's `rotation` there (the way the character looks, which sets the
+/// play space's facing when it is not aligned, `PlaySpace`). `present`
+/// while the game has a camera to stand at (none on the loading screen or
+/// in the menus without a scene); `first_person` while that camera is the
+/// character's own eyes, whose look the head keeps up (`keep_up`).
+#[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct VrAnchor {
     pub eye: Vec3,
-    pub forward: Vec3,
+    pub rotation: Quat,
     pub present: bool,
-}
-
-impl Default for VrAnchor {
-    fn default() -> Self {
-        Self {
-            eye: Vec3::ZERO,
-            forward: Vec3::NEG_Z,
-            present: false,
-        }
-    }
+    pub first_person: bool,
 }
 
 /// A camera moving farther than this (metres) in one frame cut: the play
@@ -80,7 +73,7 @@ fn cut(was: Option<Vec3>, now: Option<Vec3>) -> bool {
 /// counter-clockwise seen from above; and `head`, where the head stood in
 /// it (metres) when it aligned, which stands at the anchor's eye. Not
 /// `aligned`, both are set at the next frame so the head faces the
-/// anchor's `forward` from its eye. Leaning since moves the view as the
+/// camera's facing from its eye. Leaning since moves the view as the
 /// head moves.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct PlaySpace {
@@ -91,7 +84,8 @@ pub struct PlaySpace {
 
 /// Degrees the view turns this frame, as `Look::turn` and a pad's right
 /// stick give them (x to the right, y down): the head's turn about the
-/// vertical and the snap turn's. Pitch is not handed over (y stays 0).
+/// vertical and the snap turn's, and in first person what keeps the
+/// character's look on the head's (`keep_up`).
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct HeadTurn(pub Vec2);
 
@@ -134,6 +128,48 @@ impl Plugin for VrPlugin {
 pub fn yaw_of(direction: Vec3) -> Option<f32> {
     let across = Vec2::new(direction.x, direction.z);
     (across.length_squared() > 1e-8).then(|| (-direction.x).atan2(-direction.z))
+}
+
+/// A camera's yaw (as `yaw_of`) from its right-hand side, which stays level
+/// whatever the camera's pitch: straight up or down, its forward has no
+/// part across the ground to read a yaw from.
+pub fn camera_yaw(rotation: Quat) -> Option<f32> {
+    yaw_of(Vec3::Y.cross(rotation * Vec3::X))
+}
+
+/// How far a rotation's forward looks down (degrees, down positive, as the
+/// game's pitch is).
+pub fn pitch_down(rotation: Quat) -> f32 {
+    (-(rotation * Vec3::NEG_Z).y)
+        .clamp(-1.0, 1.0)
+        .asin()
+        .to_degrees()
+}
+
+/// The head held still this long (seconds, no turn of its own nor a snap)
+/// before the character's look is brought onto it: until then the game's
+/// camera is still catching up with the turns already handed over.
+const SETTLED: f32 = 0.25;
+
+/// Under this far apart (radians, some 2 degrees) the look is left be.
+const APART: f32 = 0.035;
+
+/// Of how far apart the look is from the head, the share brought back
+/// each frame (yaw once settled, pitch always).
+const YAW_GAIN: f32 = 0.15;
+const PITCH_GAIN: f32 = 0.2;
+
+/// The turn (`HeadTurn`'s degrees) that brings the character's look onto
+/// the head's: `head` and `camera` yaws (radians), `settled` whether the
+/// head has held still (`SETTLED`), and both pitches (degrees, down).
+fn keep_up(head: f32, camera: f32, settled: bool, head_pitch: f32, camera_pitch: f32) -> Vec2 {
+    let apart = wrapped(head - camera);
+    let yaw = if settled && apart.abs() > APART {
+        apart * YAW_GAIN
+    } else {
+        0.0
+    };
+    Vec2::new(-yaw.to_degrees(), (head_pitch - camera_pitch) * PITCH_GAIN)
 }
 
 /// `angle` (radians) brought into -π..=π.
@@ -206,6 +242,7 @@ fn turn(
     mut last_eye: Local<Option<Vec3>>,
     time: Res<Time>,
     mut since: Local<f32>,
+    mut still: Local<f32>,
 ) {
     let eye = anchor.present.then_some(anchor.eye);
     if cut(*last_eye, eye) {
@@ -213,10 +250,11 @@ fn turn(
     }
     *last_eye = eye;
     // The left eye's facing is the head's (both eyes face alike).
-    let head = cameras
+    let head_rotation = cameras
         .iter()
         .min_by_key(|(eye, _)| eye.0)
-        .and_then(|(_, place)| yaw_of(place.rotation * Vec3::NEG_Z));
+        .map(|(_, place)| place.rotation);
+    let head = head_rotation.and_then(|rotation| yaw_of(rotation * Vec3::NEG_Z));
     // Between the eyes.
     let (sum, eyes) = cameras
         .iter()
@@ -230,8 +268,9 @@ fn turn(
         space.aligned = false;
     }
     // Aligned once there is a head to turn and a character to face.
-    let facing = eye.and(yaw_of(anchor.forward));
-    let done = step(head, *last, snap.take(), *space, facing);
+    let facing = eye.and(camera_yaw(anchor.rotation));
+    let snapped = snap.take();
+    let done = step(head, *last, snapped, *space, facing);
     let aligning = !space.aligned && head.is_some() && facing.is_some();
     space.yaw = done.yaw;
     if aligning {
@@ -247,6 +286,29 @@ fn turn(
         );
     }
     turned.0 = done.turn;
+    // In first person the character's look follows the head's: what the
+    // turns handed over missed (a turn the game held, a facing a script or a
+    // load set) is brought back once the head holds still.
+    let moved = snapped != 0 || done.turn.x.abs() > 0.05 || aligning;
+    *still = if moved {
+        0.0
+    } else {
+        *still + time.delta_secs()
+    };
+    if let (true, Some(head), Some(head_rotation), Some(facing)) = (
+        anchor.first_person && space.aligned,
+        head,
+        head_rotation,
+        facing,
+    ) {
+        turned.0 += keep_up(
+            wrapped(space.yaw + head),
+            facing,
+            *still > SETTLED,
+            pitch_down(head_rotation),
+            pitch_down(anchor.rotation),
+        );
+    }
     *last = head;
     // Every two seconds, how far the head looks from the camera's facing
     // (both degrees, counter-clockwise from above): near 0 once aligned.
@@ -259,6 +321,8 @@ fn turn(
                 target: "vr",
                 head = looks.to_degrees(),
                 camera = facing.to_degrees(),
+                camera_pitch = pitch_down(anchor.rotation),
+                first_person = anchor.first_person,
                 apart = wrapped(looks - facing).to_degrees(),
                 head_from_eye = ?between.map(|at| at - space.head),
                 "head and camera"
@@ -287,7 +351,7 @@ fn follow_anchor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 
     const ALIGNED: PlaySpace = PlaySpace {
         yaw: 0.0,
@@ -308,8 +372,9 @@ mod tests {
     fn origin_stands_at_the_eye_upright() {
         let anchor = VrAnchor {
             eye: Vec3::new(1.0, 1.6, 2.0),
-            forward: Vec3::NEG_Z,
+            rotation: Quat::IDENTITY,
             present: true,
+            first_person: true,
         };
         let place = origin(
             &anchor,
@@ -327,8 +392,9 @@ mod tests {
     fn the_head_where_it_stood_when_aligned_is_at_the_eye() {
         let anchor = VrAnchor {
             eye: Vec3::new(1.0, 1.6, 2.0),
-            forward: Vec3::NEG_Z,
+            rotation: Quat::IDENTITY,
             present: true,
+            first_person: true,
         };
         // Sat down and stepped half a metre right of where VR began.
         let space = PlaySpace {
@@ -394,6 +460,46 @@ mod tests {
         assert!(!recentred(Some(0.05), Some(0.0)));
         assert!(!recentred(Some(-PI + 0.05), Some(PI - 0.05)));
         assert!(!recentred(None, Some(0.0)));
+    }
+
+    #[test]
+    fn a_camera_looking_straight_up_still_has_its_yaw() {
+        let yaw = 0.8;
+        let up = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(1.55);
+        assert!((camera_yaw(up).unwrap() - yaw).abs() < 1e-5);
+        assert!(pitch_down(up) < -85.0);
+        assert!(pitch_down(Quat::IDENTITY).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_settled_head_draws_the_look_onto_it() {
+        // The head looks 30 degrees left of the camera, and 10 lower.
+        let turn = keep_up(FRAC_PI_6, 0.0, true, 10.0, 0.0);
+        assert!(turn.x < 0.0, "turns left");
+        assert!(turn.y > 0.0, "looks down");
+        // Not settled: the yaw waits, the pitch does not.
+        let turn = keep_up(FRAC_PI_6, 0.0, false, 10.0, 0.0);
+        assert_eq!(turn.x, 0.0);
+        assert!(turn.y > 0.0);
+        // Close enough: nothing.
+        assert_eq!(keep_up(0.01, 0.0, true, 0.0, 0.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn drawing_the_look_settles_and_does_not_swing() {
+        // The camera follows the turns handed over two frames late.
+        let (head, mut camera, mut pitch) = (1.0f32, 0.0f32, 60.0f32);
+        let mut late = [Vec2::ZERO; 2];
+        for _ in 0..200 {
+            let turn = keep_up(head, camera, true, 0.0, pitch);
+            let arrived = late[0];
+            late = [late[1], turn];
+            camera -= arrived.x.to_radians();
+            pitch += arrived.y;
+            assert!(wrapped(head - camera) > -0.1, "overshot: {camera}");
+        }
+        assert!(wrapped(head - camera).abs() < APART * 1.5);
+        assert!(pitch.abs() < 0.5);
     }
 
     #[test]
