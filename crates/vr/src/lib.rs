@@ -9,7 +9,10 @@
 //! play space's facing is set from the anchor's (`PlaySpace::aligned`
 //! false), so the player looks where the character faces, whenever the
 //! camera cuts (it first shows, or jumps: a load, an area's start, a
-//! transition, `CUT_METRES`) and when the right stick is clicked.
+//! transition, `CUT_METRES`) and when the runtime recentres (the Meta
+//! button held, `RECENTRE_JUMP`).
+//!
+//! The controllers play as a gamepad (`controls`).
 //!
 //! The anchor is in Bevy's space, where the game draws: Y up, metres (the
 //! game's own Z-up space is turned into it by `scene::game_to_bevy`).
@@ -26,7 +29,7 @@ use bevy_mod_openxr::{add_xr_plugins, reference_space::OxrReferenceSpacePlugin};
 use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::XrCamera;
-pub use controls::{ReadControllers, VrSticks};
+pub use controls::{ReadControllers, SnapHold, VirtualPad, VrSticks};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
@@ -135,6 +138,15 @@ fn wrapped(angle: f32) -> f32 {
     angle - turns * std::f32::consts::TAU
 }
 
+/// A head turning faster than this in one frame (radians, some 2600
+/// degrees a second at 90 Hz) was recentred by the runtime, not turned.
+const RECENTRE_JUMP: f32 = 0.5;
+
+/// Whether the head's yaw jumped between two frames (`RECENTRE_JUMP`).
+fn recentred(head: Option<f32>, last: Option<f32>) -> bool {
+    matches!((head, last), (Some(head), Some(last)) if wrapped(head - last).abs() > RECENTRE_JUMP)
+}
+
 /// What one frame's head and stick do to the play space and the view.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Step {
@@ -198,9 +210,10 @@ fn turn(
         .iter()
         .min_by_key(|(eye, _)| eye.0)
         .and_then(|(_, place)| yaw_of(place.rotation * Vec3::NEG_Z));
-    if snap.recentre {
+    if recentred(head, *last) {
+        // The runtime recentred (the Meta button held): the head's yaw
+        // jumped, the head did not turn.
         space.aligned = false;
-        snap.recentre = false;
     }
     // Aligned once there is a head to turn and a character to face.
     let facing = eye.and(yaw_of(anchor.forward));
@@ -311,6 +324,14 @@ mod tests {
         let done = step(Some(0.5), None, 0, PlaySpace::default(), None);
         assert_eq!(done.yaw, 0.0);
         assert_eq!(done.turn, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_jump_of_the_head_is_a_recentre_not_a_turn() {
+        assert!(recentred(Some(1.2), Some(0.0)));
+        assert!(!recentred(Some(0.05), Some(0.0)));
+        assert!(!recentred(Some(-PI + 0.05), Some(PI - 0.05)));
+        assert!(!recentred(None, Some(0.0)));
     }
 
     #[test]
