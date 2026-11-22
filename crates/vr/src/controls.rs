@@ -21,7 +21,7 @@
 
 use bevy::input::gamepad::{
     GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
-    RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent,
+    RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
 };
 use bevy::prelude::*;
 use bevy_mod_openxr::{
@@ -205,16 +205,25 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
     }
 }
 
-fn connect_pad(mut commands: Commands, mut connections: MessageWriter<GamepadConnectionEvent>) {
+/// Connects the virtual pad as a backend (`bevy_gilrs`) does: Bevy's
+/// gamepad systems read the raw events (`RawGamepadEvent`) for the input,
+/// and the connection event for the `Gamepad` component.
+fn connect_pad(
+    mut commands: Commands,
+    mut connections: MessageWriter<GamepadConnectionEvent>,
+    mut raw: MessageWriter<RawGamepadEvent>,
+) {
     let pad = commands.spawn_empty().id();
-    connections.write(GamepadConnectionEvent::new(
+    let connected = GamepadConnectionEvent::new(
         pad,
         GamepadConnection::Connected {
             name: "Quest Touch (VR)".into(),
             vendor_id: Some(OCULUS_VENDOR),
             product_id: None,
         },
-    ));
+    );
+    raw.write(connected.clone().into());
+    connections.write(connected);
     commands.insert_resource(VirtualPad(pad));
 }
 
@@ -267,8 +276,7 @@ fn read(
     hold: Res<SnapHold>,
     mut sticks: ResMut<VrSticks>,
     mut snap: ResMut<Snap>,
-    mut buttons: MessageWriter<RawGamepadButtonChangedEvent>,
-    mut axes: MessageWriter<RawGamepadAxisChangedEvent>,
+    mut raw: MessageWriter<RawGamepadEvent>,
     mut sent: Local<Sent>,
 ) {
     let stick = |action: &openxr::Action<openxr::Vector2f>| {
@@ -302,7 +310,7 @@ fn read(
     let now: Vec<(GamepadButton, f32)> = pressed.chain(squeezed).collect();
     for (i, (button, value)) in now.iter().enumerate() {
         if sent.buttons.get(i).is_none_or(|(_, was)| was != value) {
-            buttons.write(RawGamepadButtonChangedEvent::new(pad.0, *button, *value));
+            raw.write(RawGamepadButtonChangedEvent::new(pad.0, *button, *value).into());
         }
     }
     sent.buttons = now;
@@ -314,7 +322,7 @@ fn read(
     .enumerate()
     {
         if sent.axes[i] != value {
-            axes.write(RawGamepadAxisChangedEvent::new(pad.0, axis, value));
+            raw.write(RawGamepadAxisChangedEvent::new(pad.0, axis, value).into());
             sent.axes[i] = value;
         }
     }
@@ -362,6 +370,41 @@ mod tests {
     fn the_dead_zone_rests_and_full_stays_full() {
         assert_eq!(rested(Vec2::new(0.1, 0.0)), Vec2::ZERO);
         assert!((rested(Vec2::new(0.0, 1.0)).y - 1.0).abs() < 1e-6);
+    }
+
+    /// The virtual pad through Bevy's own gamepad systems: connected, it is
+    /// a `Gamepad`, and what is sent as `RawGamepadEvent` reaches it.
+    #[test]
+    fn the_virtual_pad_is_a_gamepad_bevy_reads() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin))
+            .add_systems(Startup, connect_pad);
+        app.update();
+        let pad = app.world().resource::<VirtualPad>().0;
+        assert!(
+            app.world()
+                .get::<bevy::input::gamepad::Gamepad>(pad)
+                .is_some()
+        );
+
+        let world = app.world_mut();
+        world.write_message(RawGamepadEvent::from(RawGamepadButtonChangedEvent::new(
+            pad,
+            GamepadButton::South,
+            1.0,
+        )));
+        world.write_message(RawGamepadEvent::from(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickY,
+            0.8,
+        )));
+        app.update();
+        let gamepad = app
+            .world()
+            .get::<bevy::input::gamepad::Gamepad>(pad)
+            .unwrap();
+        assert!(gamepad.pressed(GamepadButton::South));
+        assert!(gamepad.get(GamepadAxis::LeftStickY).unwrap() > 0.7);
     }
 
     #[test]
