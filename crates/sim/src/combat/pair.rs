@@ -6,6 +6,11 @@
 //! hand's own (its weapon, its two-weapon penalty: `passive::hand_attack`;
 //! its muzzle: `world::hand_muzzle`).
 //!
+//! A player aiming each gun with a tracked hand (VR) has each on its own
+//! trigger instead (`Trigger::split`): [Attack] fires the right gun alone,
+//! [Feat attack] the left (while no special is on it), both held take
+//! turns as above.
+//!
 //! The feat specials (`combat::specials`) on [Feat attack] take both guns,
 //! for one cost:
 //! - **Rapid Shot**'s burst alternates between the guns, starting from the
@@ -53,7 +58,12 @@ pub fn pull(
     });
     timers = ready.map(|(timer, _)| timer);
     let fired = if trigger.attack || trigger.alt {
-        let hand = usize::from(shooting.next_off);
+        // Each gun on its own trigger: the one held alone fires.
+        let hand = if trigger.split && trigger.attack != trigger.alt {
+            usize::from(trigger.alt)
+        } else {
+            usize::from(shooting.next_off)
+        };
         ready[hand].1.then(|| {
             timers[hand] += refires[hand] as i32;
             let other = 1 - hand;
@@ -184,4 +194,66 @@ pub fn pull_special(
         shooting.next_off = fired == 1;
     }
     shots
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    fn trigger(attack: bool, alt: bool, split: bool) -> Trigger {
+        Trigger {
+            attack,
+            alt,
+            now: 0,
+            msec: 50,
+            refire_ms: 400,
+            pace_ms: 400,
+            split,
+        }
+    }
+
+    /// Steps `pulls` (attack, alt) one after another, a second apart (every
+    /// gun ready again): the hand each fires.
+    fn fire(pulls: &[(bool, bool)], split: bool) -> Vec<Option<u8>> {
+        let mut shooting = Shooting::default();
+        let mut main_ms = 0;
+        pulls
+            .iter()
+            .map(|&(attack, alt)| {
+                let fired = pull(
+                    &mut shooting,
+                    &mut main_ms,
+                    trigger(attack, alt, split),
+                    [400, 400],
+                );
+                // Let go for a second: both guns ready again.
+                for _ in 0..20 {
+                    pull(
+                        &mut shooting,
+                        &mut main_ms,
+                        trigger(false, false, split),
+                        [400, 400],
+                    );
+                }
+                fired
+            })
+            .collect()
+    }
+
+    #[test]
+    fn split_each_trigger_fires_its_own_gun() {
+        let pulls = [(true, false), (true, false), (false, true), (false, true)];
+        assert_eq!(
+            fire(&pulls, true),
+            [Some(0), Some(0), Some(1), Some(1)],
+            "the right trigger the right gun, the left the left"
+        );
+        // Unsplit, the guns take turns whichever is pulled.
+        assert_eq!(fire(&pulls, false), [Some(0), Some(1), Some(0), Some(1)]);
+        // Split, both held still take turns.
+        assert_eq!(
+            fire(&[(true, true), (true, true)], true),
+            [Some(0), Some(1)]
+        );
+    }
 }

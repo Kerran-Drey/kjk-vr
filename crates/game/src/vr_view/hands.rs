@@ -2,24 +2,30 @@
 //! (first person):
 //!
 //! - **The body is hidden**, its weapons out of hand with it; tracked hand
-//!   models may come later.
+//!   models may come later. When the character moves into another body
+//!   (its armour's, a new area's), the body it left stays as the game left
+//!   it (hidden); when another character takes the eyes, or first person
+//!   ends, the body is shown again.
 //! - **The weapons in hand hang from the controllers**: each hand's
 //!   (`play_view::OwnHeld`, from `weapons::Wielded::in_hand`) placed at
 //!   that controller's grip, a gun's barrel along where the controller
 //!   aims (tipped by `gun_pitch`), a lightsaber's or a melee weapon's
 //!   blade standing up from where it aims (`saber_angle` above it: 90,
-//!   straight up with the controller held level; both pistols of a pair
-//!   in their own hands). They are still the body's: the weapons
-//!   code shows, lights and hangs them as before, and only their place
-//!   under the hand is ours, put back when we let go of them.
+//!   straight up with the controller held level). Both pistols of a pair
+//!   are in their own hands. A lit blade's way out of its hilt is measured
+//!   where it was drawn (`scene::DrawnBlades`) rather than taken from the
+//!   model, once (`Measured`). The weapons are still the body's: the
+//!   weapons code shows, lights and hangs them as before, and only their
+//!   place under the hand is ours, put back as that code has it
+//!   (`InHand::local`) when we let go of them.
 //! - **While a menu is open** (or anything else takes the pointer) the
 //!   weapons are hidden.
 //! - **A gun in hand aims the shots** (`sim::Command::hand`, and
 //!   `left_hand` for the left gun of a pair, through
-//!   `sim_host::CameraAim`): they leave its muzzle along its barrel, and a
-//!   laser shows along the right one (`aim_laser`). The head still walks
-//!   and looks. A prototype: the hand is live only (no replay or save
-//!   keeps it). A blade's cuts still come from the body's animation.
+//!   `sim_host::CameraAim`): they leave its muzzle along its barrel, a
+//!   laser along each gun (`aim_laser`). The head still walks and looks. A
+//!   prototype: the hand is live only (no replay or save keeps it). A
+//!   blade's cuts still come from the body's animation.
 //!
 //! It runs before transforms propagate, so the places are worked out from
 //! the transforms as they stand this frame (`world`).
@@ -33,13 +39,22 @@ use super::settings::VrSettings;
 use crate::play_view::OwnHeld;
 use crate::weapons::InHand;
 
-/// What we took over: the body we hid, and each weapon we hang from a
-/// controller with the hand it hung from and its place there before.
+/// A drawn blade at least this long (metres) is measured.
+const MEASURE_FROM_M: f32 = 0.3;
+
+/// What we took over: the body we hid and whose it is, and each weapon we
+/// hang from a controller with the hand it hung from and its place there
+/// as the weapons code has it.
 #[derive(Default)]
 pub(super) struct Taken {
-    body: Option<Entity>,
+    body: Option<(Entity, Option<sim::SimId>)>,
     weapons: HashMap<Entity, (Entity, Transform)>,
 }
+
+/// Each held hilt's first blade as drawn, in the hilt's own space: where
+/// it leaves it and which way it runs.
+#[derive(Default)]
+pub(super) struct Measured(HashMap<Entity, (Vec3, Vec3)>);
 
 /// The two controllers' poses this frame (Bevy's space), where tracked.
 #[derive(Clone, Copy, Default)]
@@ -56,6 +71,7 @@ pub(super) fn hold(
     open: Option<Res<crate::ui_view::UiOpen>>,
     fire: Option<Res<crate::shots::OwnFire>>,
     aim: Option<Res<crate::play_view::Aim>>,
+    drawn: Option<Res<crate::scene::DrawnBlades>>,
     poses: Query<
         (
             Entity,
@@ -73,25 +89,31 @@ pub(super) fn hold(
         )>,
     >,
     parents: Query<&ChildOf>,
+    globals: Query<&GlobalTransform>,
     mut transforms: Query<&mut Transform>,
     mut visibility: Query<&mut Visibility>,
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
-    mut taken: Local<Taken>,
+    (mut taken, mut measured): (Local<Taken>, Local<Measured>),
 ) {
-    let (body, held_hands) = held.map_or((None, [None; 2]), |held| (held.body, held.hands));
+    let (who, body, held_hands) = held.map_or((None, None, [None; 2]), |held| {
+        (held.who, held.body, held.hands)
+    });
     // The controllers.
     let mut hands = [Hand::default(); 2];
-    let mut right_aim = None;
-    for (pose, tracked, right_grip, right_aim_here, left_grip, left_aim) in &poses {
-        if right_aim_here {
-            right_aim = Some(pose);
+    let mut aims = [None; 2];
+    for (pose, tracked, right_grip, right_aim, left_grip, left_aim) in &poses {
+        if right_aim {
+            aims[0] = Some(pose);
+        }
+        if left_aim {
+            aims[1] = Some(pose);
         }
         if !tracked.0 {
             continue;
         }
         let place = world(pose, &transforms, &parents);
-        match (right_grip, right_aim_here, left_grip, left_aim) {
+        match (right_grip, right_aim, left_grip, left_aim) {
             (true, ..) => hands[0].grip = place,
             (_, true, ..) => hands[0].aim = place,
             (_, _, true, _) => hands[1].grip = place,
@@ -101,13 +123,16 @@ pub(super) fn hold(
     let menu = claim.0 || open.is_some_and(|open| open.0);
 
     // The body.
-    if taken.body != body {
-        if let Some(body) = taken.body.take() {
-            show(body, &mut visibility, Visibility::Inherited);
+    let now = body.map(|body| (body, who));
+    if taken.body != now {
+        if let Some((left, whose)) = taken.body.take()
+            && let_body_go(whose, now)
+        {
+            show(left, &mut visibility, Visibility::Inherited);
         }
-        taken.body = body;
+        taken.body = now;
     }
-    if let Some(body) = taken.body {
+    if let Some((body, _)) = taken.body {
         show(body, &mut visibility, Visibility::Hidden);
     }
 
@@ -122,16 +147,37 @@ pub(super) fn hold(
         let Some(hung_from) = world(parent, &transforms, &parents) else {
             continue;
         };
+        // A lit blade's way as drawn last frame, in the hilt's space.
+        if let (Some(spec), Some(drawn)) = (in_hand.blade_spec, drawn.as_deref())
+            && !measured.0.contains_key(&in_hand.root)
+            && let Some(Some([from, tip])) = drawn.0.get(spec)
+            && let Ok(hilt) = globals.get(in_hand.root)
+        {
+            let to_bevy = crate::scene::game_to_bevy();
+            let (from, tip) = (to_bevy * *from, to_bevy * *tip);
+            if from.distance(tip) >= MEASURE_FROM_M {
+                let into = hilt.affine().inverse();
+                let start = into.transform_point3(from);
+                let way = into.transform_vector3(tip - from).normalize_or_zero();
+                info!(
+                    "vr: a held blade measured: from {start:?} along {way:?} in its hilt (its model says {:?})",
+                    in_hand.blade
+                );
+                measured.0.insert(in_hand.root, (start, way));
+            }
+        }
         let Ok(mut transform) = transforms.get_mut(in_hand.root) else {
             continue;
         };
-        let (_, before) = *taken
-            .weapons
-            .entry(in_hand.root)
-            .or_insert((parent, *transform));
+        taken.weapons.insert(in_hand.root, (parent, in_hand.local));
         // Its size in the world as hung from the hand.
         let (scale, _, _) = hung_from.to_scale_rotation_translation();
-        let Some(place) = place_in_hand(in_hand, hand, &settings, scale * before.scale) else {
+        let holding = InHand {
+            blade: measured.0.get(&in_hand.root).copied().or(in_hand.blade),
+            ..*in_hand
+        };
+        let Some(place) = place_in_hand(&holding, hand, &settings, scale * in_hand.local.scale)
+        else {
             continue;
         };
         let local = Transform::from_matrix((hung_from.inverse() * place).into());
@@ -156,19 +202,21 @@ pub(super) fn hold(
         .copied()
         .collect();
     for weapon in let_go {
-        let Some((parent, before)) = taken.weapons.remove(&weapon) else {
+        let Some((parent, local)) = taken.weapons.remove(&weapon) else {
             continue;
         };
-        // Back where it hung, unless the weapons code hung it elsewhere.
+        // Back where the weapons code hangs it in that hand, unless it hung
+        // it elsewhere since.
         if parents.get(weapon).map(ChildOf::parent).ok() == Some(parent)
             && let Ok(mut transform) = transforms.get_mut(weapon)
         {
-            *transform = before;
+            *transform = local;
         }
         show(weapon, &mut visibility, Visibility::Inherited);
     }
+    measured.0.retain(|hilt, _| kept.contains(hilt));
 
-    // The shots, and the laser along them.
+    // The shots, and the lasers along them.
     let blaster = fire.is_some_and(|fire| fire.reticle.is_some());
     let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
     let aiming = blaster && !menu && taken.body.is_some();
@@ -178,20 +226,25 @@ pub(super) fn hold(
             aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
         });
     }
-    let along = aimed[0]
-        .filter(|_| settings.aim_laser >= 0.5)
-        .and_then(|((muzzle, barrel), _)| {
-            let aim_place = world(right_aim?, &transforms, &parents)?;
-            let toward = aim_place
-                .inverse()
-                .transform_vector3(barrel)
-                .normalize_or_zero();
-            let from = aim_place.inverse().transform_point3(muzzle);
-            Some(Transform::from_translation(from).looking_to(toward, Vec3::Y))
-        });
-    if laser.aim != along {
-        laser.aim = along;
+    let lasers: [Option<Transform>; 2] = std::array::from_fn(|n| {
+        let ((muzzle, barrel), _) = aimed[n].filter(|_| settings.aim_laser >= 0.5)?;
+        let into = world(aims[n]?, &transforms, &parents)?.inverse();
+        let toward = into.transform_vector3(barrel).normalize_or_zero();
+        let from = into.transform_point3(muzzle);
+        Some(Transform::from_translation(from).looking_to(toward, Vec3::Y))
+    });
+    if laser.aims != lasers {
+        laser.aims = lasers;
     }
+}
+
+/// Whether the body we hid for `whose` eyes is shown again, now that the
+/// eyes are `now`'s (a body and whose): not when the same character only
+/// moved into another body (its armour's, a new area's), which the game
+/// hid as it left it; yes when another character took the eyes, or no one
+/// has them.
+fn let_body_go(whose: Option<sim::SimId>, now: Option<(Entity, Option<sim::SimId>)>) -> bool {
+    !matches!(now, Some((_, who)) if who == whose)
 }
 
 /// Where `in_hand` stands held by `hand` (Bevy's space), drawn `scale`
@@ -297,6 +350,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_body_left_for_another_stays_hidden_unless_the_eyes_move_on() {
+        let (me, carth) = (Some(sim::SimId(0)), Some(sim::SimId(174)));
+        let armour = Entity::PLACEHOLDER;
+        // Into its armour's body (or a new area's): the game hid the old.
+        assert!(!let_body_go(me, Some((armour, me))));
+        // Another character takes the eyes, or first person ends.
+        assert!(let_body_go(me, Some((armour, carth))));
+        assert!(let_body_go(me, None));
+    }
+
+    #[test]
     fn a_hand_beside_the_eye_aims_level_along_its_pointing() {
         let crosshair = [1.0, 2.0, 1.6];
         // 0.3 m to the game's +Y of the crosshair point, pointing along +X.
@@ -327,6 +391,8 @@ mod tests {
         };
         let in_hand = InHand {
             root: Entity::PLACEHOLDER,
+            local: Transform::IDENTITY,
+            blade_spec: None,
             middle: Vec3::ZERO,
             gun: Some(gun),
             blade: None,
@@ -363,6 +429,8 @@ mod tests {
         // The blade leaves the hilt's top, 0.25 m over where it is held.
         let mut in_hand = InHand {
             root: Entity::PLACEHOLDER,
+            local: Transform::IDENTITY,
+            blade_spec: None,
             middle: Vec3::new(0.0, 0.0, 0.1),
             gun: None,
             blade: Some((Vec3::new(0.0, 0.0, 0.35), Vec3::Z)),

@@ -3098,14 +3098,14 @@ impl Cast {
         self.holdings.release(id, commands)
     }
 
-    /// `id`'s body as drawn: its root entity, the yaw it faces (game
-    /// degrees, while its figure has one), its model's index among the
-    /// scene's models and its node entities; none for JA's own model.
     /// Character `id`'s weapons as drawn.
     pub fn wielded(&self, id: SimId) -> Option<&Wielded> {
         self.holdings.wielded(id)
     }
 
+    /// `id`'s body as drawn: its root entity, the yaw it faces (game
+    /// degrees, while its figure has one), its model's index among the
+    /// scene's models and its node entities; none for JA's own model.
     pub fn drawn_body(&self, id: SimId) -> Option<DrawnBody<'_>> {
         let member = self.members.get(&id)?.as_ref()?;
         let body = &member.body;

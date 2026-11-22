@@ -517,6 +517,10 @@ pub struct Trigger {
     /// The gun's own refire, which the pace counts (C2: Rage's faster
     /// fire is Rage's gain).
     pub pace_ms: u32,
+    /// A pair's guns each on their own trigger (`pair::pull`): [Attack]
+    /// the right's, [Feat attack] the left's. For a player aiming each gun
+    /// with a tracked hand (VR, `Command::left_hand`).
+    pub split: bool,
 }
 
 /// A shot leaving this step: the special shaping it, if any, and the
@@ -555,6 +559,7 @@ pub fn pull(
         msec,
         refire_ms,
         pace_ms,
+        split: _,
     } = trigger;
     let (press, let_go) = (alt && !shooting.alt_held, !alt && shooting.alt_held);
     shooting.alt_held = alt;

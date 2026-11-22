@@ -41,7 +41,11 @@
 //! The settings a player tunes are in `vr.ini` (`settings`).
 //!
 //! In first person the body is hidden and the weapons in hand hang from
-//! the controllers; a gun in the right hand aims the shots (`hands`).
+//! the controllers; a gun in either hand aims its shots (`hands`).
+//!
+//! What each controller button plays is in the settings (`bind_*`, the
+//! `vr` crate's `VrBindings`); one bound to `first_person` presses the
+//! game's first-person key (`into_actions`).
 //!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
@@ -118,15 +122,28 @@ impl Plugin for VrViewPlugin {
 }
 
 /// The head's turn, as a pad's right stick's; the right stick as the power
-/// wheel's pointer while it is open, which holds the snap turn.
+/// wheel's pointer while it is open, which holds the snap turn. A button
+/// bound to `first_person` presses the game's first-person key. The left
+/// trigger does not hold the aim (the shoulder camera's zoom and the
+/// raised gun's tighter spread): the hands aim.
 fn into_actions(
     turn: Res<vr::HeadTurn>,
     sticks: Res<vr::VrSticks>,
+    controls: Res<vr::VrControls>,
+    settings: Res<VrSettings>,
     wheel: Option<Res<crate::wheel_view::Wheel>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
 ) {
     actions.turn += turn.0;
+    let first_person = vr::Control::ALL.into_iter().any(|control| {
+        settings.bindings[control.index()] == settings::Binding::FirstPerson
+            && controls.pressed(control)
+    });
+    if first_person {
+        actions.set_pressed(crate::settings::Action::View);
+    }
+    actions.set_held(crate::settings::Action::Aim, false);
     let wheeling = wheel.is_some_and(|wheel| wheel.open);
     hold.0 = wheeling;
     if wheeling && sticks.right != Vec2::ZERO {

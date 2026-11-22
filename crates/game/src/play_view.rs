@@ -219,12 +219,15 @@ pub struct OwnBody(pub Option<usize>);
 /// hides the body and hangs the weapons from the controllers (`vr_view`).
 #[derive(Resource, Default)]
 pub struct OwnHeld {
+    /// Whose eyes the player looks through.
+    pub who: Option<sim::SimId>,
     pub body: Option<Entity>,
     pub hands: [Option<crate::weapons::InHand>; 2],
 }
 
 fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
     let me = eyes.0;
+    held.who = me;
     held.body = me.and_then(|me| Some(view.cast.drawn_body(me)?.root));
     held.hands = me
         .and_then(|me| view.cast.wielded(me))

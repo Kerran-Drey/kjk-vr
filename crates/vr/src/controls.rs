@@ -3,18 +3,26 @@
 //! controllers', so the game's pad support (play, the screens, the prompts,
 //! the power wheel) takes them as it takes any pad.
 //!
+//! Each of Touch's controls (`Control`) plays the pad button the game binds
+//! it to (`VrBindings`, from the player's settings), or none; the defaults:
+//!
 //! | Touch                 | Pad                       |
 //! |-----------------------|---------------------------|
-//! | A, B, X, Y            | A (South), B, X, Y        |
+//! | right stick up        | A (South: jump)           |
+//! | B, X, Y               | B, X, Y                   |
+//! | A                     | none (the game's own use) |
 //! | left stick (+ click)  | left stick (+ click)      |
 //! | right stick click     | right stick click         |
 //! | triggers              | triggers (LT2, RT2)       |
 //! | grips                 | bumpers (LB, RB)          |
 //! | menu (left)           | Start                     |
 //!
+//! Every control's state is also there for the game (`VrControls`).
+//!
 //! The right stick's axes are not the pad's: flicked across, it snap-turns
-//! (`Snap`), unless `SnapHold` (the game's power wheel open, which takes
-//! the stick for its pointer through `VrSticks::right`).
+//! (`Snap`), pushed up or down it is a button each way, unless `SnapHold`
+//! (the game's power wheel open, which takes the stick for its pointer
+//! through `VrSticks::right`).
 //!
 //! The bindings are suggested for Meta's Touch profile, which runtimes
 //! offer for every Quest controller.
@@ -99,42 +107,180 @@ pub struct ReadControllers;
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct VirtualPad(pub Entity);
 
-/// Touch's buttons, each with the pad button it plays and its binding.
-const BUTTONS: [(GamepadButton, &str); 7] = [
-    (GamepadButton::South, "/user/hand/right/input/a/click"),
-    (GamepadButton::East, "/user/hand/right/input/b/click"),
-    (GamepadButton::West, "/user/hand/left/input/x/click"),
-    (GamepadButton::North, "/user/hand/left/input/y/click"),
-    (GamepadButton::Start, "/user/hand/left/input/menu/click"),
+/// One of Touch's controls, as a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Control {
+    A,
+    B,
+    X,
+    Y,
+    Menu,
+    LeftStickClick,
+    RightStickClick,
+    LeftTrigger,
+    RightTrigger,
+    LeftGrip,
+    RightGrip,
+    RightStickUp,
+    RightStickDown,
+}
+
+impl Control {
+    pub const COUNT: usize = 13;
+    pub const ALL: [Control; Control::COUNT] = [
+        Control::A,
+        Control::B,
+        Control::X,
+        Control::Y,
+        Control::Menu,
+        Control::LeftStickClick,
+        Control::RightStickClick,
+        Control::LeftTrigger,
+        Control::RightTrigger,
+        Control::LeftGrip,
+        Control::RightGrip,
+        Control::RightStickUp,
+        Control::RightStickDown,
+    ];
+
+    /// Its name in the settings.
+    pub fn name(self) -> &'static str {
+        match self {
+            Control::A => "a",
+            Control::B => "b",
+            Control::X => "x",
+            Control::Y => "y",
+            Control::Menu => "menu",
+            Control::LeftStickClick => "left_stick_click",
+            Control::RightStickClick => "right_stick_click",
+            Control::LeftTrigger => "left_trigger",
+            Control::RightTrigger => "right_trigger",
+            Control::LeftGrip => "left_grip",
+            Control::RightGrip => "right_grip",
+            Control::RightStickUp => "right_stick_up",
+            Control::RightStickDown => "right_stick_down",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Control::ALL
+            .iter()
+            .position(|control| *control == self)
+            .unwrap_or(0)
+    }
+}
+
+/// The pad button each control plays (`Control::index`), if any.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct VrBindings(pub [Option<GamepadButton>; Control::COUNT]);
+
+impl Default for VrBindings {
+    fn default() -> Self {
+        use GamepadButton::*;
+        let mut pad = [None; Control::COUNT];
+        for (control, button) in [
+            (Control::B, East),
+            (Control::X, West),
+            (Control::Y, North),
+            (Control::Menu, Start),
+            (Control::LeftStickClick, LeftThumb),
+            (Control::RightStickClick, RightThumb),
+            (Control::LeftTrigger, LeftTrigger2),
+            (Control::RightTrigger, RightTrigger2),
+            (Control::LeftGrip, LeftTrigger),
+            (Control::RightGrip, RightTrigger),
+            (Control::RightStickUp, South),
+        ] {
+            pad[control.index()] = Some(button);
+        }
+        VrBindings(pad)
+    }
+}
+
+/// Every control this frame: how far it is pressed (0 to 1), whether it is
+/// held (past half) and whether it was pressed this frame.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct VrControls {
+    pub values: [f32; Control::COUNT],
+    held: u16,
+    pressed: u16,
+}
+
+impl VrControls {
+    pub fn held(&self, control: Control) -> bool {
+        self.held & 1 << control.index() != 0
+    }
+
+    pub fn pressed(&self, control: Control) -> bool {
+        self.pressed & 1 << control.index() != 0
+    }
+
+    /// `values` as this frame reads them, `held` and `pressed` from them.
+    fn read(&mut self, values: [f32; Control::COUNT]) {
+        let held = (0..Control::COUNT)
+            .filter(|&n| values[n] >= 0.5)
+            .fold(0, |bits, n| bits | 1 << n);
+        self.pressed = held & !self.held;
+        self.held = held;
+        self.values = values;
+    }
+}
+
+/// Touch's buttons and their bindings.
+const BUTTONS: [(Control, &str); 7] = [
+    (Control::A, "/user/hand/right/input/a/click"),
+    (Control::B, "/user/hand/right/input/b/click"),
+    (Control::X, "/user/hand/left/input/x/click"),
+    (Control::Y, "/user/hand/left/input/y/click"),
+    (Control::Menu, "/user/hand/left/input/menu/click"),
     (
-        GamepadButton::LeftThumb,
+        Control::LeftStickClick,
         "/user/hand/left/input/thumbstick/click",
     ),
     (
-        GamepadButton::RightThumb,
+        Control::RightStickClick,
         "/user/hand/right/input/thumbstick/click",
     ),
 ];
 
-/// Touch's analogue triggers and grips, each with the pad button it plays.
-const SQUEEZES: [(GamepadButton, &str); 4] = [
+/// Touch's analogue triggers and grips.
+const SQUEEZES: [(Control, &str); 4] = [
+    (Control::LeftTrigger, "/user/hand/left/input/trigger/value"),
     (
-        GamepadButton::LeftTrigger2,
-        "/user/hand/left/input/trigger/value",
-    ),
-    (
-        GamepadButton::RightTrigger2,
+        Control::RightTrigger,
         "/user/hand/right/input/trigger/value",
     ),
-    (
-        GamepadButton::LeftTrigger,
-        "/user/hand/left/input/squeeze/value",
-    ),
-    (
-        GamepadButton::RightTrigger,
-        "/user/hand/right/input/squeeze/value",
-    ),
+    (Control::LeftGrip, "/user/hand/left/input/squeeze/value"),
+    (Control::RightGrip, "/user/hand/right/input/squeeze/value"),
 ];
+
+/// The pad buttons the controls may play.
+const PAD_BUTTONS: [GamepadButton; 16] = {
+    use GamepadButton::*;
+    [
+        South,
+        East,
+        West,
+        North,
+        Start,
+        Select,
+        LeftThumb,
+        RightThumb,
+        LeftTrigger2,
+        RightTrigger2,
+        LeftTrigger,
+        RightTrigger,
+        DPadUp,
+        DPadDown,
+        DPadLeft,
+        DPadRight,
+    ]
+};
+
+/// The right stick pushed up or down past this far is held, until it comes
+/// back within `STICK_LET_GO`.
+const STICK_PRESS: f32 = 0.6;
+const STICK_LET_GO: f32 = 0.4;
 
 /// While true the right trigger is the pointer's (`panel`'s click on a
 /// menu), not the pad's: the pad sees it let go.
@@ -179,14 +325,15 @@ struct Actions {
     left_grip: openxr::Action<openxr::Posef>,
     walk: openxr::Action<openxr::Vector2f>,
     turn: openxr::Action<openxr::Vector2f>,
-    buttons: Vec<(GamepadButton, openxr::Action<bool>)>,
-    squeezes: Vec<(GamepadButton, openxr::Action<f32>)>,
+    buttons: Vec<(Control, openxr::Action<bool>)>,
+    squeezes: Vec<(Control, openxr::Action<f32>)>,
 }
 
-/// What the virtual pad was last sent, to send only changes.
+/// What the virtual pad was last sent (`PAD_BUTTONS`), to send only
+/// changes.
 #[derive(Default)]
 struct Sent {
-    buttons: Vec<(GamepadButton, f32)>,
+    buttons: [f32; PAD_BUTTONS.len()],
     axes: [f32; 2],
 }
 
@@ -197,6 +344,8 @@ impl Plugin for ControlsPlugin {
         app.init_resource::<VrSticks>()
             .init_resource::<PointerClaim>()
             .init_resource::<VrTriggers>()
+            .init_resource::<VrBindings>()
+            .init_resource::<VrControls>()
             .init_resource::<Snap>()
             .init_resource::<SnapHold>()
             .add_systems(
@@ -222,14 +371,14 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
     let made = (|| -> openxr::Result<Actions> {
         let set = instance.create_action_set("kjk", "kjk", 0)?;
         let mut buttons = Vec::new();
-        for (button, _) in BUTTONS {
-            let name = format!("{button:?}").to_lowercase();
-            buttons.push((button, set.create_action(&name, &name, &[])?));
+        for (control, _) in BUTTONS {
+            let name = control.name();
+            buttons.push((control, set.create_action(name, name, &[])?));
         }
         let mut squeezes = Vec::new();
-        for (button, _) in SQUEEZES {
-            let name = format!("{button:?}").to_lowercase();
-            squeezes.push((button, set.create_action(&name, &name, &[])?));
+        for (control, _) in SQUEEZES {
+            let name = control.name();
+            squeezes.push((control, set.create_action(name, name, &[])?));
         }
         Ok(Actions {
             aim: set.create_action("aim", "Aim", &[])?,
@@ -372,6 +521,8 @@ fn read(
     pad: Option<Res<VirtualPad>>,
     hold: Res<SnapHold>,
     claim: Res<PointerClaim>,
+    bindings: Res<VrBindings>,
+    mut controls: ResMut<VrControls>,
     mut triggers: ResMut<VrTriggers>,
     mut sticks: ResMut<VrSticks>,
     mut snap: ResMut<Snap>,
@@ -391,41 +542,42 @@ fn read(
     sticks.right = rested(stick(&actions.turn));
     snap.read(sticks.right.x, hold.0);
 
-    let Some(pad) = pad else { return };
-    let pressed = actions.buttons.iter().map(|(button, action)| {
+    let mut values = [0.0; Control::COUNT];
+    for (control, action) in &actions.buttons {
         let on = action
             .state(&session, openxr::Path::NULL)
             .is_ok_and(|state| state.is_active && state.current_state);
-        (*button, if on { 1.0 } else { 0.0 })
-    });
-    let squeezed = actions.squeezes.iter().map(|(button, action)| {
-        let value = action
+        values[control.index()] = if on { 1.0 } else { 0.0 };
+    }
+    for (control, action) in &actions.squeezes {
+        values[control.index()] = action
             .state(&session, openxr::Path::NULL)
             .ok()
             .filter(|state| state.is_active)
             .map_or(0.0, |state| state.current_state);
-        (*button, value)
-    });
-    let mut now: Vec<(GamepadButton, f32)> = pressed.chain(squeezed).collect();
-    for (button, value) in &mut now {
-        match button {
-            GamepadButton::LeftTrigger2 => triggers.left = *value,
-            GamepadButton::RightTrigger2 => {
-                triggers.right = *value;
-                // The pointer's while it has it: the pad sees it let go.
-                if claim.0 {
-                    *value = 0.0;
-                }
-            }
-            _ => {}
+    }
+    // The right stick up and down, unless the power wheel has it.
+    let was = [Control::RightStickUp, Control::RightStickDown].map(|c| controls.held(c));
+    let [up, down] = stick_buttons(sticks.right.y, was, hold.0);
+    values[Control::RightStickUp.index()] = if up { 1.0 } else { 0.0 };
+    values[Control::RightStickDown.index()] = if down { 1.0 } else { 0.0 };
+    controls.read(values);
+    triggers.left = values[Control::LeftTrigger.index()];
+    triggers.right = values[Control::RightTrigger.index()];
+
+    let Some(pad) = pad else { return };
+    // The pointer has the right trigger while it claims it: the pad sees
+    // that control let go.
+    if claim.0 {
+        values[Control::RightTrigger.index()] = 0.0;
+    }
+    let now = pad_buttons(&bindings, &values);
+    for (n, (button, value)) in PAD_BUTTONS.iter().zip(now).enumerate() {
+        if sent.buttons[n] != value {
+            raw.write(RawGamepadButtonChangedEvent::new(pad.0, *button, value).into());
+            sent.buttons[n] = value;
         }
     }
-    for (i, (button, value)) in now.iter().enumerate() {
-        if sent.buttons.get(i).is_none_or(|(_, was)| was != value) {
-            raw.write(RawGamepadButtonChangedEvent::new(pad.0, *button, *value).into());
-        }
-    }
-    sent.buttons = now;
     for (i, (axis, value)) in [
         (GamepadAxis::LeftStickX, sticks.left.x),
         (GamepadAxis::LeftStickY, sticks.left.y),
@@ -440,9 +592,80 @@ fn read(
     }
 }
 
+/// The right stick's up and down as buttons, from its `y` (up positive)
+/// and whether each `was` held: held past `STICK_PRESS`, let go within
+/// `STICK_LET_GO`; neither while the power wheel `holds` the stick.
+fn stick_buttons(y: f32, was: [bool; 2], holds: bool) -> [bool; 2] {
+    if holds {
+        return [false; 2];
+    }
+    [y, -y]
+        .into_iter()
+        .zip(was)
+        .map(|(along, was)| along > STICK_PRESS || (was && along > STICK_LET_GO))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap_or([false; 2])
+}
+
+/// Each of `PAD_BUTTONS` as the controls bound to it press it: the most of
+/// them.
+fn pad_buttons(bindings: &VrBindings, values: &[f32; Control::COUNT]) -> [f32; PAD_BUTTONS.len()] {
+    PAD_BUTTONS.map(|button| {
+        (0..Control::COUNT)
+            .filter(|&n| bindings.0[n] == Some(button))
+            .map(|n| values[n])
+            .fold(0.0, f32::max)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stick_up_jumps_until_it_comes_back() {
+        assert_eq!(stick_buttons(0.7, [false; 2], false), [true, false]);
+        // Held while it stays over most of the way.
+        assert_eq!(stick_buttons(0.5, [true, false], false), [true, false]);
+        assert_eq!(stick_buttons(0.5, [false; 2], false), [false; 2]);
+        assert_eq!(stick_buttons(0.3, [true, false], false), [false; 2]);
+        assert_eq!(stick_buttons(-0.9, [false; 2], false), [false, true]);
+        // Not while the power wheel has the stick.
+        assert_eq!(stick_buttons(0.9, [false; 2], true), [false; 2]);
+    }
+
+    #[test]
+    fn controls_play_the_buttons_they_are_bound_to() {
+        let mut bindings = VrBindings::default();
+        let mut values = [0.0; Control::COUNT];
+        values[Control::RightStickUp.index()] = 1.0;
+        values[Control::A.index()] = 1.0;
+        let jump = PAD_BUTTONS
+            .iter()
+            .position(|b| *b == GamepadButton::South)
+            .unwrap();
+        let pressed = pad_buttons(&bindings, &values);
+        // The stick up jumps; A plays nothing by default.
+        assert_eq!(pressed[jump], 1.0);
+        assert_eq!(pressed.iter().sum::<f32>(), 1.0);
+        // Rebound: A jumps too, the stick nothing.
+        bindings.0[Control::A.index()] = Some(GamepadButton::South);
+        bindings.0[Control::RightStickUp.index()] = None;
+        values[Control::RightStickUp.index()] = 0.0;
+        assert_eq!(pad_buttons(&bindings, &values)[jump], 1.0);
+    }
+
+    #[test]
+    fn a_control_is_pressed_the_frame_it_goes_down() {
+        let mut controls = VrControls::default();
+        let mut values = [0.0; Control::COUNT];
+        values[Control::A.index()] = 1.0;
+        controls.read(values);
+        assert!(controls.pressed(Control::A) && controls.held(Control::A));
+        controls.read(values);
+        assert!(!controls.pressed(Control::A) && controls.held(Control::A));
+    }
 
     #[test]
     fn a_flick_counts_once_until_the_stick_comes_back() {

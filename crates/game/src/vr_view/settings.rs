@@ -4,13 +4,22 @@
 //!
 //! The file is `key = value` lines; `#` or `;` starts a comment, a
 //! `[section]` line is ignored. A key the file does not name keeps its
-//! default; a value out of its range is brought into it; an unknown key
-//! or a value that is no number is logged and skipped.
+//! default, and is added to the file (with what it does) when the game
+//! reads it, so a file from an older build learns the newer keys; a value
+//! out of its range is brought into it; an unknown key or a value that is
+//! no number is logged and skipped.
+//!
+//! The controllers' buttons are keys too (`bind_<control>`), each set to
+//! the action it plays (`BINDINGS`): most play a pad button, which the
+//! game's pad layout takes (`pad::PAD`), `first_person` is the game's own
+//! first-person key (`Action::View`, F1 on the keyboard).
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use bevy::input::gamepad::GamepadButton;
 use bevy::prelude::*;
+use vr::Control;
 
 /// The file's name, in the folder the game runs from.
 pub const FILE: &str = "vr.ini";
@@ -36,6 +45,79 @@ pub struct VrSettings {
     pub aim_laser: f32,
     pub gun_pitch: f32,
     pub saber_angle: f32,
+    /// What each of Touch's controls plays (`Control::index`).
+    pub bindings: [Binding; Control::COUNT],
+}
+
+/// What a controller button plays: a pad button, the first-person key, or
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binding {
+    Pad(GamepadButton),
+    FirstPerson,
+    Nothing,
+}
+
+/// The actions a controller button may play, by their names in the file.
+pub const BINDINGS: [(&str, Binding); 16] = {
+    use GamepadButton::*;
+    [
+        ("jump", Binding::Pad(South)),
+        ("crouch", Binding::Pad(East)),
+        ("use", Binding::Pad(West)),
+        ("leader", Binding::Pad(North)),
+        ("menu", Binding::Pad(Start)),
+        ("inventory", Binding::Pad(Select)),
+        ("stealth", Binding::Pad(LeftThumb)),
+        ("saber_style", Binding::Pad(RightThumb)),
+        ("attack", Binding::Pad(RightTrigger2)),
+        ("alt_attack", Binding::Pad(LeftTrigger2)),
+        ("block", Binding::Pad(LeftTrigger)),
+        ("power_wheel", Binding::Pad(RightTrigger)),
+        ("next_feat", Binding::Pad(DPadUp)),
+        ("holster", Binding::Pad(DPadDown)),
+        ("first_person", Binding::FirstPerson),
+        ("none", Binding::Nothing),
+    ]
+};
+
+/// What each control plays by default (`Control::ALL`'s order).
+const DEFAULT_BINDINGS: [&str; Control::COUNT] = [
+    "first_person", // a
+    "crouch",       // b
+    "use",          // x
+    "leader",       // y
+    "menu",         // menu
+    "stealth",      // left_stick_click
+    "saber_style",  // right_stick_click
+    "alt_attack",   // left_trigger
+    "attack",       // right_trigger
+    "block",        // left_grip
+    "power_wheel",  // right_grip
+    "jump",         // right_stick_up
+    "none",         // right_stick_down
+];
+
+impl Binding {
+    fn named(name: &str) -> Option<Binding> {
+        BINDINGS
+            .iter()
+            .find(|(named, _)| named.eq_ignore_ascii_case(name))
+            .map(|(_, binding)| *binding)
+    }
+
+    /// The pad button it plays, if any.
+    pub fn pad(self) -> Option<GamepadButton> {
+        match self {
+            Binding::Pad(button) => Some(button),
+            _ => None,
+        }
+    }
+}
+
+/// A control's key in the file.
+fn bind_key(control: Control) -> String {
+    format!("bind_{}", control.name())
 }
 
 impl Default for VrSettings {
@@ -56,6 +138,7 @@ impl Default for VrSettings {
             aim_laser: 0.0,
             gun_pitch: 0.0,
             saber_angle: 0.0,
+            bindings: DEFAULT_BINDINGS.map(|name| Binding::named(name).unwrap_or(Binding::Nothing)),
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -188,13 +271,50 @@ pub fn defaults_file() -> String {
         "# kjk VR settings. Saved changes apply at once, while the game runs.\n\
          # Delete a line to go back to its default; delete the file to get it back whole.\n",
     );
-    for key in KEYS {
-        text.push_str(&format!(
-            "\n# {}\n{} = {}\n",
-            key.about, key.name, key.default
-        ));
+    for (_, line) in key_lines() {
+        text.push_str(&line);
     }
     text
+}
+
+/// Each key's name and its lines in the file (what it does, then the key at
+/// its default).
+fn key_lines() -> Vec<(String, String)> {
+    let mut lines: Vec<(String, String)> = KEYS
+        .iter()
+        .map(|key| {
+            let line = format!("\n# {}\n{} = {}\n", key.about, key.name, key.default);
+            (key.name.to_string(), line)
+        })
+        .collect();
+    let actions: Vec<&str> = BINDINGS.iter().map(|(name, _)| *name).collect();
+    for (control, default) in Control::ALL.into_iter().zip(DEFAULT_BINDINGS) {
+        let name = bind_key(control);
+        let about = format!(
+            "What the controllers' {} does: one of {}.",
+            control.name().replace('_', " "),
+            actions.join(", ")
+        );
+        let line = format!("\n# {about}\n{name} = {default}\n");
+        lines.push((name, line));
+    }
+    lines
+}
+
+/// The lines to add to `text` for the keys it does not name.
+pub fn missing(text: &str) -> String {
+    let named: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            let line = line.split(['#', ';']).next()?.trim();
+            Some(line.split_once('=')?.0.trim())
+        })
+        .collect();
+    key_lines()
+        .into_iter()
+        .filter(|(name, _)| !named.contains(&name.as_str()))
+        .map(|(_, line)| line)
+        .collect()
 }
 
 /// `text` read over the defaults: each setting it names, in its range;
@@ -212,6 +332,13 @@ pub fn read(text: &str) -> (VrSettings, Vec<String>) {
             continue;
         };
         let (name, value) = (name.trim(), value.trim());
+        if let Some(control) = Control::ALL.into_iter().find(|c| bind_key(*c) == name) {
+            match Binding::named(value) {
+                Some(binding) => settings.bindings[control.index()] = binding,
+                None => unread.push(line.to_string()),
+            }
+            continue;
+        }
         match (
             KEYS.iter().find(|key| key.name == name),
             value.parse::<f32>(),
@@ -280,6 +407,20 @@ fn watch(time: Res<Time>, mut watched: ResMut<Watched>, mut settings: ResMut<VrS
     let Ok(text) = std::fs::read_to_string(&watched.path) else {
         return;
     };
+    // The keys an older file does not name, added with their defaults.
+    let added = missing(&text);
+    if !added.is_empty() {
+        let appended = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&watched.path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, added.as_bytes()));
+        match appended {
+            Ok(()) => info!(target: "vr", path = ?watched.path, "settings: the new keys added"),
+            Err(error) => {
+                warn!(target: "vr", path = ?watched.path, %error, "settings: new keys not added")
+            }
+        }
+    }
     let (read, unread) = read(&text);
     for line in unread {
         warn!(target: "vr", %line, "a settings line not read");
@@ -291,9 +432,17 @@ fn watch(time: Res<Time>, mut watched: ResMut<Watched>, mut settings: ResMut<VrS
 }
 
 /// The settings the `vr` crate takes, kept up with the file.
-fn tune(settings: Res<VrSettings>, mut tuning: ResMut<vr::VrTuning>) {
+fn tune(
+    settings: Res<VrSettings>,
+    mut tuning: ResMut<vr::VrTuning>,
+    mut bindings: ResMut<vr::VrBindings>,
+) {
     if !settings.is_changed() {
         return;
+    }
+    let pad = vr::VrBindings(settings.bindings.map(Binding::pad));
+    if *bindings != pad {
+        *bindings = pad;
     }
     let wanted = vr::VrTuning {
         panel_distance: settings.panel_distance,
@@ -314,6 +463,38 @@ mod tests {
         let (settings, unread) = read(&defaults_file());
         assert_eq!(settings, VrSettings::default());
         assert!(unread.is_empty(), "{unread:?}");
+    }
+
+    #[test]
+    fn the_default_buttons_are_the_vr_crates() {
+        let pad = VrSettings::default().bindings.map(Binding::pad);
+        assert_eq!(vr::VrBindings(pad), vr::VrBindings::default());
+    }
+
+    #[test]
+    fn a_button_is_bound_by_name() {
+        let (settings, unread) = read("bind_a = jump\nbind_right_stick_up = none\nbind_b = fly\n");
+        let jump = Binding::Pad(GamepadButton::South);
+        assert_eq!(settings.bindings[Control::A.index()], jump);
+        assert_eq!(
+            settings.bindings[Control::RightStickUp.index()],
+            Binding::Nothing
+        );
+        assert_eq!(unread, ["bind_b = fly"]);
+    }
+
+    #[test]
+    fn an_older_file_gets_the_keys_it_lacks() {
+        let older = "panel_distance = 1.5\n# saber_angle = 3\n";
+        let added = missing(older);
+        assert!(!added.contains("panel_distance ="), "{added}");
+        assert!(added.contains("\nsaber_angle = 90\n"), "{added}");
+        assert!(added.contains("\nbind_right_stick_up = jump\n"), "{added}");
+        // Together they read as the older file did.
+        let whole = format!("{older}{added}");
+        assert_eq!(read(&whole).0, read(older).0);
+        assert!(missing(&whole).is_empty());
+        assert!(missing(&defaults_file()).is_empty());
     }
 
     #[test]

@@ -1492,16 +1492,20 @@ pub struct Drawn {
     pub in_hand: [Option<usize>; 2],
 }
 
-/// A weapon a hand holds out (`Wielded::in_hand`): its model's root, the
-/// point it is held by and turns about (its own space, metres; the model's
-/// origin is its grip), a gun's muzzle, barrel and up, a hilt's first
-/// blade: where it leaves the hilt and which way it runs.
+/// A weapon a hand holds out (`Wielded::in_hand`): its model's root, its
+/// place under the hand it hangs from, the point it is held by and turns
+/// about (its own space, metres; the model's origin is its grip), a gun's
+/// muzzle, barrel and up, a hilt's first blade: where it leaves the hilt
+/// and which way it runs, and its index in `LoadedScene::blades` (where
+/// `scene::DrawnBlades` tells where it was drawn).
 #[derive(Debug, Clone, Copy)]
 pub struct InHand {
     pub root: Entity,
+    pub local: Transform,
     pub middle: Vec3,
     pub gun: Option<GunAxes>,
     pub blade: Option<BladeEnd>,
+    pub blade_spec: Option<usize>,
 }
 
 /// A gun's muzzle, barrel and up in its own space (`GunShape`).
@@ -1874,6 +1878,7 @@ impl Wielded {
             let wield = self.slots.get(slot?)?.as_ref()?;
             Some(InHand {
                 root: wield.root,
+                local: wield.local,
                 middle: wield.middle,
                 gun: wield.gun.as_ref().map(|gun| GunAxes {
                     muzzle: gun.muzzle,
@@ -1881,6 +1886,7 @@ impl Wielded {
                     up: gun.up,
                 }),
                 blade: wield.ends.first().copied(),
+                blade_spec: wield.blades.first().copied(),
             })
         })
     }
