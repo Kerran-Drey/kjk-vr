@@ -107,8 +107,82 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
     }
 }
 
-/// How many times the panel's size the HUD is drawn (`feed_panel`).
-const HUD_SPREAD: f32 = 1.45;
+/// In play the HUD is cut in three columns down the panel: the left one
+/// (as wide as `HUD_EDGE` of the panel: the map, the action bar) pushed
+/// `HUD_SHIFT` of the panel's width further left, the right one (the
+/// portraits, the menu buttons) as far right, the middle (the crosshair,
+/// the target block) left where it is. `KJK_VR_HUD=edge,shift` sets both.
+const HUD_EDGE: f32 = 0.34;
+const HUD_SHIFT: f32 = 0.2;
+
+/// The HUD's columns (`HUD_EDGE`, `HUD_SHIFT`, or `KJK_VR_HUD`).
+fn hud_columns() -> (f32, f32) {
+    std::env::var("KJK_VR_HUD")
+        .ok()
+        .and_then(|value| {
+            let (edge, shift) = value.split_once(',')?;
+            Some((edge.trim().parse().ok()?, shift.trim().parse().ok()?))
+        })
+        .filter(|(edge, _): &(f32, f32)| *edge > 0.0 && *edge < 0.5)
+        .unwrap_or((HUD_EDGE, HUD_SHIFT))
+}
+
+/// Each image cut in the HUD's three columns, the outer two pushed out.
+fn hud_pieces(images: &[Handle<Image>], (edge, shift): (f32, f32)) -> Vec<vr::Piece> {
+    images
+        .iter()
+        .flat_map(|image| {
+            [
+                vr::Piece::part(
+                    image.clone(),
+                    Rect::new(0.0, 0.0, edge, 1.0),
+                    Vec2::new(-shift, 0.0),
+                ),
+                vr::Piece::part(
+                    image.clone(),
+                    Rect::new(edge, 0.0, 1.0 - edge, 1.0),
+                    Vec2::ZERO,
+                ),
+                vr::Piece::part(
+                    image.clone(),
+                    Rect::new(1.0 - edge, 0.0, 1.0, 1.0),
+                    Vec2::new(shift, 0.0),
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// How far (in the conversation's frame pixels) the text boxes reach past
+/// the replies' left and right.
+const TALK_MARGIN: f32 = 12.0;
+
+/// In a conversation, of each image only its two bars (the line and the
+/// replies, `ui::screens::dialog::Placed::bars`), cut down to the text's
+/// width: two boxes of words, not bars across the world.
+fn talk_pieces(images: &[Handle<Image>], placed: &ui::screens::dialog::Placed) -> Vec<vr::Piece> {
+    let extent = placed.gui.extent;
+    let (wide, tall) = (extent.width.max(1) as f32, extent.height.max(1) as f32);
+    let [left, right] = placed.across;
+    let (left, right) = (
+        ((left - TALK_MARGIN) / wide).clamp(0.0, 1.0),
+        ((right + TALK_MARGIN) / wide).clamp(0.0, 1.0),
+    );
+    let boxes: Vec<Rect> = placed
+        .bars
+        .iter()
+        .filter(|[_, _, _, height]| *height > 1.0)
+        .map(|[_, top, _, height]| Rect::new(left, top / tall, right, (top + height) / tall))
+        .collect();
+    images
+        .iter()
+        .flat_map(|image| {
+            boxes
+                .iter()
+                .map(|uv| vr::Piece::part(image.clone(), *uv, Vec2::ZERO))
+        })
+        .collect()
+}
 
 /// Our copy of the HUD camera, drawing into the panel's HUD image.
 #[derive(Component)]
@@ -121,7 +195,7 @@ struct VrHud(Handle<Image>);
 /// The panel's images: our HUD copy, under the screens' image; the HUD
 /// camera's view and layers copied onto ours, and our image kept the
 /// screens' size (the window's).
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn feed_panel(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -137,6 +211,10 @@ fn feed_panel(
     mut copies: Query<(&mut Projection, &mut Transform, &mut RenderLayers), With<VrHudCamera>>,
     hud: Option<Res<VrHud>>,
     open: Option<Res<crate::ui_view::UiOpen>>,
+    (mut ui_state, windows): (
+        Option<ResMut<crate::ui_view::Ui>>,
+        Query<&Window, With<PrimaryWindow>>,
+    ),
     mut panel: ResMut<vr::VrPanel>,
 ) {
     let Ok((composite, projection, place, layers)) = ui.single() else {
@@ -194,13 +272,28 @@ fn feed_panel(
             image
         }
     };
-    panel.layers = vec![hud, composite.screens.clone()];
-    // The HUD drawn wider than the screens: its corners (the map, the
-    // portraits, the action bar) out toward the edges of sight, the middle
-    // (where it draws nothing) left to the world.
-    panel.spread = vec![HUD_SPREAD, 1.0];
+    let images = [hud, composite.screens.clone()];
+    let menu = open.is_some_and(|open| open.0);
+    let talk = if menu {
+        None
+    } else {
+        windows.single().ok().and_then(|window| {
+            ui_state
+                .as_deref_mut()?
+                .dialog_placed((window.width(), window.height()))
+        })
+    };
+    // A menu whole; a conversation's two boxes of words; in play the HUD's
+    // columns spread.
+    panel.pieces = if menu {
+        images.iter().cloned().map(vr::Piece::whole).collect()
+    } else if let Some(placed) = &talk {
+        talk_pieces(&images, placed)
+    } else {
+        hud_pieces(&images, hud_columns())
+    };
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
-    panel.focus = open.is_some_and(|open| open.0);
+    panel.focus = menu;
     panel.shown = !composite.held;
 }
 

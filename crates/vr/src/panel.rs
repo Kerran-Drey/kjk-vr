@@ -86,14 +86,48 @@ fn on_top(base: StandardMaterial) -> PanelMaterial {
     }
 }
 
-/// What the panel shows, set by the game: its images, back to front, of
-/// width over height `aspect`, each spread (`spread`, how many times the
-/// panel's size it is drawn; 1 where missing); `focus` while the game
-/// wants it in front of the head (a menu open); `shown` false hides it.
+/// A piece of an image on the panel: the part `uv` (0 to 1, from the
+/// image's top left) of `image`, its middle at `at` and `size` across and
+/// up, both in the panel's measure (its width and height 1, its middle
+/// 0, up positive). The whole image on the whole panel is `Piece::whole`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub image: Handle<Image>,
+    pub uv: Rect,
+    pub at: Vec2,
+    pub size: Vec2,
+}
+
+impl Piece {
+    pub fn whole(image: Handle<Image>) -> Piece {
+        Piece {
+            image,
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            at: Vec2::ZERO,
+            size: Vec2::ONE,
+        }
+    }
+
+    /// The part `uv` of `image`, where it stands on the panel moved by
+    /// `shift` (in the panel's measure).
+    pub fn part(image: Handle<Image>, uv: Rect, shift: Vec2) -> Piece {
+        let middle = uv.center();
+        Piece {
+            image,
+            uv,
+            at: Vec2::new(middle.x - 0.5, 0.5 - middle.y) + shift,
+            size: uv.size(),
+        }
+    }
+}
+
+/// What the panel shows, set by the game: pieces of its images, back to
+/// front, on a panel of width over height `aspect`; `focus` while the
+/// game wants it in front of the head (a menu open); `shown` false hides
+/// it.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct VrPanel {
-    pub layers: Vec<Handle<Image>>,
-    pub spread: Vec<f32>,
+    pub pieces: Vec<Piece>,
     pub aspect: f32,
     pub focus: bool,
     pub shown: bool,
@@ -107,11 +141,53 @@ struct ShowsImage {
     material: Handle<PanelMaterial>,
 }
 
+/// A piece's quad, its own mesh (for the piece's part of the image), and
+/// the piece it shows.
+struct Quad {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    piece: Piece,
+}
+
+/// A unit quad showing the part `uv` of an image.
+fn piece_mesh(uv: Rect) -> Mesh {
+    let mut mesh = Mesh::from(Rectangle::new(1.0, 1.0));
+    set_uv(&mut mesh, uv);
+    mesh
+}
+
+/// `mesh`'s (a unit rectangle's) corners mapped onto the part `uv`.
+fn set_uv(mesh: &mut Mesh, uv: Rect) {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(corners)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION).cloned()
+    else {
+        return;
+    };
+    let uvs: Vec<[f32; 2]> = corners
+        .iter()
+        .map(|[x, y, _]| {
+            [
+                uv.min.x + (x + 0.5) * uv.width(),
+                uv.min.y + (0.5 - y) * uv.height(),
+            ]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+}
+
+fn piece_place(piece: &Piece, i: usize) -> Transform {
+    // Each piece a millimetre nearer than the one before it.
+    Transform::from_xyz(piece.at.x, piece.at.y, i as f32 * 0.001).with_scale(Vec3::new(
+        piece.size.x,
+        piece.size.y,
+        1.0,
+    ))
+}
+
 /// The panel's root, in the play space, and its quads.
 #[derive(Component)]
 struct Panel {
-    quads: Vec<(Entity, Handle<Image>)>,
-    spread: Vec<f32>,
+    quads: Vec<Quad>,
     /// A dark backing behind the images while the panel has focus (a menu
     /// open), so the screens read over a bright world.
     backing: Entity,
@@ -152,22 +228,44 @@ fn make(
         Ok((entity, panel)) => Some((entity, panel)),
         Err(_) => None,
     };
-    let same = panel.as_ref().is_some_and(|(_, panel)| {
-        panel.quads.len() == wanted.layers.len()
-            && panel
-                .quads
-                .iter()
-                .zip(&wanted.layers)
-                .all(|((_, a), b)| a == b)
-            && panel.spread == wanted.spread
-    });
-    if same {
+    // The same images in the same order: the pieces moved or cut anew in
+    // place.
+    if let Some((_, current)) = &panel
+        && current.quads.len() == wanted.pieces.len()
+        && current
+            .quads
+            .iter()
+            .zip(&wanted.pieces)
+            .all(|(quad, piece)| quad.piece.image == piece.image)
+    {
+        let changed: Vec<(usize, Piece)> = current
+            .quads
+            .iter()
+            .zip(&wanted.pieces)
+            .enumerate()
+            .filter(|(_, (quad, piece))| quad.piece != **piece)
+            .map(|(i, (_, piece))| (i, piece.clone()))
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let Some((_, mut panel)) = panel else { return };
+        for (i, piece) in changed {
+            let quad = &mut panel.quads[i];
+            if quad.piece.uv != piece.uv
+                && let Some(mut mesh) = meshes.get_mut(&quad.mesh)
+            {
+                set_uv(&mut mesh, piece.uv);
+            }
+            commands.entity(quad.entity).insert(piece_place(&piece, i));
+            quad.piece = piece;
+        }
         return;
     }
     let (entity, placed) = match panel {
         Some((entity, panel)) => {
-            for (quad, _) in &panel.quads {
-                commands.entity(*quad).despawn();
+            for quad in &panel.quads {
+                commands.entity(quad.entity).despawn();
             }
             commands.entity(panel.backing).despawn();
             (entity, (panel.yaw, panel.placed))
@@ -179,10 +277,9 @@ fn make(
             (entity, (0.0, false))
         }
     };
-    let quad = meshes.add(Rectangle::new(1.0, 1.0));
     let backing = commands
         .spawn((
-            Mesh3d(quad.clone()),
+            Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
             MeshMaterial3d(materials.add(on_top(StandardMaterial {
                 base_color: Color::linear_rgba(0.0, 0.0, 0.0, 0.7),
                 unlit: true,
@@ -197,39 +294,40 @@ fn make(
         ))
         .id();
     let quads = wanted
-        .layers
+        .pieces
         .iter()
         .enumerate()
-        .map(|(i, image)| {
+        .map(|(i, piece)| {
             let material = materials.add(on_top(StandardMaterial {
-                base_color_texture: Some(image.clone()),
+                base_color_texture: Some(piece.image.clone()),
                 unlit: true,
                 alpha_mode: AlphaMode::Premultiplied,
                 cull_mode: None,
                 ..default()
             }));
-            let spread = wanted.spread.get(i).copied().unwrap_or(1.0);
-            let quad = commands
+            let mesh = meshes.add(piece_mesh(piece.uv));
+            let entity = commands
                 .spawn((
-                    Mesh3d(quad.clone()),
+                    Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     ShowsImage {
-                        image: image.id(),
+                        image: piece.image.id(),
                         material,
                     },
-                    // Each layer a millimetre nearer than the one behind.
-                    Transform::from_xyz(0.0, 0.0, i as f32 * 0.001)
-                        .with_scale(Vec3::new(spread, spread, 1.0)),
+                    piece_place(piece, i),
                     RenderLayers::layer(PANEL_LAYER),
                     ChildOf(entity),
                 ))
                 .id();
-            (quad, image.clone())
+            Quad {
+                entity,
+                mesh,
+                piece: piece.clone(),
+            }
         })
         .collect();
     commands.entity(entity).insert(Panel {
         quads,
-        spread: wanted.spread.clone(),
         backing,
         yaw: placed.0,
         toward: placed.0,
@@ -298,7 +396,7 @@ fn place(
         info!(
             target: "vr",
             panels = panels.iter().count(),
-            layers = wanted.layers.len(),
+            pieces = wanted.pieces.len(),
             shown = wanted.shown,
             focus = wanted.focus,
             aspect = wanted.aspect,
@@ -384,6 +482,46 @@ mod tests {
             (yaw, toward) = follow(yaw, toward, 1.2, false);
         }
         assert!((yaw - 1.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_part_stands_where_it_stood_in_the_whole_moved_by_its_shift() {
+        let image = Handle::<Image>::default();
+        // The left third, pushed a fifth of the panel further left.
+        let piece = Piece::part(
+            image,
+            Rect::new(0.0, 0.0, 1.0 / 3.0, 1.0),
+            Vec2::new(-0.2, 0.0),
+        );
+        assert!((piece.at.x - (1.0 / 6.0 - 0.5 - 0.2)).abs() < 1e-6);
+        assert!(piece.at.y.abs() < 1e-6);
+        assert!((piece.size - Vec2::new(1.0 / 3.0, 1.0)).abs().max_element() < 1e-6);
+        // The top tenth stands at the top.
+        let top = Piece::part(Handle::default(), Rect::new(0.0, 0.0, 1.0, 0.1), Vec2::ZERO);
+        assert!((top.at.y - 0.45).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_quad_shows_its_part_of_the_image() {
+        let mesh = piece_mesh(Rect::new(0.25, 0.5, 0.75, 1.0));
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("no uvs");
+        };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(corners)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no corners");
+        };
+        for (corner, uv) in corners.iter().zip(uvs) {
+            // The top left corner (x < 0, y > 0) shows the part's top left.
+            let want = [
+                if corner[0] < 0.0 { 0.25 } else { 0.75 },
+                if corner[1] > 0.0 { 0.5 } else { 1.0 },
+            ];
+            assert!((uv[0] - want[0]).abs() < 1e-6 && (uv[1] - want[1]).abs() < 1e-6);
+        }
     }
 
     #[test]

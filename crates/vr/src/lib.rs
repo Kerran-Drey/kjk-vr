@@ -32,7 +32,7 @@ use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::XrCamera;
 pub use controls::{ReadControllers, SnapHold, VirtualPad, VrSticks};
-pub use panel::{PANEL_LAYER, VrPanel};
+pub use panel::{PANEL_LAYER, Piece, VrPanel};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
