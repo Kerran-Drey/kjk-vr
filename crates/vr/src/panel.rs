@@ -8,6 +8,12 @@
 //! game asks for it (`VrPanel::focus` turning on: a menu opened) it is put
 //! straight in front of the head.
 //!
+//! A material holds the image's texture as it was when the material was
+//! made; the game remakes its images' textures when it resizes them (the
+//! screens' image is made 1 by 1 and sized to the window after), so a
+//! quad's material is touched whenever its image changes (`rebind`), which
+//! makes Bevy bind the new texture.
+//!
 //! The images' values are taken as they are (the game's flat images hold
 //! encoded values, premultiplied by their alpha, for an encoded target).
 
@@ -43,6 +49,14 @@ pub struct VrPanel {
     pub shown: bool,
 }
 
+/// A quad's image and the material showing it, touched when the image
+/// changes (`rebind`).
+#[derive(Component)]
+struct ShowsImage {
+    image: AssetId<Image>,
+    material: Handle<StandardMaterial>,
+}
+
 /// The panel's root, in the play space, and its quads.
 #[derive(Component)]
 struct Panel {
@@ -63,7 +77,7 @@ impl Plugin for PanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrPanel>().add_systems(
             PostUpdate,
-            (make, place)
+            (make, rebind, place)
                 .chain()
                 .before(TransformSystems::Propagate)
                 .before(crate::FollowAnchor),
@@ -146,7 +160,11 @@ fn make(
             let quad = commands
                 .spawn((
                     Mesh3d(quad.clone()),
-                    MeshMaterial3d(material),
+                    MeshMaterial3d(material.clone()),
+                    ShowsImage {
+                        image: image.id(),
+                        material,
+                    },
                     // Each layer a millimetre nearer than the one behind.
                     Transform::from_xyz(0.0, 0.0, i as f32 * 0.001),
                     RenderLayers::layer(PANEL_LAYER),
@@ -164,6 +182,33 @@ fn make(
         focused: false,
         placed: placed.1,
     });
+}
+
+/// Touches the material of each quad whose image changed (resized, made
+/// anew), so it binds the image's texture as it is now.
+fn rebind(
+    mut changes: MessageReader<AssetEvent<Image>>,
+    quads: Query<&ShowsImage>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let changed: Vec<AssetId<Image>> = changes
+        .read()
+        .filter_map(|change| match change {
+            AssetEvent::Modified { id } | AssetEvent::Added { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
+    for quad in &quads {
+        if changed.contains(&quad.image)
+            && let Some(mut material) = materials.get_mut(&quad.material)
+        {
+            // Written, so Bevy prepares it (and binds the texture) again.
+            material.unlit = true;
+        }
+    }
 }
 
 /// Where the panel faces next: `yaw` now, swinging to `toward`, for the

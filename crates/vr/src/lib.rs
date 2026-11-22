@@ -246,6 +246,7 @@ fn turn(
     time: Res<Time>,
     mut since: Local<f32>,
     mut still: Local<f32>,
+    mut last_facing: Local<Option<f32>>,
 ) {
     let eye = anchor.present.then_some(anchor.eye);
     if cut(*last_eye, eye) {
@@ -273,9 +274,26 @@ fn turn(
     // Aligned once there is a head to turn and a character to face.
     let facing = eye.and(camera_yaw(anchor.rotation));
     let snapped = snap.take();
-    let done = step(head, *last, snapped, *space, facing);
+    // Not through the character's eyes (a conversation, a cutscene, the
+    // chase camera), the game turns the camera: the play space turns with
+    // it, cuts and all, and the head only looks around in it. A snap turns
+    // the character (the camera, and so the play space, follow).
+    let cinematic = anchor.present && !anchor.first_person;
+    let done = step(
+        head,
+        *last,
+        if cinematic { 0 } else { snapped },
+        *space,
+        facing,
+    );
     let aligning = !space.aligned && head.is_some() && facing.is_some();
-    space.yaw = done.yaw;
+    let (yaw, turn) = if cinematic && space.aligned {
+        cinematic_step(done.yaw, facing, *last_facing, snapped)
+    } else {
+        (done.yaw, done.turn)
+    };
+    *last_facing = facing;
+    space.yaw = yaw;
     if aligning {
         space.aligned = true;
         space.head = between.unwrap_or(Vec3::ZERO);
@@ -288,7 +306,7 @@ fn turn(
             "play space aligned"
         );
     }
-    turned.0 = done.turn;
+    turned.0 = turn;
     // In first person the character's look follows the head's: what the
     // turns handed over missed (a turn the game held, a facing a script or a
     // load set) is brought back once the head holds still.
@@ -332,6 +350,17 @@ fn turn(
             );
         }
     }
+}
+
+/// A frame not through the character's eyes: the play space's facing
+/// `yaw` turned as the camera turned since the frame before (`facing`,
+/// `last`, radians), and the character turned by the snap alone.
+fn cinematic_step(yaw: f32, facing: Option<f32>, last: Option<f32>, snap: i8) -> (f32, Vec2) {
+    let followed = match (facing, last) {
+        (Some(facing), Some(last)) => wrapped(yaw + wrapped(facing - last)),
+        _ => yaw,
+    };
+    (followed, Vec2::new(f32::from(snap) * SNAP_DEGREES, 0.0))
 }
 
 /// The play space's place: at the anchor's eye, turned by its facing.
@@ -503,6 +532,19 @@ mod tests {
         }
         assert!(wrapped(head - camera).abs() < APART * 1.5);
         assert!(pitch.abs() < 0.5);
+    }
+
+    #[test]
+    fn a_cinematic_camera_turns_the_space_with_it() {
+        // The camera cut half a turn round: the space follows, the head is
+        // left free, the character does not turn.
+        let (yaw, turn) = cinematic_step(0.2, Some(PI - 0.1), Some(-0.1), 0);
+        assert!((wrapped(yaw - (0.2 + PI))).abs() < 1e-5);
+        assert_eq!(turn, Vec2::ZERO);
+        // A snap turns the character, not the space.
+        let (yaw, turn) = cinematic_step(0.2, Some(0.5), Some(0.5), 1);
+        assert!((yaw - 0.2).abs() < 1e-6);
+        assert_eq!(turn.x, SNAP_DEGREES);
     }
 
     #[test]
