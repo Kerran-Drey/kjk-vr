@@ -118,6 +118,7 @@ impl Plugin for VrViewPlugin {
                 // `Update`), which never moves in play.
                 anchor_to_camera
                     .after(crate::play_view::Drawn)
+                    .after(crate::play_view::OwnHeldSet)
                     .before(vr::FollowAnchor)
                     .before(TransformSystems::Propagate),
             )
@@ -218,7 +219,6 @@ fn play_scheme(
         .unwrap_or([None; sim::combat::bar::SLOTS]);
     let context = scheme::Context {
         pointing: claim.0,
-        left_free: held.as_ref().is_none_or(|held| held.hands[1].is_none()),
         stick: sticks.right,
         kinds,
     };
@@ -450,7 +450,10 @@ fn feed_panel(
     >,
     mut copies: Query<(&mut Projection, &mut Transform, &mut RenderLayers), With<VrHudCamera>>,
     hud: Option<Res<VrHud>>,
-    open: Option<Res<crate::ui_view::UiOpen>>,
+    (open, wheel): (
+        Option<Res<crate::ui_view::UiOpen>>,
+        Option<Res<crate::wheel_view::Wheel>>,
+    ),
     settings: Res<VrSettings>,
     (mut ui_state, windows): (
         Option<ResMut<crate::ui_view::Ui>>,
@@ -515,6 +518,9 @@ fn feed_panel(
     };
     let images = [hud, composite.screens.clone()];
     let menu = open.is_some_and(|open| open.0);
+    // The power wheel is drawn into the HUD's image across its columns: cut
+    // and spread, its ring would stand away from its pointer.
+    let wheeling = wheel.is_some_and(|wheel| wheel.open);
     let window = windows
         .single()
         .ok()
@@ -532,9 +538,9 @@ fn feed_panel(
                 .inflate(BUBBLE_MARGIN)
                 .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
         });
-    // A menu whole; a conversation's two boxes of words; in play the HUD's
-    // columns spread.
-    panel.pieces = if menu {
+    // A menu or the power wheel whole; a conversation's two boxes of words;
+    // in play the HUD's columns spread.
+    panel.pieces = if menu || wheeling {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if let Some(placed) = &talk {
         talk_pieces(&images, placed, &settings)
@@ -634,19 +640,71 @@ fn free_cursor(mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>) {
     }
 }
 
+/// How slowly a first-person eye follows its body's head (seconds): the
+/// head's bob in a swing or a step is smoothed away, a crouch comes through.
+const STEADY_S: f32 = 0.3;
+/// An eye this far from its steadied place (metres) is taken at once (a
+/// new body, a cut).
+const STEADY_JUMP_M: f32 = 0.6;
+
+/// The first-person eye's place off its body's root, smoothed, and the
+/// body it is off.
+#[derive(Default)]
+struct Steady(Option<(Entity, Vec3)>);
+
+/// The play space's anchor: the game camera. In first person its eye is
+/// the body's head, which bobs with every swing and step of the animation;
+/// the headset's view keeps to the body's root exactly but follows the
+/// eye's place off it slowly (`STEADY_S`), so the bob does not shake it.
 fn anchor_to_camera(
     cameras: Query<&Transform, SceneCamera>,
     eyes: Option<Res<crate::first_person::Eyes>>,
+    held: Option<Res<crate::play_view::OwnHeld>>,
+    (places, parents): (Query<&Transform>, Query<&ChildOf>),
+    time: Res<Time>,
     mut anchor: ResMut<vr::VrAnchor>,
+    mut steady: Local<Steady>,
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
         return;
     };
     anchor.present = true;
-    anchor.eye = camera.translation;
     anchor.rotation = camera.rotation;
     anchor.first_person = eyes.is_some_and(|eyes| eyes.0.is_some());
+    let body = held
+        .and_then(|held| held.body)
+        .filter(|_| anchor.first_person);
+    let root = body.and_then(|body| Some((body, placed(body, &places, &parents)?)));
+    anchor.eye = match root {
+        Some((body, root)) => {
+            let off = camera.translation - root;
+            let kept = match steady.0 {
+                Some((was, kept)) if was == body && kept.distance(off) < STEADY_JUMP_M => {
+                    kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
+                }
+                _ => off,
+            };
+            steady.0 = Some((body, kept));
+            root + kept
+        }
+        None => {
+            steady.0 = None;
+            camera.translation
+        }
+    };
+}
+
+/// Where `entity` stands this frame (Bevy's space), from its and its
+/// ancestors' transforms as they stand now.
+fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>) -> Option<Vec3> {
+    let mut place = places.get(entity).ok()?.compute_affine();
+    let mut at = entity;
+    while let Ok(parent) = parents.get(at) {
+        at = parent.parent();
+        place = places.get(at).ok()?.compute_affine() * place;
+    }
+    Some(place.translation.into())
 }
 
 #[cfg(test)]
