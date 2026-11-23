@@ -12,7 +12,9 @@
 //! The controllers' buttons are keys too (`bind_<control>`), each set to
 //! the action it plays (`BINDINGS`): most play a pad button, which the
 //! game's pad layout takes (`pad::PAD`), `first_person` is the game's own
-//! first-person key (`Action::View`, F1 on the keyboard).
+//! first-person key (`Action::View`, F1 on the keyboard). A and B pressed
+//! together press that key too, and A selects in menus and conversations,
+//! whatever the file binds them to (`vr_view::layered`).
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -83,19 +85,19 @@ pub const BINDINGS: [(&str, Binding); 16] = {
 
 /// What each control plays by default (`Control::ALL`'s order).
 const DEFAULT_BINDINGS: [&str; Control::COUNT] = [
-    "first_person", // a
-    "crouch",       // b
-    "use",          // x
-    "leader",       // y
-    "menu",         // menu
-    "stealth",      // left_stick_click
-    "saber_style",  // right_stick_click
-    "alt_attack",   // left_trigger
-    "attack",       // right_trigger
-    "block",        // left_grip
-    "power_wheel",  // right_grip
-    "jump",         // right_stick_up
-    "none",         // right_stick_down
+    "none",        // a (selects in menus; A+B: first person)
+    "crouch",      // b
+    "use",         // x
+    "leader",      // y
+    "menu",        // menu
+    "stealth",     // left_stick_click
+    "saber_style", // right_stick_click
+    "alt_attack",  // left_trigger
+    "attack",      // right_trigger
+    "block",       // left_grip
+    "power_wheel", // right_grip
+    "jump",        // right_stick_up
+    "none",        // right_stick_down
 ];
 
 impl Binding {
@@ -244,7 +246,7 @@ const KEYS: [Key; 15] = [
     Key {
         name: "aim_laser",
         about: "With a blaster out, a laser shows where it aims (1 = on, 0 = off).",
-        default: 1.0,
+        default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.aim_laser,
     },
@@ -432,17 +434,9 @@ fn watch(time: Res<Time>, mut watched: ResMut<Watched>, mut settings: ResMut<VrS
 }
 
 /// The settings the `vr` crate takes, kept up with the file.
-fn tune(
-    settings: Res<VrSettings>,
-    mut tuning: ResMut<vr::VrTuning>,
-    mut bindings: ResMut<vr::VrBindings>,
-) {
+fn tune(settings: Res<VrSettings>, mut tuning: ResMut<vr::VrTuning>) {
     if !settings.is_changed() {
         return;
-    }
-    let pad = vr::VrBindings(settings.bindings.map(Binding::pad));
-    if *bindings != pad {
-        *bindings = pad;
     }
     let wanted = vr::VrTuning {
         panel_distance: settings.panel_distance,

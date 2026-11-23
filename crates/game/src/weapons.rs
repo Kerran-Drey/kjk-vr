@@ -1877,17 +1877,26 @@ impl Wielded {
     /// first: for a headset's view, which hangs them from the controllers.
     pub fn in_hand(&self) -> [Option<InHand>; 2] {
         self.drawn.in_hand.map(|slot| {
-            let wield = self.slots.get(slot?)?.as_ref()?;
+            let slot = slot?;
+            let wield = self.slots.get(slot)?.as_ref()?;
             Some(InHand {
                 root: wield.root,
                 hand: wield.hand,
                 local: wield.local,
                 middle: wield.middle,
-                gun: wield.gun.as_ref().map(|gun| GunAxes {
-                    muzzle: gun.muzzle,
-                    barrel: gun.barrel,
-                    up: gun.up,
-                }),
+                // A gun only if the sim's hand holds a blaster: every
+                // model has a shape (`held_up`), a hilt's too.
+                gun: wield
+                    .gun
+                    .as_ref()
+                    .filter(|_| {
+                        matches!(self.kit.hands[slot], sim::combat::saber::Held::Blaster(_))
+                    })
+                    .map(|gun| GunAxes {
+                        muzzle: gun.muzzle,
+                        barrel: gun.barrel,
+                        up: gun.up,
+                    }),
                 blade: wield.ends.first().copied(),
                 blade_spec: wield.blades.first().copied(),
             })

@@ -44,8 +44,11 @@
 //! the controllers; a gun in either hand aims its shots (`hands`).
 //!
 //! What each controller button plays is in the settings (`bind_*`, the
-//! `vr` crate's `VrBindings`); one bound to `first_person` presses the
-//! game's first-person key (`into_actions`).
+//! `vr` crate's `VrBindings`, `layered`): A selects in menus and
+//! conversations (the pad's South) whatever it is bound to; A and B
+//! pressed together, or a button bound to `first_person`, press the
+//! game's first-person key (`into_actions`), and while A is held in play B
+//! plays nothing (no crouch on the way to A+B).
 //!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
@@ -82,6 +85,7 @@ impl Plugin for VrViewPlugin {
             )
             .add_systems(Update, (dress_eyes, feed_panel))
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
+            .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .add_systems(
                 Update,
                 (
@@ -122,10 +126,44 @@ impl Plugin for VrViewPlugin {
 }
 
 /// The head's turn, as a pad's right stick's; the right stick as the power
-/// wheel's pointer while it is open, which holds the snap turn. A button
-/// bound to `first_person` presses the game's first-person key. The left
-/// trigger does not hold the aim (the shoulder camera's zoom and the
-/// raised gun's tighter spread): the hands aim.
+/// wheel's pointer while it is open, which holds the snap turn. A and B
+/// together, or a button bound to `first_person`, press the game's
+/// first-person key. The left trigger does not hold the aim (the shoulder
+/// camera's zoom and the raised gun's tighter spread): the hands aim.
+/// Whether `first` and `second` were just pressed together: one pressed
+/// this frame while the other is held.
+fn chorded(controls: &vr::VrControls, first: vr::Control, second: vr::Control) -> bool {
+    (controls.pressed(first) && controls.held(second))
+        || (controls.pressed(second) && controls.held(first))
+}
+
+/// The pad buttons the controllers play: the settings' bindings, but A
+/// selects (South) while a menu or conversation has the pointer, and while
+/// A is held in play B plays nothing (A+B is the first-person key).
+fn layered(bound: vr::VrBindings, pointing: bool, a_held: bool) -> vr::VrBindings {
+    let mut pad = bound;
+    if pointing {
+        pad.0[vr::Control::A.index()] = Some(GamepadButton::South);
+    } else if a_held {
+        pad.0[vr::Control::B.index()] = None;
+    }
+    pad
+}
+
+/// `layered`, kept up every frame.
+fn layer_buttons(
+    settings: Res<VrSettings>,
+    claim: Res<vr::PointerClaim>,
+    controls: Res<vr::VrControls>,
+    mut bindings: ResMut<vr::VrBindings>,
+) {
+    let bound = vr::VrBindings(settings.bindings.map(settings::Binding::pad));
+    let wanted = layered(bound, claim.0, controls.held(vr::Control::A));
+    if *bindings != wanted {
+        *bindings = wanted;
+    }
+}
+
 fn into_actions(
     turn: Res<vr::HeadTurn>,
     sticks: Res<vr::VrSticks>,
@@ -136,10 +174,11 @@ fn into_actions(
     mut actions: ResMut<Actions>,
 ) {
     actions.turn += turn.0;
-    let first_person = vr::Control::ALL.into_iter().any(|control| {
+    let bound = vr::Control::ALL.into_iter().any(|control| {
         settings.bindings[control.index()] == settings::Binding::FirstPerson
             && controls.pressed(control)
     });
+    let first_person = bound || chorded(&controls, vr::Control::A, vr::Control::B);
     if first_person {
         actions.set_pressed(crate::settings::Action::View);
     }
@@ -542,6 +581,22 @@ fn anchor_to_camera(
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn a_selects_in_menus_and_holds_b_back_in_play() {
+        use vr::Control;
+        let bound = VrSettings::default().bindings.map(settings::Binding::pad);
+        let bound = vr::VrBindings(bound);
+        let south = Some(GamepadButton::South);
+        // In a menu, A selects; B still goes back.
+        let menu = layered(bound, true, true);
+        assert_eq!(menu.0[Control::A.index()], south);
+        assert_eq!(menu.0[Control::B.index()], Some(GamepadButton::East));
+        // In play A plays nothing; held, B plays nothing either.
+        assert_eq!(layered(bound, false, false), bound);
+        assert_eq!(layered(bound, false, false).0[Control::A.index()], None);
+        assert_eq!(layered(bound, false, true).0[Control::B.index()], None);
+    }
 
     #[test]
     fn a_column_without_the_bubble_leaves_four_parts_round_it() {

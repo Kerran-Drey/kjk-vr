@@ -391,8 +391,6 @@ pub(super) fn fire(
             msec: clock.msec,
             refire_ms: refires[0],
             pace_ms: paced.unwrap_or_else(|| weapons::pace_ms(blaster)),
-            // A VR player's pair: each gun on its own trigger.
-            split: pair && !creature && fighter.last_command.left_hand.is_some(),
         };
         // What each hand fires this step (a Power Blast both at once). A
         // special is paid from the bar it reads (`specials::Bar`).
