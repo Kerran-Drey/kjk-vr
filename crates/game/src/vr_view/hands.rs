@@ -293,10 +293,22 @@ pub(super) fn hold(
     let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
     let aiming = blaster && !menu && taken.body.is_some();
     let aimed = guns.map(|gun| gun.filter(|_| aiming).zip(crosshair));
+    // An empty left hand casts the Force: it is sent as the left hand
+    // (`sim::Command::left_hand`), from the aim pose along where it points.
+    let casting = (held_hands[1].is_none() && taken.body.is_some() && !menu)
+        .then_some(hands[1].aim)
+        .flatten()
+        .zip(crosshair)
+        .map(|(aim, crosshair)| {
+            let (_, turn, at) = aim.to_scale_rotation_translation();
+            hand_aim(at, turn * Vec3::NEG_Z, crosshair)
+        });
     if let Some(mut camera_aim) = camera_aim {
-        camera_aim.1 = aimed.map(|aimed| {
+        let mut sent = aimed.map(|aimed| {
             aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
         });
+        sent[1] = sent[1].or(casting);
+        camera_aim.1 = sent;
     }
     let lasers: [Option<Transform>; 2] = std::array::from_fn(|n| {
         let ((muzzle, barrel), _) = aimed[n].filter(|_| settings.aim_laser >= 0.5)?;
@@ -308,6 +320,93 @@ pub(super) fn hold(
     if laser.aims != lasers {
         laser.aims = lasers;
     }
+}
+
+/// The open left hand: a plain hand model (`hand_parts`) on the left
+/// controller's aim, shown while the player looks through its own eyes
+/// with nothing in the left hand and no menu up.
+#[derive(Component)]
+pub(super) struct OpenHand;
+
+/// Its skin.
+const SKIN: Color = Color::srgb(0.78, 0.6, 0.5);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn open_hand(
+    mut commands: Commands,
+    held: Option<Res<OwnHeld>>,
+    claim: Res<vr::PointerClaim>,
+    open: Option<Res<crate::ui_view::UiOpen>>,
+    aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
+    mut hands: Query<&mut Visibility, With<OpenHand>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some((aim, tracked)) = aims.iter().next() else {
+        return;
+    };
+    if hands.is_empty() {
+        let skin = materials.add(StandardMaterial {
+            base_color: SKIN,
+            perceptual_roughness: 0.8,
+            ..default()
+        });
+        let hand = commands
+            .spawn((
+                OpenHand,
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                ChildOf(aim),
+            ))
+            .id();
+        for (size, at, turn) in hand_parts() {
+            commands.spawn((
+                Mesh3d(meshes.add(Cuboid::from_size(size))),
+                MeshMaterial3d(skin.clone()),
+                Transform::from_translation(at).with_rotation(turn),
+                ChildOf(hand),
+            ));
+        }
+        return;
+    }
+    let menu = claim.0 || open.is_some_and(|open| open.0);
+    let empty = held.is_some_and(|held| held.body.is_some() && held.hands[1].is_none());
+    let shown = if empty && tracked.0 && !menu {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut visibility in &mut hands {
+        visibility.set_if_neq(shown);
+    }
+}
+
+/// A plain open left hand in the controller's aim space (metres; -Z where
+/// it points, +Y its top, +X to the right): the palm upright and facing
+/// right (inward), the fingers reaching forward to the aim's point, the
+/// thumb above. Each part's size, centre and turn.
+fn hand_parts() -> Vec<(Vec3, Vec3, Quat)> {
+    let mut parts = vec![(
+        Vec3::new(0.025, 0.085, 0.09),
+        Vec3::new(0.0, -0.01, 0.045),
+        Quat::IDENTITY,
+    )];
+    // Four fingers, index on top, a little shorter towards the little one.
+    for (n, length) in [0.075, 0.08, 0.075, 0.06].into_iter().enumerate() {
+        let y = 0.025 - 0.02 * n as f32;
+        parts.push((
+            Vec3::new(0.02, 0.017, length),
+            Vec3::new(0.0, y, -length / 2.0),
+            Quat::IDENTITY,
+        ));
+    }
+    // The thumb, out above the palm and forward, turned inward.
+    parts.push((
+        Vec3::new(0.022, 0.02, 0.06),
+        Vec3::new(0.012, 0.045, 0.02),
+        Quat::from_rotation_y(-0.5) * Quat::from_rotation_x(0.3),
+    ));
+    parts
 }
 
 /// Whether the body we hid for `whose` eyes is shown again, now that the
@@ -525,7 +624,11 @@ mod tests {
                 place.transform_point3(in_hand.middle),
             )
         };
-        let (up, middle) = blade(&in_hand, &VrSettings::default());
+        let upright = VrSettings {
+            saber_angle: 90.0,
+            ..VrSettings::default()
+        };
+        let (up, middle) = blade(&in_hand, &upright);
         assert!(up.abs_diff_eq(Vec3::Y, 1e-5), "straight up: {up}");
         assert!(
             middle.abs_diff_eq(Vec3::new(0.2, 1.0, -0.3), 1e-5),
@@ -546,7 +649,7 @@ mod tests {
         // A blade said to run back into its hilt still stands up, away
         // from the hand.
         in_hand.blade = Some((Vec3::new(0.0, 0.0, 0.35), Vec3::NEG_Z));
-        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
         let tip = place.transform_point3(Vec3::new(0.0, 0.0, 0.35));
         assert!(tip.y > 1.2, "the blade's start is above the hand: {tip}");
         assert!(
@@ -557,7 +660,7 @@ mod tests {
         );
         // A melee weapon without blade ends: its +Z up.
         in_hand.blade = None;
-        let place = place_in_hand(&in_hand, hand, &VrSettings::default(), Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
         assert!(place.transform_vector3(Vec3::Z).abs_diff_eq(Vec3::Y, 1e-5));
     }
 }

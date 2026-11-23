@@ -41,14 +41,14 @@
 //! The settings a player tunes are in `vr.ini` (`settings`).
 //!
 //! In first person the body is hidden and the weapons in hand hang from
-//! the controllers; a gun in either hand aims its shots (`hands`).
+//! the controllers; a gun in either hand aims its shots; an empty left
+//! hand shows as a plain hand and casts the Force (`hands`).
 //!
-//! What each controller button plays is in the settings (`bind_*`, the
-//! `vr` crate's `VrBindings`, `layered`): A selects in menus and
-//! conversations (the pad's South) whatever it is bound to; A and B
-//! pressed together, or a button bound to `first_person`, press the
-//! game's first-person key (`into_actions`), and while A is held in play B
-//! plays nothing (no crouch on the way to A+B).
+//! The controllers follow the agreed scheme (`scheme`): in play they press
+//! the game's actions (grip layers, long presses, a Force slot for the
+//! left hand and a slot for the right); a blade in the right hand swings
+//! the way the controller swings (`swings`). While a menu or a
+//! conversation has the pointer, A selects and B goes back (`layered`).
 //!
 //! The rooms' occlusion queries are off in a VR build (`room_queries`):
 //! they are made from the window's camera, which the headset looks past.
@@ -64,7 +64,9 @@ use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod hands;
+mod scheme;
 mod settings;
+mod swings;
 
 use settings::VrSettings;
 
@@ -86,6 +88,14 @@ impl Plugin for VrViewPlugin {
             .add_systems(Update, (dress_eyes, feed_panel))
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
+            .init_resource::<crate::pad::ShownAs>()
+            .add_systems(
+                PreUpdate,
+                play_scheme
+                    .in_set(crate::pad::Sampled)
+                    .after(into_actions)
+                    .after(point_and_click),
+            )
             .add_systems(
                 Update,
                 (
@@ -115,7 +125,7 @@ impl Plugin for VrViewPlugin {
                 PostUpdate,
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
-                hands::hold
+                (hands::hold, hands::open_hand)
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
                     .before(TransformSystems::Propagate)
@@ -125,68 +135,125 @@ impl Plugin for VrViewPlugin {
     }
 }
 
-/// The head's turn, as a pad's right stick's; the right stick as the power
-/// wheel's pointer while it is open, which holds the snap turn. A and B
-/// together, or a button bound to `first_person`, press the game's
-/// first-person key. The left trigger does not hold the aim (the shoulder
-/// camera's zoom and the raised gun's tighter spread): the hands aim.
-/// Whether `first` and `second` were just pressed together: one pressed
-/// this frame while the other is held.
-fn chorded(controls: &vr::VrControls, first: vr::Control, second: vr::Control) -> bool {
-    (controls.pressed(first) && controls.held(second))
-        || (controls.pressed(second) && controls.held(first))
-}
-
-/// The pad buttons the controllers play: the settings' bindings, but A
-/// selects (South) while a menu or conversation has the pointer, and while
-/// A is held in play B plays nothing (A+B is the first-person key).
-fn layered(bound: vr::VrBindings, pointing: bool, a_held: bool) -> vr::VrBindings {
-    let mut pad = bound;
+/// The pad buttons the controllers play: in play only the menu button
+/// (Start), the scheme pressing the game's actions itself (`scheme`);
+/// while a menu or a conversation has the pointer, A selects (South) and B
+/// goes back (East) too.
+fn layered(pointing: bool) -> vr::VrBindings {
+    let mut pad = vr::VrBindings::default();
     if pointing {
         pad.0[vr::Control::A.index()] = Some(GamepadButton::South);
-    } else if a_held {
-        pad.0[vr::Control::B.index()] = None;
+        pad.0[vr::Control::B.index()] = Some(GamepadButton::East);
     }
     pad
 }
 
 /// `layered`, kept up every frame.
-fn layer_buttons(
-    settings: Res<VrSettings>,
-    claim: Res<vr::PointerClaim>,
-    controls: Res<vr::VrControls>,
-    mut bindings: ResMut<vr::VrBindings>,
-) {
-    let bound = vr::VrBindings(settings.bindings.map(settings::Binding::pad));
-    let wanted = layered(bound, claim.0, controls.held(vr::Control::A));
+fn layer_buttons(claim: Res<vr::PointerClaim>, mut bindings: ResMut<vr::VrBindings>) {
+    let wanted = layered(claim.0);
     if *bindings != wanted {
         *bindings = wanted;
     }
 }
 
+/// The head's turn, as a pad's right stick's; the right stick as the power
+/// wheel's pointer while it is open, which holds the snap turn. The left
+/// trigger does not hold the aim (the shoulder camera's zoom and the
+/// raised gun's tighter spread): the hands aim.
 fn into_actions(
     turn: Res<vr::HeadTurn>,
     sticks: Res<vr::VrSticks>,
-    controls: Res<vr::VrControls>,
-    settings: Res<VrSettings>,
     wheel: Option<Res<crate::wheel_view::Wheel>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
 ) {
     actions.turn += turn.0;
-    let bound = vr::Control::ALL.into_iter().any(|control| {
-        settings.bindings[control.index()] == settings::Binding::FirstPerson
-            && controls.pressed(control)
-    });
-    let first_person = bound || chorded(&controls, vr::Control::A, vr::Control::B);
-    if first_person {
-        actions.set_pressed(crate::settings::Action::View);
-    }
     actions.set_held(crate::settings::Action::Aim, false);
     let wheeling = wheel.is_some_and(|wheel| wheel.open);
     hold.0 = wheeling;
     if wheeling && sticks.right != Vec2::ZERO {
         actions.aim = sticks.right;
+    }
+}
+
+/// The controllers as the game's actions: the agreed scheme (`scheme`)
+/// and, with a blade in the right hand in first person, its swings
+/// (`swings`). The HUD's bar shows the two active slots by their buttons.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn play_scheme(
+    controls: Res<vr::VrControls>,
+    sticks: Res<vr::VrSticks>,
+    claim: Res<vr::PointerClaim>,
+    held: Option<Res<crate::play_view::OwnHeld>>,
+    settings: Res<VrSettings>,
+    (presented, own, swap): (
+        Res<crate::sim_host::PresentedSnapshot>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::SceneSwap>>,
+    ),
+    time: Res<Time>,
+    (heads, right_aims): (
+        Query<&Transform, With<vr::XrCamera>>,
+        Query<(&Transform, &vr::Tracked), With<vr::RightAim>>,
+    ),
+    mut hold: ResMut<vr::SnapHold>,
+    mut actions: ResMut<Actions>,
+    mut shown: ResMut<crate::pad::ShownAs>,
+    (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
+) {
+    let dt = time.delta_secs();
+    let kinds = own
+        .zip(swap)
+        .and_then(|(own, swap)| crate::cast::body_sheet(presented.0.current(), own.0, &swap.level))
+        .map(|(_, sheet)| {
+            sheet
+                .bar
+                .slots()
+                .map(|content| content.map(scheme::SlotKind::of))
+        })
+        .unwrap_or([None; sim::combat::bar::SLOTS]);
+    let context = scheme::Context {
+        pointing: claim.0,
+        left_free: held.as_ref().is_none_or(|held| held.hands[1].is_none()),
+        stick: sticks.right,
+        kinds,
+    };
+    let out = scheme.step(&controls, &context, dt);
+    for action in &out.held {
+        actions.set_held(*action, true);
+    }
+    for action in &out.pressed {
+        actions.set_pressed(*action);
+    }
+    actions.cycle += out.cycle;
+    if out.stick_taken {
+        hold.0 = true;
+    }
+    let labels = scheme::slot_labels(scheme.slots);
+    if shown.0 != labels.0 {
+        *shown = labels;
+    }
+
+    // A blade in the right hand, in first person: its swings.
+    let blade = held.as_ref().is_some_and(|held| {
+        held.body.is_some() && held.hands[0].is_some_and(|in_hand| in_hand.gun.is_none())
+    });
+    let at = right_aims
+        .iter()
+        .find(|(_, tracked)| tracked.0)
+        .map(|(place, _)| place.translation)
+        .filter(|_| blade && !claim.0);
+    let forward = heads
+        .iter()
+        .map(|head| head.rotation * Vec3::NEG_Z)
+        .sum::<Vec3>();
+    if let Some((keys, starts)) = swing.step(at, forward, dt, settings.swing_speed) {
+        for action in swings::swing_actions(keys) {
+            actions.set_held(action, true);
+        }
+        if starts {
+            actions.set_pressed(crate::settings::Action::Attack);
+        }
     }
 }
 
@@ -583,19 +650,13 @@ mod piece_tests {
     use super::*;
 
     #[test]
-    fn a_selects_in_menus_and_holds_b_back_in_play() {
+    fn a_and_b_play_the_pad_only_while_pointing() {
         use vr::Control;
-        let bound = VrSettings::default().bindings.map(settings::Binding::pad);
-        let bound = vr::VrBindings(bound);
-        let south = Some(GamepadButton::South);
-        // In a menu, A selects; B still goes back.
-        let menu = layered(bound, true, true);
-        assert_eq!(menu.0[Control::A.index()], south);
+        let menu = layered(true);
+        assert_eq!(menu.0[Control::A.index()], Some(GamepadButton::South));
         assert_eq!(menu.0[Control::B.index()], Some(GamepadButton::East));
-        // In play A plays nothing; held, B plays nothing either.
-        assert_eq!(layered(bound, false, false), bound);
-        assert_eq!(layered(bound, false, false).0[Control::A.index()], None);
-        assert_eq!(layered(bound, false, true).0[Control::B.index()], None);
+        // In play only the menu button plays the pad.
+        assert_eq!(layered(false), vr::VrBindings::default());
     }
 
     #[test]

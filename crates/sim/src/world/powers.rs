@@ -76,11 +76,26 @@ struct Person {
     /// The rules its blades play by (`scene::Held::saber_rules`): the duel
     /// modes hold the Force while block is held.
     rules: crate::combat::saber::SaberRules,
+    /// A player's tracked left hand (`Command::left_hand`, VR): its point
+    /// and its view. Its powers go from it, where it points, instead of
+    /// from the eye along the view (`cast_from`, `cast_view`).
+    hand: Option<(Vec3, [f32; 3])>,
 }
 
 impl Person {
     fn eye(&self) -> Vec3 {
         mind::eye(&self.ps)
+    }
+
+    /// Where its powers go from: its tracked left hand, else its eye.
+    fn cast_from(&self) -> Vec3 {
+        self.hand.map_or_else(|| self.eye(), |(point, _)| point)
+    }
+
+    /// Which way its powers go: where its tracked left hand points, else
+    /// its view.
+    fn cast_view(&self) -> [f32; 3] {
+        self.hand.map_or(self.ps.view, |(_, view)| view)
     }
 
     /// Its box (units).
@@ -98,9 +113,9 @@ impl Person {
         std::array::from_fn(|axis| (min[axis] + max[axis]) * 0.5)
     }
 
-    /// The view's full direction.
+    /// The full direction its powers go (`cast_view`).
     fn forward(&self) -> Vec3 {
-        math::angle_vectors(self.ps.view).0
+        math::angle_vectors(self.cast_view()).0
     }
 }
 
@@ -195,9 +210,10 @@ impl Scene<'_> {
             .filter(|&at| {
                 let them = &self.people[at];
                 if let Some(field) = field {
-                    let (pitch, yaw) = mind::aim(me.eye(), them.ps.origin);
-                    if mind::turn(me.ps.view[1], yaw).abs() > field
-                        || mind::turn(me.ps.view[0], pitch).abs() > field
+                    let (pitch, yaw) = mind::aim(me.cast_from(), them.ps.origin);
+                    let view = me.cast_view();
+                    if mind::turn(view[1], yaw).abs() > field
+                        || mind::turn(view[0], pitch).abs() > field
                     {
                         return false;
                     }
@@ -302,6 +318,11 @@ pub(super) fn force(
                 alive: fighting.0.alive(),
                 bulk: super::object_bulk(*object).copied(),
                 rules: held.saber_rules(&talking.0, id.0, rules.0),
+                // A seat's own tracked left hand (VR) casts.
+                hand: seat
+                    .as_ref()
+                    .and(fighting.0.last_command.left_hand)
+                    .map(|aim| (aim.point(mind::crosshair(&player.0)), aim.view())),
             }
         })
         .collect();
@@ -740,7 +761,7 @@ impl Cast<'_, '_> {
         let mut target = None;
         let mut until = self.now + ja::CHANNEL_MS;
         if power == Power::Grip {
-            let eye = self.person(at).eye();
+            let eye = self.person(at).cast_from();
             let Some((victim, _)) = self.scene.aimed(at, eye, ja::GRIP_RANGE) else {
                 return false;
             };
@@ -964,7 +985,7 @@ impl Cast<'_, '_> {
     /// from the eye, where the caster aims (JA's from the origin, QUIRKS.md
     /// Q-0032, fixed); none KOTOR spares (`spared`).
     fn caught(&self, at: usize, level: u8, radius: f32) -> Vec<(usize, Vec3)> {
-        let eye = self.person(at).eye();
+        let eye = self.person(at).cast_from();
         let caught: Vec<(usize, Vec3)> = if level < 3 {
             self.scene
                 .aimed(at, eye, ja::LINE_RANGE)
@@ -1235,7 +1256,7 @@ impl Cast<'_, '_> {
     fn trick(&mut self, at: usize, level: u8) {
         self.fighters[at].force.hand = Some((Gesture::Push, self.now + ja::TRICK_HAND_MS));
         let caught: Vec<usize> = if level < 2 {
-            let eye = self.person(at).eye();
+            let eye = self.person(at).cast_from();
             self.scene
                 .aimed(at, eye, ja::TRICK_AIMED)
                 .map(|(them, _)| them)
@@ -1286,7 +1307,7 @@ impl Cast<'_, '_> {
         force.push_pull_ready = self.now + wait;
         force.tricked = 0;
         let caught: Vec<usize> = if level < 2 {
-            let eye = self.person(at).eye();
+            let eye = self.person(at).cast_from();
             self.scene
                 .aimed(at, eye, ja::PUSH_PULL_AIMED)
                 .map(|(them, _)| them)
@@ -1396,7 +1417,7 @@ impl Cast<'_, '_> {
     /// `ja::PUSH_PULL_RANGE` if it was shoved, else the shoved one nearest the
     /// caster (the first of equals).
     fn throw_target(&self, at: usize, shoved: &[usize]) -> Option<usize> {
-        let eye = self.person(at).eye();
+        let eye = self.person(at).cast_from();
         let caster = self.person(at).ps.origin;
         self.scene
             .aimed(at, eye, ja::PUSH_PULL_RANGE)
@@ -1576,7 +1597,7 @@ impl Cast<'_, '_> {
                 ja::PUSH_PULL_FRONT,
             )
         } else {
-            let eye = self.person(at).eye();
+            let eye = self.person(at).cast_from();
             let aimed = self
                 .scene
                 .aimed(at, eye, ja::STUN_RANGE)
@@ -1712,7 +1733,7 @@ impl Cast<'_, '_> {
         let force = &mut self.fighters[at].force;
         force.hand = Some((Gesture::Push, self.now + ja::TRICK_HAND_MS));
         force.tricked = 0;
-        let eye = self.person(at).eye();
+        let eye = self.person(at).cast_from();
         let (them, _) = self.scene.aimed(at, eye, reach)?;
         let reached =
             !self.scene.side(at, them) && !self.spared(at, them) && self.fighters[them].alive();

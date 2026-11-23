@@ -784,6 +784,11 @@ impl Actions {
     }
 }
 
+/// What other controls (a headset's) show for actions instead of their
+/// bindings (`Prompts::bound_label`); `None` shows no binding.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct ShownAs(pub std::collections::BTreeMap<Action, Option<ui::vm::KeyLabel>>);
+
 /// The bindings as the prompts show them (the HUD's slots, the request
 /// card, a conversation's Leave): the pad's while one plays.
 #[derive(SystemParam)]
@@ -791,6 +796,7 @@ pub(crate) struct Prompts<'w> {
     keys: Option<Res<'w, KeyMap>>,
     pads: Option<Res<'w, PadMap>>,
     actions: Option<Res<'w, Actions>>,
+    shown_as: Option<Res<'w, ShownAs>>,
 }
 
 impl Prompts<'_> {
@@ -836,6 +842,13 @@ impl Prompts<'_> {
     /// A prompt then shows no binding at all rather than an empty one or a
     /// key the player is not using.
     pub(crate) fn bound_label(&self, action: Action) -> Option<ui::vm::KeyLabel> {
+        if let Some(shown) = self
+            .shown_as
+            .as_ref()
+            .and_then(|shown| shown.0.get(&action))
+        {
+            return shown.clone();
+        }
         let chord = self.pads.as_ref().and_then(|pads| pads.chord(action));
         let label = self.label(action);
         let shown = label.badge.is_some() || !label.words.is_empty();

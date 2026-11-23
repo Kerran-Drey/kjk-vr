@@ -3,21 +3,11 @@
 //! controllers', so the game's pad support (play, the screens, the prompts,
 //! the power wheel) takes them as it takes any pad.
 //!
-//! Each of Touch's controls (`Control`) plays the pad button the game binds
-//! it to (`VrBindings`, from the player's settings), or none; the defaults:
-//!
-//! | Touch                 | Pad                       |
-//! |-----------------------|---------------------------|
-//! | right stick up        | A (South: jump)           |
-//! | B, X, Y               | B, X, Y                   |
-//! | A                     | none (the game's own use) |
-//! | left stick (+ click)  | left stick (+ click)      |
-//! | right stick click     | right stick click         |
-//! | triggers              | triggers (LT2, RT2)       |
-//! | grips                 | bumpers (LB, RB)          |
-//! | menu (left)           | Start                     |
-//!
-//! Every control's state is also there for the game (`VrControls`).
+//! The left stick is always the pad's. Each of Touch's controls (`Control`)
+//! plays the pad button the game binds it to (`VrBindings`), or none: by
+//! default only the menu button, Start; the game sets the rest as it needs
+//! (its own scheme presses its actions from `VrControls`, which has every
+//! control's state).
 //!
 //! The right stick's axes are not the pad's: flicked across, it snap-turns
 //! (`Snap`), pushed up or down it is a button each way, unless `SnapHold`
@@ -176,23 +166,8 @@ pub struct VrBindings(pub [Option<GamepadButton>; Control::COUNT]);
 
 impl Default for VrBindings {
     fn default() -> Self {
-        use GamepadButton::*;
         let mut pad = [None; Control::COUNT];
-        for (control, button) in [
-            (Control::B, East),
-            (Control::X, West),
-            (Control::Y, North),
-            (Control::Menu, Start),
-            (Control::LeftStickClick, LeftThumb),
-            (Control::RightStickClick, RightThumb),
-            (Control::LeftTrigger, LeftTrigger2),
-            (Control::RightTrigger, RightTrigger2),
-            (Control::LeftGrip, LeftTrigger),
-            (Control::RightGrip, RightTrigger),
-            (Control::RightStickUp, South),
-        ] {
-            pad[control.index()] = Some(button);
-        }
+        pad[Control::Menu.index()] = Some(GamepadButton::Start);
         VrBindings(pad)
     }
 }
@@ -215,8 +190,9 @@ impl VrControls {
         self.pressed & 1 << control.index() != 0
     }
 
-    /// `values` as this frame reads them, `held` and `pressed` from them.
-    fn read(&mut self, values: [f32; Control::COUNT]) {
+    /// `values` as this frame reads them, `held` and `pressed` from them
+    /// (against the frame before).
+    pub fn read(&mut self, values: [f32; Control::COUNT]) {
         let held = (0..Control::COUNT)
             .filter(|&n| values[n] >= 0.5)
             .fold(0, |bits, n| bits | 1 << n);
@@ -682,21 +658,19 @@ mod tests {
     fn controls_play_the_buttons_they_are_bound_to() {
         let mut bindings = VrBindings::default();
         let mut values = [0.0; Control::COUNT];
-        values[Control::RightStickUp.index()] = 1.0;
+        values[Control::Menu.index()] = 1.0;
         values[Control::A.index()] = 1.0;
-        let jump = PAD_BUTTONS
-            .iter()
-            .position(|b| *b == GamepadButton::South)
-            .unwrap();
+        let at = |button| PAD_BUTTONS.iter().position(|b| *b == button).unwrap();
         let pressed = pad_buttons(&bindings, &values);
-        // The stick up jumps; A plays nothing by default.
-        assert_eq!(pressed[jump], 1.0);
+        // By default only the menu button plays: Start.
+        assert_eq!(pressed[at(GamepadButton::Start)], 1.0);
         assert_eq!(pressed.iter().sum::<f32>(), 1.0);
-        // Rebound: A jumps too, the stick nothing.
+        // Bound, A plays South.
         bindings.0[Control::A.index()] = Some(GamepadButton::South);
-        bindings.0[Control::RightStickUp.index()] = None;
-        values[Control::RightStickUp.index()] = 0.0;
-        assert_eq!(pad_buttons(&bindings, &values)[jump], 1.0);
+        assert_eq!(
+            pad_buttons(&bindings, &values)[at(GamepadButton::South)],
+            1.0
+        );
     }
 
     #[test]
