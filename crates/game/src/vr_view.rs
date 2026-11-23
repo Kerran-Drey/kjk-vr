@@ -187,7 +187,7 @@ fn play_scheme(
     held: Option<Res<crate::play_view::OwnHeld>>,
     settings: Res<VrSettings>,
     (presented, own, swap): (
-        Res<crate::sim_host::PresentedSnapshot>,
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
@@ -202,14 +202,18 @@ fn play_scheme(
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
 ) {
     let dt = time.delta_secs();
-    let kinds = own
+    // No game yet (the main menu): no bar.
+    let kinds = presented
+        .zip(own)
         .zip(swap)
-        .and_then(|(own, swap)| crate::cast::body_sheet(presented.0.current(), own.0, &swap.level))
-        .map(|(_, sheet)| {
-            sheet
-                .bar
-                .slots()
-                .map(|content| content.map(scheme::SlotKind::of))
+        .and_then(|((presented, own), swap)| {
+            let (_, sheet) = crate::cast::body_sheet(presented.0.current(), own.0, &swap.level)?;
+            Some(
+                sheet
+                    .bar
+                    .slots()
+                    .map(|content| content.map(scheme::SlotKind::of)),
+            )
         })
         .unwrap_or([None; sim::combat::bar::SLOTS]);
     let context = scheme::Context {
