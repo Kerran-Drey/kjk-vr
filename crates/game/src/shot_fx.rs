@@ -119,9 +119,10 @@ fn shoot(
     mut shots: ResMut<Shots>,
     (visuals, mut cues, mut blasters, kotor): Asks,
     (guns, places): (Res<cast::Guns>, Query<&GlobalTransform>),
-    (seat, cameras): (
+    (seat, cameras, aim): (
         Option<Res<crate::sim_host::OwnSeat>>,
         Query<&GlobalTransform, crate::lifecycle_view::SceneCamera>,
+        Option<Res<crate::sim_host::CameraAim>>,
     ),
     mut facts: ResMut<console::DumpFacts>,
 ) {
@@ -157,7 +158,19 @@ fn shoot(
                 .map_or(0, |fighter| u8::from(fighter.shooting.hands == 2));
             let gun = crate::combat_fx::gun_muzzle(&guns, &places, (entity.id, hand));
             let mine = Some(entity.id) == me;
-            disruptor(shots, (entity, gun, mine), snapshot, &swap.level, out);
+            // The own shot aimed by a tracked hand (VR: `Command::hand`)
+            // leaves along it, as the sim shoots it.
+            let tracked = aim
+                .as_ref()
+                .filter(|_| mine)
+                .and_then(|aim| aim.1[usize::from(hand)]);
+            disruptor(
+                shots,
+                (entity, gun, mine, tracked),
+                snapshot,
+                &swap.level,
+                out,
+            );
         }
     }
     if let Some(mut visuals) = visuals {
@@ -310,7 +323,7 @@ fn aim_from(snapshot: &Snapshot, entity: &EntityState, p: &sim::motion::MotionSt
 /// the sim's gun), and its wall impact.
 fn disruptor(
     shots: &mut Shots,
-    (entity, gun, mine): (&EntityState, Option<Vec3>, bool),
+    (entity, gun, mine, tracked): (&EntityState, Option<Vec3>, bool, Option<sim::HandAim>),
     snapshot: &Snapshot,
     level: &Level,
     out: &mut Out,
@@ -331,8 +344,17 @@ fn disruptor(
     }
     shots.beams += 1;
     let ms = snapshot.time_ms as f32;
-    let eye = aim_from(snapshot, entity, &p);
-    let forward = Vec3::from_array(sim::math::angle_vectors(p.view).0);
+    // A tracked hand's aim (`Command::hand`), else the crosshair line.
+    let (eye, forward) = match tracked {
+        Some(hand) => (
+            Vec3::from_array(hand.point(mind::crosshair(&p))),
+            Vec3::from_array(sim::math::angle_vectors(hand.view()).0),
+        ),
+        None => (
+            aim_from(snapshot, entity, &p),
+            Vec3::from_array(sim::math::angle_vectors(p.view).0),
+        ),
+    };
     let muzzle = gun.unwrap_or_else(|| {
         Vec3::from_array(sim::muzzle(&p, weapons::primary(Blaster::Rifle).muzzle))
     });

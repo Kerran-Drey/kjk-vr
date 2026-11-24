@@ -337,57 +337,6 @@ pub(super) fn hold(
     }
 }
 
-/// Each blaster bolt fired, as the snapshots have it (anyone's: a bolt's
-/// owner may not be the played body's id): who fired it, and how far (degrees) it flies from where the right hand
-/// pointed (`CameraAim`) and from where its shooter's body looked (a
-/// diagnosis: the main character's shots followed the head).
-pub(super) fn log_bolts(
-    presented: Option<Res<crate::sim_host::PresentedSnapshot>>,
-    camera_aim: Option<Res<crate::sim_host::CameraAim>>,
-    held: Option<Res<crate::play_view::OwnHeld>>,
-    mut seen: Local<Vec<(sim::SimId, u64)>>,
-) {
-    let Some(presented) = presented else {
-        return;
-    };
-    let snapshot = presented.0.current_shared();
-    let Some(who) = held.as_ref().and_then(|held| held.who) else {
-        return;
-    };
-    let hand = camera_aim.as_ref().and_then(|aim| aim.1[0]);
-    let between = |a: [f32; 3], b: [f32; 3]| {
-        Vec3::from_array(a)
-            .normalize_or_zero()
-            .angle_between(Vec3::from_array(b).normalize_or_zero())
-            .to_degrees()
-            .round()
-    };
-    let mut now = Vec::new();
-    for entity in &snapshot.entities {
-        let Some(bolt) = entity.missile.filter(|m| {
-            m.lob.is_none() && matches!(m.weapon.delivery, sim::combat::Delivery::Blaster(_))
-        }) else {
-            continue;
-        };
-        let key = (bolt.owner, bolt.from_ms);
-        now.push(key);
-        if seen.contains(&key) {
-            continue;
-        }
-        let shooter = snapshot.entities.iter().find(|e| e.id == bolt.owner);
-        let looked = shooter
-            .and_then(|e| e.player.as_ref())
-            .map(|ps| between(bolt.velocity, sim::math::angle_vectors(ps.view).0));
-        let pointed =
-            hand.map(|hand| between(bolt.velocity, sim::math::angle_vectors(hand.view()).0));
-        info!(
-            "vr: bolt by {:?} (played: {who:?}): {pointed:?} degrees off the right hand, {looked:?} off its body's view",
-            bolt.owner
-        );
-    }
-    *seen = now;
-}
-
 /// The open left hand: a plain hand model (`hand_parts`) on the left
 /// controller's aim, shown while the player looks through its own eyes
 /// with nothing in the left hand and no menu up.

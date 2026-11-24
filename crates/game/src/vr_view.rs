@@ -126,7 +126,7 @@ impl Plugin for VrViewPlugin {
                 PostUpdate,
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
-                (hands::hold, hands::open_hand, hands::log_bolts)
+                (hands::hold, hands::open_hand)
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
                     .before(TransformSystems::Propagate)
