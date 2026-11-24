@@ -5,9 +5,10 @@
 //!
 //! - **Both grips are layers.** A grip held shows the action bar and the
 //!   minimap (`Out::layer`). Right grip + right trigger, or left grip +
-//!   left trigger, holds the power wheel open. Right grip + right stick:
-//!   up and down choose the target's action, left and right the right and
-//!   left hand's weapon. Right grip + Y switches the weapon sets.
+//!   left trigger, holds the power wheel open. Right grip + right stick
+//!   up and down choose the target's action (across it still turns).
+//!   Right grip + Y switches the weapon sets. The right and left hand's
+//!   weapon keys have no button.
 //! - **Two active action-bar slots, one per hand** (`Scheme::slots`): the
 //!   left one holds only Force powers, the right one items, mines and
 //!   stealth (feats have their own button, B). The left trigger casts the
@@ -19,10 +20,11 @@
 //!   Blast charges and a Sniper Shot steadies until let go; the saber
 //!   throw with a lightsaber). Right grip + B picks the next one (T).
 //! - **Taps on release** where a button does more: the menu button (long:
-//!   first person, F1), Y (a double tap solo mode, a long press stealth),
-//!   the right stick click (tap: saber style, long: holster), A (a double
-//!   tap within `DOUBLE_S` switches the party leader, so a single tap waits
-//!   that long to use the slot).
+//!   first person, F1), Y (a tap holsters, a double tap solo mode, a long
+//!   press stealth; a single tap waits `DOUBLE_S` for a second), the right
+//!   stick click (tap: saber style, long: the weapon sets), A (a double tap
+//!   within `DOUBLE_S` switches the party leader, so a single tap waits that
+//!   long to use the slot).
 //! - X uses the target. Right trigger attacks. Right stick up jumps, held
 //!   down crouches. The left stick click does nothing. A menu tap opens the
 //!   menu (the pad's Start, `Out::menu`); in a menu the button is the pad's
@@ -144,8 +146,6 @@ pub(super) struct Out {
     pub pressed: Vec<Action>,
     /// The target's action moved on (1) or back (-1).
     pub cycle: i8,
-    /// The right stick belongs to the right grip's layer (no snap turn).
-    pub stick_taken: bool,
     /// The menu button tapped: the pad's Start to press a moment (the
     /// game's menu).
     pub menu: bool,
@@ -160,8 +160,8 @@ pub(super) struct Out {
 pub(super) struct Scheme {
     presses: [Press; PRESSES.len()],
     triggers: [bool; 2],
-    /// The right stick flicked up, down, left, right under the right grip.
-    flicks: [bool; 4],
+    /// The right stick flicked up, down under the right grip.
+    flicks: [bool; 2],
     /// The active slots: the left hand's (a Force power) and the right's.
     pub slots: [Option<usize>; 2],
     /// A first tap of A waiting for a second: the time left to wait.
@@ -199,7 +199,7 @@ impl Scheme {
                 press.spent |= held;
             }
             self.triggers = [false; 2];
-            self.flicks = [false; 4];
+            self.flicks = [false; 2];
             self.a_waits = None;
             self.y_waits = None;
             self.casting = false;
@@ -244,13 +244,12 @@ impl Scheme {
             out.held.push(BAR[slot]);
         }
 
-        // The right grip's layer on the right stick (the wheel's pointer
-        // while the wheel is open).
-        out.stick_taken = right_grip;
+        // The right grip's layer on the right stick, up and down (the
+        // wheel's pointer while the wheel is open); across it still turns.
         let layer = right_grip && !wheeling;
         let stick = context.stick;
-        let ways = [stick.y, -stick.y, -stick.x, stick.x];
-        let mut flicked = [false; 4];
+        let ways = [stick.y, -stick.y];
+        let mut flicked = [false; 2];
         for (n, along) in ways.into_iter().enumerate() {
             let on = layer && (along > FLICK_ON || (self.flicks[n] && along > FLICK_OFF));
             flicked[n] = on && !self.flicks[n];
@@ -261,12 +260,6 @@ impl Scheme {
         }
         if flicked[1] {
             out.cycle += 1;
-        }
-        if flicked[2] {
-            out.pressed.push(Action::LeftHand);
-        }
-        if flicked[3] {
-            out.pressed.push(Action::RightHand);
         }
 
         // X uses the target at once; with the left grip the Force slot
@@ -335,12 +328,13 @@ impl Scheme {
             out.pressed.push(Action::SwitchWeapons);
             self.presses[Y].spent = true;
         }
-        // Y: a double tap solo mode, a long press stealth; a single tap
-        // nothing (yet).
+        // Y: a tap holsters (once the wait for a second is over), a double
+        // tap solo mode, a long press stealth.
         if let Some(left) = &mut self.y_waits {
             *left -= dt;
             if *left <= 0.0 {
                 self.y_waits = None;
+                taps.push(Action::Holster);
             }
         }
         match edges[Y] {
@@ -356,7 +350,7 @@ impl Scheme {
         }
         match edges[RIGHT_CLICK] {
             Edge::Tap => taps.push(Action::SaberStyle),
-            Edge::Long => taps.push(Action::Holster),
+            Edge::Long => taps.push(Action::SwitchWeapons),
             Edge::Nothing => {}
         }
 
@@ -648,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn the_right_grip_takes_the_stick_but_not_while_the_wheel_is_open() {
+    fn the_right_grip_cycles_actions_on_the_stick_but_not_while_the_wheel_is_open() {
         let mut scheme = Scheme::default();
         let mut up = context();
         up.stick = Vec2::new(0.0, 0.9);
@@ -657,8 +651,8 @@ mod tests {
         values[Control::RightGrip.index()] = 1.0;
         controls.read(values);
         let out = scheme.step(&controls, &up, 0.05);
-        assert!(out.stick_taken);
         assert_eq!(out.cycle, -1);
+        assert!(!out.held.contains(&Action::Jump));
         assert_eq!(scheme.step(&controls, &up, 0.05).cycle, 0, "once");
         let mut pick = context();
         pick.stick = Vec2::new(0.9, 0.0);
@@ -667,6 +661,11 @@ mod tests {
         let out = scheme.step(&controls, &pick, 0.05);
         assert!(out.held.contains(&Action::Wheel));
         assert!(!out.pressed.contains(&Action::RightHand), "{out:?}");
+        // Across under the right grip: nothing (it turns).
+        values[Control::RightTrigger.index()] = 0.0;
+        controls.read(values);
+        let out = scheme.step(&controls, &pick, 0.05);
+        assert!(out.pressed.is_empty() && out.cycle == 0, "{out:?}");
     }
 
     #[test]
@@ -678,7 +677,7 @@ mod tests {
         let mut long = vec![right; 12];
         long.push(&[]);
         let frames = run(&mut scheme, &context(), &long);
-        assert!(pressed_any(&frames, Action::Holster));
+        assert!(pressed_any(&frames, Action::SwitchWeapons));
         assert!(!pressed_any(&frames, Action::SaberStyle));
         // The left stick click does nothing.
         let left: &[Control] = &[Control::LeftStickClick];
@@ -689,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn y_twice_is_solo_mode_and_held_is_stealth() {
+    fn y_holsters_twice_is_solo_mode_and_held_is_stealth() {
         let mut scheme = Scheme::default();
         let y: &[Control] = &[Control::Y];
         let frames = run(
@@ -698,11 +697,18 @@ mod tests {
             &[y, &[], &[], &[], &[], &[], &[], &[], &[]],
         );
         assert!(
-            frames.iter().all(|(p, h)| p.is_empty() && h.is_empty()),
-            "one tap: nothing"
+            !pressed_any(&frames[..5], Action::Holster),
+            "waits for a second tap"
         );
-        let frames = run(&mut scheme, &context(), &[y, &[], y, &[], &[]]);
+        assert!(pressed_any(&frames, Action::Holster), "one tap: holster");
+        assert!(!pressed_any(&frames, Action::Solo));
+        let frames = run(
+            &mut scheme,
+            &context(),
+            &[y, &[], y, &[], &[], &[], &[], &[], &[], &[]],
+        );
         assert!(pressed_any(&frames, Action::Solo));
+        assert!(!pressed_any(&frames, Action::Holster));
         assert!(!pressed_any(&frames, Action::Stealth));
         let mut long = vec![y; 12];
         long.push(&[]);

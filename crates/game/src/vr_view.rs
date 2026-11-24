@@ -210,7 +210,6 @@ fn play_scheme(
         Query<&Transform, (With<vr::XrCamera>, Without<VrHudCamera>)>,
         Query<(&Transform, &vr::Tracked), With<vr::RightAim>>,
     ),
-    mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
     mut shown: ResMut<crate::pad::ShownAs>,
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
@@ -258,9 +257,6 @@ fn play_scheme(
     let wanted: &[GamepadButton] = if start { &[GamepadButton::Start] } else { &[] };
     if pad_held.0 != wanted {
         pad_held.0 = wanted.to_vec();
-    }
-    if out.stick_taken {
-        hold.0 = true;
     }
     let labels = scheme::slot_labels(scheme.slots);
     if shown.0 != labels.0 {
