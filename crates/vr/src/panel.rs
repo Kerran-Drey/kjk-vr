@@ -47,6 +47,8 @@ pub enum Mount {
     Panel,
     /// The left forearm, from the left controller's aim pose.
     LeftWrist,
+    /// The left forearm again, a second place on it (its other side).
+    LeftOuter,
     /// The right forearm, from the right controller's aim pose.
     RightWrist,
     /// Along the right hand's aim (a crosshair).
@@ -55,7 +57,12 @@ pub enum Mount {
 
 impl Mount {
     /// The mounts off the panel, in `VrPanel::mounts`' order.
-    pub const HUNG: [Mount; 3] = [Mount::LeftWrist, Mount::RightWrist, Mount::RightAim];
+    pub const HUNG: [Mount; 4] = [
+        Mount::LeftWrist,
+        Mount::LeftOuter,
+        Mount::RightWrist,
+        Mount::RightAim,
+    ];
 
     fn hung(self) -> Option<usize> {
         Mount::HUNG.iter().position(|mount| *mount == self)
@@ -200,7 +207,7 @@ pub struct VrPanel {
     pub shown: bool,
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
-    pub mounts: [Transform; 3],
+    pub mounts: [Transform; 4],
 }
 
 /// Where the right controller's ray meets the panel: the point in the
@@ -344,10 +351,9 @@ fn anchor(
         if anchors.iter().any(|anchor| anchor.0 == n) {
             continue;
         }
-        let aim = if mount == Mount::LeftWrist {
-            left
-        } else {
-            right
+        let aim = match mount {
+            Mount::LeftWrist | Mount::LeftOuter => left,
+            _ => right,
         };
         commands.spawn((
             MountAnchor(n),

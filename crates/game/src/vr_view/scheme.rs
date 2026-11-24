@@ -149,6 +149,8 @@ pub(super) struct Out {
     /// The menu button tapped: the pad's Start to press a moment (the
     /// game's menu).
     pub menu: bool,
+    /// An active slot or the feat attack changed (the bar shows a while).
+    pub stepped: bool,
 }
 
 /// The scheme's state between frames.
@@ -266,6 +268,7 @@ impl Scheme {
         if pressed(Control::Y) {
             if left_grip {
                 self.slots[0] = next_slot(&context.kinds, self.slots[0], SlotKind::Force);
+                out.stepped = true;
             } else if right_grip {
                 out.pressed.push(Action::SwitchWeapons);
             }
@@ -292,6 +295,7 @@ impl Scheme {
         if pressed(Control::A) && right_grip {
             self.slots[1] = next_slot(&context.kinds, self.slots[1], SlotKind::Other);
             self.presses[A].spent = true;
+            out.stepped = true;
         }
         // B: the feat attack (R) at once, held as long as B is (a Power
         // Blast charges, a Sniper Shot steadies, and leaves when let go);
@@ -299,6 +303,7 @@ impl Scheme {
         if pressed(Control::B) {
             if right_grip {
                 out.pressed.push(Action::NextFeat);
+                out.stepped = true;
             } else {
                 self.feating = true;
                 taps.push(Action::DuelAltAttack);

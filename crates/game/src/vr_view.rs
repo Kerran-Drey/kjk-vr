@@ -89,6 +89,7 @@ impl Plugin for VrViewPlugin {
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<crate::pad::ShownAs>()
+            .init_resource::<HudFlash>()
             .add_systems(
                 PreUpdate,
                 play_scheme
@@ -207,6 +208,7 @@ fn play_scheme(
     mut shown: ResMut<crate::pad::ShownAs>,
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
     (mut pad_held, mut start_left): (ResMut<vr::PadHeld>, Local<f32>),
+    mut flash: ResMut<HudFlash>,
 ) {
     let dt = time.delta_secs();
     // No game yet (the main menu): no bar.
@@ -236,6 +238,9 @@ fn play_scheme(
         actions.set_pressed(*action);
     }
     actions.cycle += out.cycle;
+    if out.stepped {
+        flash.bar = settings.bar_shown;
+    }
     // A menu tap: the pad's Start held a moment, so the game sees it.
     if out.menu {
         *start_left = scheme::PULSE_S;
@@ -301,12 +306,8 @@ fn hud_pieces(
     bubble: Option<Rect>,
     holes: &[Rect],
 ) -> Vec<vr::Piece> {
-    let (edge, shift, scale) = (settings.hud_edge, settings.hud_shift, settings.hud_scale);
-    let columns = [
-        (Rect::new(0.0, 0.0, edge, 1.0), -shift),
-        (Rect::new(edge, 0.0, 1.0 - edge, 1.0), 0.0),
-        (Rect::new(1.0 - edge, 0.0, 1.0, 1.0), shift),
-    ];
+    let scale = settings.hud_scale;
+    let columns = columns(settings);
     let screens = images.last();
     let mut pieces: Vec<vr::Piece> = images
         .iter()
@@ -360,9 +361,16 @@ fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
     })
 }
 
-/// How long the portraits take to fade at the end of `portraits_shown`
-/// (seconds).
-const PORTRAITS_FADE_S: f32 = 0.5;
+/// How long a HUD part shown a while takes to fade in or out (seconds).
+const FADE_S: f32 = 0.3;
+
+/// When the HUD's parts shown a while were last asked for: the action bar's
+/// time left (`bar_shown`, set when an active slot or the feat attack
+/// changes: `scheme::Out::stepped`).
+#[derive(Resource, Default)]
+struct HudFlash {
+    bar: f32,
+}
 
 /// How much is kept round each part hung on a forearm (share of the view).
 const WRIST_MARGIN: f32 = 0.004;
@@ -373,13 +381,54 @@ fn crosshair_rect(aspect: f32, size: f32) -> Rect {
     Rect::from_center_size(Vec2::splat(0.5), Vec2::new(size / aspect.max(0.01), size))
 }
 
-/// Where the mounts hang under the aim poses (`vr::Mount::HUNG`): each
-/// forearm's `wrist_back` behind its controller and `wrist_up` above it,
-/// facing up and tipped `wrist_tilt` towards the player (its top towards
-/// the hand), turned `wrist_turn_*` on its face and rolled `wrist_roll_*`
-/// round the forearm; the crosshair `crosshair_distance` along the right hand's
-/// aim, facing back.
-fn mounts(settings: &VrSettings) -> [Transform; 3] {
+/// The HUD's three columns (`hud_edge`) and how far each is pushed out
+/// (`hud_shift`).
+fn columns(settings: &VrSettings) -> [(Rect, f32); 3] {
+    let (edge, shift) = (settings.hud_edge, settings.hud_shift);
+    [
+        (Rect::new(0.0, 0.0, edge, 1.0), -shift),
+        (Rect::new(edge, 0.0, 1.0 - edge, 1.0), 0.0),
+        (Rect::new(1.0 - edge, 0.0, 1.0, 1.0), shift),
+    ]
+}
+
+/// The part `part` of each image where the panel's HUD draws it (its
+/// columns spread and scaled), without `cut`, showing `alpha` of itself:
+/// a part shown only a while (the portraits, the action bar).
+fn panel_part(
+    images: &[Handle<Image>],
+    settings: &VrSettings,
+    part: Rect,
+    cut: &[Rect],
+    alpha: f32,
+) -> Vec<vr::Piece> {
+    let columns = columns(settings);
+    images
+        .iter()
+        .flat_map(|image| {
+            columns.iter().flat_map(move |(column, shift)| {
+                let inside = column.intersect(part);
+                let parts = if inside.is_empty() {
+                    Vec::new()
+                } else {
+                    without_all(inside, cut)
+                };
+                parts.into_iter().map(move |piece| {
+                    column_piece(image, *column, *shift, settings.hud_scale, piece).faded(alpha)
+                })
+            })
+        })
+        .collect()
+}
+
+/// Where the mounts hang under the aim poses (`vr::Mount::HUNG`): the
+/// vitality and Force bars (`vitals_*`) and the minimap (`map_*`) on the
+/// left forearm, `wrist_back` behind the controller and `wrist_up` out
+/// from it, facing out and tipped `wrist_tilt` towards the player (their
+/// top towards the hand), turned `*_turn` on their face and rolled `*_roll`
+/// round the forearm; nothing on the right forearm; the crosshair
+/// `crosshair_distance` along the right hand's aim, facing back.
+fn mounts(settings: &VrSettings) -> [Transform; 4] {
     // Rolled round the forearm (the aim's Z, clockwise looking down it
     // from behind), turned on its face (to the left).
     let wrist = |roll: f32, turn: f32| {
@@ -390,53 +439,45 @@ fn mounts(settings: &VrSettings) -> [Transform; 3] {
         Transform::from_rotation(Quat::from_rotation_z(-roll.to_radians())) * top
     };
     [
-        wrist(settings.wrist_roll_left, settings.wrist_turn_left),
-        wrist(settings.wrist_roll_right, settings.wrist_turn_right),
+        wrist(settings.vitals_roll, settings.vitals_turn),
+        wrist(settings.map_roll, settings.map_turn),
+        wrist(0.0, 0.0),
         Transform::from_xyz(0.0, 0.0, -settings.crosshair_distance),
     ]
 }
 
+/// Whether the face of `place` (in the play space) is looked at as a
+/// watch is by the head at `head`: facing the eyes and before them, each
+/// within `angle` degrees.
+fn watched(place: &Transform, head: &Transform, angle: f32) -> bool {
+    let to_head = (head.translation - place.translation).normalize_or_zero();
+    let facing = (place.rotation * Vec3::Z).dot(to_head);
+    let before = head.forward().dot(-to_head);
+    let most = angle.to_radians().cos();
+    facing > most && before > most
+}
+
 /// The HUD's parts hung from the controllers: on the left forearm the
-/// action bar `wrist_width` across with the minimap above it (towards the
-/// hand) at six tenths of that; on the right forearm the portraits
-/// `wrist_width` across; along the right hand's aim the crosshair, as
-/// large to the eye as on the panel. Each from both images.
+/// minimap `map_width` across (showing `map`'s alpha) and the vitality and
+/// Force bars `vitals_length` long; along the right hand's aim the
+/// crosshair, as large to the eye as on the panel. Each from both images.
 fn hung_pieces(
     images: &[Handle<Image>],
-    [map, bar, portraits]: [Option<Rect>; 3],
-    crosshair: Option<Rect>,
+    (map, vitals, crosshair): (Option<(Rect, f32)>, Option<Rect>, Option<Rect>),
     aspect: f32,
     settings: &VrSettings,
 ) -> Vec<vr::Piece> {
     use vr::Mount;
-    // A part `width` metres across, its shape kept.
-    let sized = |uv: Rect, width: f32| {
-        let shape = Vec2::new(uv.width() * aspect, uv.height());
-        shape * (width / shape.x.max(1e-4))
-    };
-    let width = settings.wrist_width;
-    let mut placed: Vec<(Rect, Mount, Vec2, Vec2)> = Vec::new();
-    let bar_tall = bar.map_or(0.0, |bar| {
-        let size = sized(bar, width);
-        placed.push((bar, Mount::LeftWrist, Vec2::ZERO, size));
-        size.y
-    });
-    if let Some(map) = map {
-        let size = sized(map, width * 0.6);
-        let up = if bar.is_some() {
-            bar_tall / 2.0 + 0.01 + size.y / 2.0
-        } else {
-            0.0
-        };
-        placed.push((map, Mount::LeftWrist, Vec2::new(0.0, up), size));
+    // A part's shape in metres, at `scale` metres to the view's height.
+    let shape = |uv: Rect| Vec2::new(uv.width() * aspect, uv.height());
+    let mut placed: Vec<(Rect, Mount, Vec2, f32)> = Vec::new();
+    if let Some((map, alpha)) = map {
+        let size = shape(map) * (settings.map_width / shape(map).x.max(1e-4));
+        placed.push((map, Mount::LeftOuter, size, alpha));
     }
-    if let Some(portraits) = portraits {
-        placed.push((
-            portraits,
-            Mount::RightWrist,
-            Vec2::ZERO,
-            sized(portraits, width),
-        ));
+    if let Some(vitals) = vitals {
+        let size = shape(vitals) * (settings.vitals_length / shape(vitals).y.max(1e-4));
+        placed.push((vitals, Mount::LeftWrist, size, 1.0));
     }
     if let Some(crosshair) = crosshair {
         // As tall to the eye as on the panel (`panel_width` across at
@@ -445,13 +486,15 @@ fn hung_pieces(
         let tall =
             crosshair.height() * panel_tall * settings.hud_scale * settings.crosshair_distance
                 / settings.panel_distance.max(0.1);
-        placed.push((crosshair, Mount::RightAim, Vec2::ZERO, Vec2::splat(tall)));
+        placed.push((crosshair, Mount::RightAim, Vec2::splat(tall), 1.0));
     }
     images
         .iter()
         .flat_map(|image| {
-            placed.iter().map(|(uv, mount, at, size)| {
-                vr::Piece::part(image.clone(), *uv, Vec2::ZERO).hung(*mount, *at, *size)
+            placed.iter().map(|(uv, mount, size, alpha)| {
+                vr::Piece::part(image.clone(), *uv, Vec2::ZERO)
+                    .hung(*mount, Vec2::ZERO, *size)
+                    .faded(*alpha)
             })
         })
         .collect()
@@ -589,23 +632,47 @@ fn feed_panel(
         Query<&Window, With<PrimaryWindow>>,
     ),
     mut panel: ResMut<vr::VrPanel>,
-    (held, time, mut portraits): (
+    (held, time, mut portraits, mut flash, mut map_alpha): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
         Local<(Option<sim::SimId>, f32)>,
+        ResMut<HudFlash>,
+        Local<f32>,
+    ),
+    (heads, left_aims): (
+        Query<&Transform, With<vr::XrCamera>>,
+        Query<(&Transform, &vr::Tracked), With<vr::LeftAim>>,
     ),
 ) {
+    let dt = time.delta_secs();
     // The portraits show a while when another character is taken.
     let who = held.and_then(|held| held.who);
     if portraits.0 != who {
         *portraits = (who, settings.portraits_shown);
     }
-    portraits.1 -= time.delta_secs();
-    let portraits_alpha = if settings.portraits_shown <= 0.0 {
-        1.0
-    } else {
-        (portraits.1 / PORTRAITS_FADE_S).clamp(0.0, 1.0)
+    portraits.1 -= dt;
+    flash.bar -= dt;
+    // Shown a while, fading at the end (0 seconds: always).
+    let shown_for = |left: f32, seconds: f32| {
+        if seconds <= 0.0 {
+            1.0
+        } else {
+            (left / FADE_S).clamp(0.0, 1.0)
+        }
     };
+    let portraits_alpha = shown_for(portraits.1, settings.portraits_shown);
+    let bar_alpha = shown_for(flash.bar, settings.bar_shown);
+    // The minimap shows while the left forearm is looked at as a watch.
+    let watching = heads
+        .iter()
+        .next()
+        .zip(left_aims.iter().find(|(_, tracked)| tracked.0))
+        .is_some_and(|(head, (aim, _))| {
+            let place = *aim * mounts(&settings)[1];
+            watched(&place, head, settings.watch_angle)
+        });
+    let toward = if watching { 1.0 } else { 0.0 };
+    *map_alpha += (toward - *map_alpha).clamp(-dt / FADE_S, dt / FADE_S);
     let Ok((composite, projection, place, layers)) = ui.single() else {
         panel.shown = false;
         return;
@@ -705,22 +772,31 @@ fn feed_panel(
                     })
                 })
             })
-            .unwrap_or([None; 4]);
+            .unwrap_or([None; 5]);
         let crosshair = (settings.crosshair_distance > 0.0)
             .then(|| crosshair_rect(aspect, settings.crosshair_size));
         let holes: Vec<Rect> = parts.iter().flatten().copied().chain(crosshair).collect();
         let mut pieces = hud_pieces(&images, &settings, bubble, &holes);
-        // The quick menu's buttons are left out (`menu` opens them all).
-        let [map, bar, portraits, _] = parts;
-        let portraits = portraits.filter(|_| portraits_alpha > 0.0);
-        pieces.extend(
-            hung_pieces(&images, [map, bar, portraits], crosshair, aspect, &settings)
-                .into_iter()
-                .map(|piece| match piece.mount {
-                    vr::Mount::RightWrist => piece.faded(portraits_alpha),
-                    _ => piece,
-                }),
-        );
+        // The quick menu's buttons are left out (the menu button opens them
+        // all). The portraits and the action bar show where they were, a
+        // while after they change; the own bars and the minimap on the
+        // left forearm, the minimap only while looked at.
+        let [map, bar, portraits, _, vitals] = parts;
+        let cut: Vec<Rect> = vitals.into_iter().chain(crosshair).collect();
+        for (part, alpha) in [(portraits, portraits_alpha), (bar, bar_alpha)] {
+            if let Some(part) = part.filter(|_| alpha > 0.0) {
+                pieces.extend(panel_part(&images, &settings, part, &cut, alpha));
+            }
+        }
+        let map = map
+            .filter(|_| *map_alpha > 0.0)
+            .map(|map| (map, *map_alpha));
+        pieces.extend(hung_pieces(
+            &images,
+            (map, vitals, crosshair),
+            aspect,
+            &settings,
+        ));
         pieces
     };
     panel.mounts = mounts(&settings);
@@ -900,30 +976,34 @@ mod piece_tests {
         assert!(layered(false).0.iter().all(Option::is_none));
     }
 
-    use std::f32::consts::FRAC_PI_2;
+    use std::f32::consts::PI;
 
     #[test]
     fn the_wrist_parts_and_the_crosshair_leave_the_panel_and_hang_from_the_hands() {
         let image = Handle::<Image>::default();
         let settings = VrSettings::default();
         let aspect = 16.0 / 9.0;
-        let bar = Rect::new(0.02, 0.85, 0.3, 0.97);
         let map = Rect::new(0.02, 0.02, 0.2, 0.3);
-        let portraits = Rect::new(0.75, 0.8, 0.98, 0.98);
+        let vitals = Rect::new(0.9, 0.8, 0.92, 0.98);
         let crosshair = crosshair_rect(aspect, settings.crosshair_size);
-        let parts = [Some(map), Some(bar), Some(portraits)];
-        let hung = hung_pieces(&[image.clone()], parts, Some(crosshair), aspect, &settings);
-        assert_eq!(hung.len(), 4);
-        let on = |mount| hung.iter().filter(move |piece| piece.mount == mount);
-        let bar_piece = on(vr::Mount::LeftWrist).find(|p| p.uv == bar).unwrap();
-        assert!((bar_piece.size.x - settings.wrist_width).abs() < 1e-5);
-        let map_piece = on(vr::Mount::LeftWrist).find(|p| p.uv == map).unwrap();
-        assert!(map_piece.at.y > bar_piece.at.y, "the map nearer the hand");
-        assert_eq!(on(vr::Mount::RightWrist).count(), 1);
-        assert_eq!(on(vr::Mount::RightAim).count(), 1);
+        let hung = hung_pieces(
+            &[image.clone()],
+            (Some((map, 0.5)), Some(vitals), Some(crosshair)),
+            aspect,
+            &settings,
+        );
+        assert_eq!(hung.len(), 3);
+        let on = |mount| hung.iter().find(move |piece| piece.mount == mount).unwrap();
+        let map_piece = on(vr::Mount::LeftOuter);
+        assert!((map_piece.size.x - settings.map_width).abs() < 1e-5);
+        assert_eq!(map_piece.alpha, 0.5);
+        let bars = on(vr::Mount::LeftWrist);
+        assert!((bars.size.y - settings.vitals_length).abs() < 1e-5);
+        assert!(bars.size.y > bars.size.x, "upright, along the forearm");
+        on(vr::Mount::RightAim);
         // The panel keeps none of them.
-        let holes = [map, bar, portraits, crosshair];
-        let pieces = hud_pieces(&[image], &settings, None, &holes);
+        let holes = [map, vitals, crosshair];
+        let pieces = hud_pieces(&[image.clone()], &settings, None, &holes);
         for piece in &pieces {
             assert_eq!(piece.mount, vr::Mount::Panel);
             for hole in holes {
@@ -933,24 +1013,48 @@ mod piece_tests {
                 );
             }
         }
-        // The crosshair far along the aim, the forearms behind the hands
-        // facing up and towards the player.
-        let [left, right, aim] = mounts(&settings);
+        // A part shown a while: where the panel drew it, faded, the bars
+        // cut out of it.
+        let portraits = Rect::new(0.8, 0.75, 0.99, 0.99);
+        let shown = panel_part(&[image], &settings, portraits, &[vitals], 0.4);
+        assert!(!shown.is_empty());
+        for piece in &shown {
+            assert_eq!(piece.alpha, 0.4);
+            assert!(piece.uv.intersect(vitals).is_empty());
+            assert!(portraits.contains(piece.uv.center()));
+        }
+        // The crosshair far along the aim; the bars on the forearm's inner
+        // side (+X, towards the body), the minimap on its outer side.
+        let [bars_at, map_at, _, aim] = mounts(&settings);
         assert!(aim.translation.z < -1.0);
-        let face = right.rotation * Vec3::Z;
-        assert!(face.y > 0.5 && face.z > 0.0, "{face}");
-        // The left one rolled to the forearm's inner side (+X, towards the
-        // body), its face turned a quarter to the left.
-        let face = left.rotation * Vec3::Z;
+        let face = bars_at.rotation * Vec3::Z;
         assert!(
             face.x > 0.5 && face.z > 0.0 && face.y.abs() < 1e-4,
             "{face}"
         );
-        assert!(left.translation.x > 0.0 && left.translation.y.abs() < 1e-4);
-        let up = left.rotation * Vec3::Y;
-        let unturned = Quat::from_rotation_z(-FRAC_PI_2)
-            * Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians());
-        assert!(up.abs_diff_eq(unturned * Vec3::NEG_X, 1e-4), "{up}");
+        let face = map_at.rotation * Vec3::Z;
+        assert!(face.x < -0.5 && face.z > 0.0, "{face}");
+        // Unturned, the bars' top runs towards the hand.
+        let up = bars_at.rotation * Vec3::Y;
+        assert!(up.z < -0.5, "{up}");
+    }
+
+    #[test]
+    fn a_watch_is_seen_when_its_face_and_the_eyes_meet() {
+        let watch = Transform::from_xyz(0.0, 1.0, -0.4).looking_to(Vec3::NEG_Z, Vec3::Y);
+        // Its face (+Z) towards a head looking at it.
+        let watch = Transform {
+            rotation: Quat::from_rotation_y(PI),
+            ..watch
+        };
+        let mut head = Transform::from_xyz(0.0, 1.0, -0.4 + 0.4).looking_to(Vec3::Z, Vec3::Y);
+        head.translation.z = 0.0;
+        // The head behind the watch looks the other way: not seen.
+        assert!(!watched(&watch, &head, 35.0));
+        let head = Transform::from_xyz(0.0, 1.0, -0.8).looking_at(watch.translation, Vec3::Y);
+        assert!(watched(&watch, &head, 35.0));
+        let away = Transform::from_xyz(0.0, 1.0, -0.8).looking_to(Vec3::NEG_Z, Vec3::Y);
+        assert!(!watched(&watch, &away, 35.0));
     }
 
     #[test]
