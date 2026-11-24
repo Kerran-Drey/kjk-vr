@@ -129,6 +129,10 @@ pub struct Wheel {
     queue: VecDeque<Due>,
     /// What a run's commands do with the wheel (`script`).
     scripted: Scripted,
+    /// The highlight is always the entry nearest the pointer, held by no
+    /// margin past its sector (`KEEP`): the VR fork's, whose stick and dot
+    /// should agree exactly.
+    pub loose: bool,
 }
 
 /// What a run's commands do with the wheel. A headless run reads no
@@ -192,12 +196,12 @@ pub fn entry_at(pointer: Vec2, ring: &Ring) -> Option<usize> {
 /// than a margin past the halfway line between the slot and the slot
 /// nearest to the pointer, so the highlight does not flicker between two
 /// neighbours. The margin is at most a quarter of the way between them.
-fn keep(pointer: Vec2, ring: &Ring, was: Option<usize>) -> Option<usize> {
+fn keep(pointer: Vec2, ring: &Ring, was: Option<usize>, margin: f32) -> Option<usize> {
     let towards = bearing(pointer);
     let was = was.filter(|was| *was < ring.angles.len() && pointer.length() >= DEAD_OUT);
     if let (Some(was), Some(near)) = (was, ring.nearest(towards)) {
         let edge = apart(ring.between(was, near), ring.angles[was]).abs();
-        if apart(towards, ring.angles[was]).abs() <= edge + KEEP.min(edge / 2.0) {
+        if apart(towards, ring.angles[was]).abs() <= edge + margin.min(edge / 2.0) {
             return Some(was);
         }
     }
@@ -388,7 +392,9 @@ impl Wheel {
         let moved = self.pointer != before;
         if !self.in_arc {
             self.anchor = None;
-            let picked = keep(self.pointer, &ring, slot).map(|slot| (self.first + slot) % entries);
+            let margin = if self.loose { 0.0 } else { KEEP };
+            let picked =
+                keep(self.pointer, &ring, slot, margin).map(|slot| (self.first + slot) % entries);
             if picked != self.at {
                 self.highlight(picked, frame.arcs);
             }

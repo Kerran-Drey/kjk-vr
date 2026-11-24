@@ -50,14 +50,11 @@ pub struct VrSettings {
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
+    pub portraits_scale: f32,
     pub bar_shown: f32,
     pub vitals_length: f32,
     pub vitals_turn: f32,
     pub vitals_roll: f32,
-    pub watch_angle: f32,
-    pub map_width: f32,
-    pub map_turn: f32,
-    pub map_roll: f32,
 }
 
 impl Default for VrSettings {
@@ -86,14 +83,11 @@ impl Default for VrSettings {
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
+            portraits_scale: 0.0,
             bar_shown: 0.0,
             vitals_length: 0.0,
             vitals_turn: 0.0,
             vitals_roll: 0.0,
-            watch_angle: 0.0,
-            map_width: 0.0,
-            map_turn: 0.0,
-            map_roll: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -111,7 +105,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 31] = [
+const KEYS: [Key; 28] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -226,7 +220,7 @@ const KEYS: [Key; 31] = [
     },
     Key {
         name: "wrist_hud",
-        about: "In play the minimap and your vitality and Force bars sit on your left forearm, and the portraits and the action bar show only for a while when they change (1 = on, 0 = off: all of the HUD on the panel as before).",
+        about: "In play the portraits show only a while when you take another character, the action bar and the minimap while you hold a grip (and a while when an active slot changes), the quick menu buttons never, and your vitality and Force bars also on your left forearm (1 = on, 0 = off: all of the HUD on the panel as before).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.wrist_hud,
@@ -274,34 +268,6 @@ const KEYS: [Key; 31] = [
         field: |s| &mut s.portraits_shown,
     },
     Key {
-        name: "map_roll",
-        about: "How far round your left forearm the minimap sits from the top (degrees, clockwise as you look down your arm: -90 = its outer side, where a watch is).",
-        default: -90.0,
-        range: (-180.0, 180.0),
-        field: |s| &mut s.map_roll,
-    },
-    Key {
-        name: "map_turn",
-        about: "How far the minimap is turned on its face (degrees to the left).",
-        default: 90.0,
-        range: (-180.0, 180.0),
-        field: |s| &mut s.map_turn,
-    },
-    Key {
-        name: "map_width",
-        about: "How wide the minimap is on your forearm (metres).",
-        default: 0.08,
-        range: (0.02, 0.4),
-        field: |s| &mut s.map_width,
-    },
-    Key {
-        name: "watch_angle",
-        about: "The minimap shows while you look at it as at a watch: its face towards your eyes and your eyes on it, each within this many degrees.",
-        default: 35.0,
-        range: (5.0, 90.0),
-        field: |s| &mut s.watch_angle,
-    },
-    Key {
         name: "vitals_roll",
         about: "How far round your left forearm your vitality and Force bars sit from the top (degrees, clockwise as you look down your arm: 90 = its inner side).",
         default: 90.0,
@@ -324,10 +290,17 @@ const KEYS: [Key; 31] = [
     },
     Key {
         name: "bar_shown",
-        about: "How long the action bar shows when you change an active slot or the feat attack (seconds; 0 = always shown).",
+        about: "How long the action bar shows after you change an active slot or the feat attack (seconds; 0 = always shown). It shows too while you hold a grip.",
         default: 3.0,
         range: (0.0, 60.0),
         field: |s| &mut s.bar_shown,
+    },
+    Key {
+        name: "portraits_scale",
+        about: "How large the party's portraits are, about where the HUD draws them (1 = as the rest of the HUD).",
+        default: 1.0,
+        range: (0.2, 4.0),
+        field: |s| &mut s.portraits_scale,
     },
 ];
 

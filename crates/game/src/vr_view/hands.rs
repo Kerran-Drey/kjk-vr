@@ -297,9 +297,11 @@ pub(super) fn hold(
     let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
     let aiming = !menu && taken.body.is_some();
     let aimed = guns.map(|gun| gun.filter(|_| aiming).zip(crosshair));
-    // An empty left hand casts the Force: it is sent as the left hand
+    // The left hand casts the Force, whatever it holds (a staff, a two-
+    // handed weapon, a blade): it is sent as the left hand
     // (`sim::Command::left_hand`), from the aim pose along where it points.
-    let casting = (held_hands[1].is_none() && taken.body.is_some() && !menu)
+    // A gun in it sends its barrel instead (its shots).
+    let casting = (taken.body.is_some() && !menu)
         .then_some(hands[1].aim)
         .flatten()
         .zip(crosshair)

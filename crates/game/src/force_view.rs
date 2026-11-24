@@ -337,7 +337,10 @@ fn draw(
             sim::combat::Location::HandLeft,
             sim::combat::Location::HandRight,
         ];
-        let hands = &hands[..if both { 2 } else { 1 }];
+        // The own character's tracked left hand casts alone (its body's
+        // other hand is hidden, nowhere near the player's).
+        let mine = Some(entity.id) == me && tracked[0].is_some();
+        let hands = &hands[..if both && !mine { 2 } else { 1 }];
         let effect = &drawn.lightning[usize::from(channel.level > 2)];
         let from = channel.from as f32;
         for (side, &location) in hands.iter().enumerate() {

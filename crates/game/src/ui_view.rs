@@ -335,8 +335,11 @@ impl Ui {
     /// controls: the minimap's border and view; the action slots, their
     /// icons and backing (not the action's words); the portraits, their
     /// backs and bars, and the companions' buttons; the quick menu's
-    /// buttons and their backing; the player's own vitality and Force bars.
-    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 5]> {
+    /// buttons and their backing; the player's own vitality bar and Force
+    /// bar, each as drawn inside its control (`PB_VIT1`, `PB_FORCE1`: the
+    /// art's bar, `ui::screens::hud::BarArt`, not the control's width, which
+    /// reaches over the portrait).
+    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 6]> {
         self.vm.hud.as_ref()?;
         let (gui, ..) = hud_gui(self, window)?;
         let (width, height) = gui.frame();
@@ -390,8 +393,27 @@ impl Ui {
             .iter()
             .any(|prefix| tag.starts_with(prefix) && !numbered(tag, prefix))
         });
-        let vitals = extent(&|tag| tag == "PB_VIT1" || tag == "PB_FORCE1");
-        Some([map, bar, portraits, menu, vitals])
+        // The bar inside its control: u0, v0, u1, v1 of its art (64 x 128).
+        let drawn = |tag: &str, [u0, v0, u1, v1]: [f32; 4]| {
+            let e = gui.find(tag)?.extent;
+            let at = |u: f32, v: f32| {
+                [
+                    (x + (e.left as f32 + u * e.width as f32) * scale) / window.0.max(1.0),
+                    (y + (e.top as f32 + v * e.height as f32) * scale) / window.1.max(1.0),
+                ]
+            };
+            let ([left, top], [right, bottom]) = (at(u0, v0), at(u1, v1));
+            (e.width > 0 && e.height > 0).then_some([left, top, right, bottom])
+        };
+        let vitality = drawn(
+            "PB_VIT1",
+            [29.0 / 64.0, 2.0 / 128.0, 49.0 / 64.0, 126.0 / 128.0],
+        );
+        let force = drawn(
+            "PB_FORCE1",
+            [15.0 / 64.0, 2.0 / 128.0, 35.0 / 64.0, 126.0 / 128.0],
+        );
+        Some([map, bar, portraits, menu, vitality, force])
     }
 
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's
