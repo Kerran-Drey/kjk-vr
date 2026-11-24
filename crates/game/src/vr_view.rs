@@ -648,7 +648,12 @@ fn feed_panel(
 ) {
     let dt = time.delta_secs();
     // The portraits show a while when another character is taken.
-    let who = held.and_then(|held| held.who);
+    let who = held.as_ref().and_then(|held| held.who);
+    // A weapon in hand (none holstered, or empty hands): the crosshair
+    // along the right hand shows.
+    let armed = held
+        .as_ref()
+        .is_some_and(|held| held.hands.iter().any(Option::is_some));
     if portraits.0 != who {
         *portraits = (who, settings.portraits_shown);
     }
@@ -817,7 +822,7 @@ fn feed_panel(
         }
         pieces.extend(hung_pieces(
             &images,
-            (vitality, force, crosshair),
+            (vitality, force, crosshair.filter(|_| armed)),
             aspect,
             &settings,
         ));
