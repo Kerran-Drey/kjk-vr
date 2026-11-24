@@ -405,14 +405,17 @@ impl Ui {
             let ([left, top], [right, bottom]) = (at(u0, v0), at(u1, v1));
             (e.width > 0 && e.height > 0).then_some([left, top, right, bottom])
         };
+        // A texel in from the art's frame, so nothing beside it shows.
         let vitality = drawn(
             "PB_VIT1",
-            [29.0 / 64.0, 2.0 / 128.0, 49.0 / 64.0, 126.0 / 128.0],
+            [30.0 / 64.0, 3.0 / 128.0, 48.0 / 64.0, 125.0 / 128.0],
         );
+        // None for a character without the Force (the HUD hides the bar).
         let force = drawn(
             "PB_FORCE1",
-            [15.0 / 64.0, 2.0 / 128.0, 35.0 / 64.0, 126.0 / 128.0],
-        );
+            [16.0 / 64.0, 3.0 / 128.0, 34.0 / 64.0, 125.0 / 128.0],
+        )
+        .filter(|_| self.vm.hud.as_ref().is_some_and(|hud| hud.fp.1 > 0));
         Some([map, bar, portraits, menu, vitality, force])
     }
 

@@ -55,6 +55,9 @@ pub struct VrSticks {
     pub right: Vec2,
 }
 
+/// How far across the right stick must be pushed to turn smoothly.
+const SMOOTH_DEAD: f32 = 0.2;
+
 /// While true, the right stick does not snap-turn (the game's power wheel
 /// has it).
 #[derive(Resource, Debug, Clone, Copy, Default)]
@@ -66,6 +69,8 @@ pub struct SnapHold(pub bool);
 pub(crate) struct Snap {
     flick: i8,
     armed: bool,
+    /// The stick's push across now (right positive), none while held.
+    across: f32,
 }
 
 impl Snap {
@@ -74,7 +79,18 @@ impl Snap {
         std::mem::take(&mut self.flick)
     }
 
+    /// The stick's push across now (right positive), for a smooth turn: none
+    /// while held or inside `SMOOTH_DEAD`.
+    pub(crate) fn across(&self) -> f32 {
+        if self.across.abs() < SMOOTH_DEAD {
+            0.0
+        } else {
+            self.across
+        }
+    }
+
     fn read(&mut self, x: f32, held: bool) {
+        self.across = if held { 0.0 } else { x };
         if held {
             // Back in the middle before it flicks again.
             self.armed = false;
@@ -636,6 +652,17 @@ fn pad_buttons(bindings: &VrBindings, values: &[f32; Control::COUNT]) -> [f32; P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stick_turns_smoothly_as_far_as_it_is_pushed_unless_held() {
+        let mut snap = Snap::default();
+        snap.read(0.1, false);
+        assert_eq!(snap.across(), 0.0, "inside the dead zone");
+        snap.read(-0.6, false);
+        assert_eq!(snap.across(), -0.6);
+        snap.read(0.9, true);
+        assert_eq!(snap.across(), 0.0, "the wheel or the right grip has it");
+    }
 
     #[test]
     fn action_names_are_all_different() {

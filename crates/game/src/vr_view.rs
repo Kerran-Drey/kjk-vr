@@ -758,29 +758,42 @@ fn feed_panel(
         .flatten()
         .map(|parts| {
             parts.map(|part| {
-                part.map(|[left, top, right, bottom]| {
-                    Rect::new(left, top, right, bottom)
-                        .inflate(WRIST_MARGIN)
-                        .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
-                })
+                part.map(|[left, top, right, bottom]| Rect::new(left, top, right, bottom))
             })
         })
         .unwrap_or([None; 6]);
+    // A margin round what is cut out of the panel; the bars copied to the
+    // forearm taken exactly (a margin would show the portrait beside them).
+    let grown = |part: Option<Rect>| {
+        part.map(|part| {
+            part.inflate(WRIST_MARGIN)
+                .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+        })
+    };
     let [map, bar, portraits, quick, vitality, force] = parts;
+    let [map, bar, portraits, quick] = [map, bar, portraits, quick].map(grown);
     // A menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
     // columns spread.
     panel.pieces = if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if wheeling {
-        let kept = without_all(Rect::new(0.0, 0.0, 1.0, 1.0), &Vec::from_iter(quick));
-        images
+        // The minimap cut out and put back `map_scale` times as large.
+        let holes: Vec<Rect> = quick.into_iter().chain(map).collect();
+        let kept = without_all(Rect::new(0.0, 0.0, 1.0, 1.0), &holes);
+        let mut pieces: Vec<vr::Piece> = images
             .iter()
             .flat_map(|image| {
                 kept.iter()
                     .map(|part| vr::Piece::part(image.clone(), *part, Vec2::ZERO))
             })
-            .collect()
+            .collect();
+        if let Some(map) = map {
+            pieces.extend(images.iter().map(|image| {
+                vr::Piece::part(image.clone(), map, Vec2::ZERO).scaled(settings.map_scale)
+            }));
+        }
+        pieces
     } else if let Some(placed) = &talk {
         talk_pieces(&images, placed, &settings)
     } else {
@@ -800,7 +813,7 @@ fn feed_panel(
         for (part, grow, alpha) in [
             (portraits, settings.portraits_scale, portraits_alpha),
             (bar, 1.0, bar_alpha),
-            (map, 1.0, map_alpha),
+            (map, settings.map_scale, map_alpha),
         ] {
             if let Some(part) = part.filter(|_| alpha > 0.0) {
                 pieces.extend(panel_part(&images, &settings, part, &cut, (grow, alpha)));

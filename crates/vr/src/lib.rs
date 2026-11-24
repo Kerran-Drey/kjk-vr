@@ -101,14 +101,20 @@ pub struct HeadTurn(pub Vec2);
 /// default (`VrTuning`).
 pub const SNAP_DEGREES: f32 = 45.0;
 
+/// Smooth turn: degrees a second the right stick pushed all the way across
+/// turns the play space, by default (`VrTuning`; 0 snaps instead).
+pub const SMOOTH_DEGREES: f32 = 120.0;
+
 /// What a player tunes (the game reads it from its settings): the panel's
-/// distance before the head and width (metres), and the snap turn's angle
-/// (degrees).
+/// distance before the head and width (metres), the snap turn's angle
+/// (degrees), and the smooth turn's speed (degrees a second at a full
+/// push; 0 turns by snaps).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct VrTuning {
     pub panel_distance: f32,
     pub panel_width: f32,
     pub snap_degrees: f32,
+    pub smooth_degrees: f32,
 }
 
 impl Default for VrTuning {
@@ -117,6 +123,7 @@ impl Default for VrTuning {
             panel_distance: 1.3,
             panel_width: 1.5,
             snap_degrees: SNAP_DEGREES,
+            smooth_degrees: SMOOTH_DEGREES,
         }
     }
 }
@@ -314,8 +321,14 @@ fn turn(
     }
     // Aligned once there is a head to turn and a character to face.
     let facing = eye.and(camera_yaw(anchor.rotation));
-    // The flick, in degrees (`VrTuning::snap_degrees`).
-    let snapped = f32::from(snap.take()) * tuning.snap_degrees;
+    // The flick, in degrees (`VrTuning::snap_degrees`); turning smoothly,
+    // the stick's push this frame (`VrTuning::smooth_degrees`).
+    let flick = f32::from(snap.take());
+    let snapped = if tuning.smooth_degrees > 0.0 {
+        snap.across() * tuning.smooth_degrees * time.delta_secs()
+    } else {
+        flick * tuning.snap_degrees
+    };
     // Not through the character's eyes (a conversation, a cutscene, the
     // chase camera), the game turns the camera: the play space turns with
     // it, cuts and all, and the head only looks around in it. A snap turns

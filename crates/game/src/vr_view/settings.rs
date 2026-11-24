@@ -50,6 +50,8 @@ pub struct VrSettings {
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
+    pub map_scale: f32,
+    pub smooth_turn: f32,
     pub portraits_scale: f32,
     pub bar_shown: f32,
     pub vitals_length: f32,
@@ -83,6 +85,8 @@ impl Default for VrSettings {
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
+            map_scale: 0.0,
+            smooth_turn: 0.0,
             portraits_scale: 0.0,
             bar_shown: 0.0,
             vitals_length: 0.0,
@@ -105,7 +109,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 28] = [
+const KEYS: [Key; 30] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -122,7 +126,7 @@ const KEYS: [Key; 28] = [
     },
     Key {
         name: "snap_degrees",
-        about: "How far one flick of the right stick turns you (degrees).",
+        about: "How far one flick of the right stick turns you, when you turn by snaps (smooth_turn = 0; degrees).",
         default: 45.0,
         range: (5.0, 180.0),
         field: |s| &mut s.snap_degrees,
@@ -242,7 +246,7 @@ const KEYS: [Key; 28] = [
     Key {
         name: "wrist_tilt",
         about: "How far the forearm HUD tips its face from straight up towards you (degrees: 0 = facing up, 90 = facing back along your arm).",
-        default: 40.0,
+        default: 10.0,
         range: (-90.0, 180.0),
         field: |s| &mut s.wrist_tilt,
     },
@@ -301,6 +305,20 @@ const KEYS: [Key; 28] = [
         default: 1.0,
         range: (0.2, 4.0),
         field: |s| &mut s.portraits_scale,
+    },
+    Key {
+        name: "smooth_turn",
+        about: "How fast the right stick pushed across turns you smoothly (degrees a second at a full push; 0 = snap turns of snap_degrees instead).",
+        default: 120.0,
+        range: (0.0, 720.0),
+        field: |s| &mut s.smooth_turn,
+    },
+    Key {
+        name: "map_scale",
+        about: "How large the minimap is while you hold a grip and on the power wheel, about where the HUD draws it (1 = as the rest of the HUD).",
+        default: 1.0,
+        range: (0.2, 4.0),
+        field: |s| &mut s.map_scale,
     },
 ];
 
@@ -464,6 +482,7 @@ fn tune(settings: Res<VrSettings>, mut tuning: ResMut<vr::VrTuning>) {
         panel_distance: settings.panel_distance,
         panel_width: settings.panel_width,
         snap_degrees: settings.snap_degrees,
+        smooth_degrees: settings.smooth_turn,
     };
     if *tuning != wanted {
         *tuning = wanted;
