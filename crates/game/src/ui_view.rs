@@ -334,8 +334,9 @@ impl Ui {
     /// reads (for the VR fork's wrists). Each is the extent of its
     /// controls: the minimap's border and view; the action slots, their
     /// icons and backing (not the action's words); the portraits, their
-    /// backs and bars, and the companions' buttons.
-    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 3]> {
+    /// backs and bars, and the companions' buttons; the quick menu's
+    /// buttons and their backing.
+    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 4]> {
         self.vm.hud.as_ref()?;
         let (gui, ..) = hud_gui(self, window)?;
         let (width, height) = gui.frame();
@@ -374,7 +375,22 @@ impl Ui {
                 .iter()
                 .any(|prefix| numbered(tag, prefix))
         });
-        Some([map, bar, portraits])
+        let menu = extent(&|tag| {
+            [
+                "BTN_EQU",
+                "BTN_INV",
+                "BTN_CHAR",
+                "BTN_ABI",
+                "BTN_MSG",
+                "BTN_JOU",
+                "BTN_MAP",
+                "BTN_OPT",
+                "LBL_MENUBG",
+            ]
+            .iter()
+            .any(|prefix| tag.starts_with(prefix) && !numbered(tag, prefix))
+        });
+        Some([map, bar, portraits, menu])
     }
 
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's

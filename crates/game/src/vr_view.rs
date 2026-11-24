@@ -360,6 +360,10 @@ fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
     })
 }
 
+/// How long the portraits take to fade at the end of `portraits_shown`
+/// (seconds).
+const PORTRAITS_FADE_S: f32 = 0.5;
+
 /// How much is kept round each part hung on a forearm (share of the view).
 const WRIST_MARGIN: f32 = 0.004;
 
@@ -372,15 +376,22 @@ fn crosshair_rect(aspect: f32, size: f32) -> Rect {
 /// Where the mounts hang under the aim poses (`vr::Mount::HUNG`): each
 /// forearm's `wrist_back` behind its controller and `wrist_up` above it,
 /// facing up and tipped `wrist_tilt` towards the player (its top towards
-/// the hand); the crosshair `crosshair_distance` along the right hand's
+/// the hand), turned `wrist_turn_*` on its face and rolled `wrist_roll_*`
+/// round the forearm; the crosshair `crosshair_distance` along the right hand's
 /// aim, facing back.
 fn mounts(settings: &VrSettings) -> [Transform; 3] {
-    let wrist = Transform::from_xyz(0.0, settings.wrist_up, settings.wrist_back).with_rotation(
-        Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians()),
-    );
+    // Rolled round the forearm (the aim's Z, clockwise looking down it
+    // from behind), turned on its face (to the left).
+    let wrist = |roll: f32, turn: f32| {
+        let top = Transform::from_xyz(0.0, settings.wrist_up, settings.wrist_back).with_rotation(
+            Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians())
+                * Quat::from_rotation_z(turn.to_radians()),
+        );
+        Transform::from_rotation(Quat::from_rotation_z(-roll.to_radians())) * top
+    };
     [
-        wrist,
-        wrist,
+        wrist(settings.wrist_roll_left, settings.wrist_turn_left),
+        wrist(settings.wrist_roll_right, settings.wrist_turn_right),
         Transform::from_xyz(0.0, 0.0, -settings.crosshair_distance),
     ]
 }
@@ -578,7 +589,23 @@ fn feed_panel(
         Query<&Window, With<PrimaryWindow>>,
     ),
     mut panel: ResMut<vr::VrPanel>,
+    (held, time, mut portraits): (
+        Option<Res<crate::play_view::OwnHeld>>,
+        Res<Time>,
+        Local<(Option<sim::SimId>, f32)>,
+    ),
 ) {
+    // The portraits show a while when another character is taken.
+    let who = held.and_then(|held| held.who);
+    if portraits.0 != who {
+        *portraits = (who, settings.portraits_shown);
+    }
+    portraits.1 -= time.delta_secs();
+    let portraits_alpha = if settings.portraits_shown <= 0.0 {
+        1.0
+    } else {
+        (portraits.1 / PORTRAITS_FADE_S).clamp(0.0, 1.0)
+    };
     let Ok((composite, projection, place, layers)) = ui.single() else {
         panel.shown = false;
         return;
@@ -678,12 +705,22 @@ fn feed_panel(
                     })
                 })
             })
-            .unwrap_or([None; 3]);
+            .unwrap_or([None; 4]);
         let crosshair = (settings.crosshair_distance > 0.0)
             .then(|| crosshair_rect(aspect, settings.crosshair_size));
         let holes: Vec<Rect> = parts.iter().flatten().copied().chain(crosshair).collect();
         let mut pieces = hud_pieces(&images, &settings, bubble, &holes);
-        pieces.extend(hung_pieces(&images, parts, crosshair, aspect, &settings));
+        // The quick menu's buttons are left out (`menu` opens them all).
+        let [map, bar, portraits, _] = parts;
+        let portraits = portraits.filter(|_| portraits_alpha > 0.0);
+        pieces.extend(
+            hung_pieces(&images, [map, bar, portraits], crosshair, aspect, &settings)
+                .into_iter()
+                .map(|piece| match piece.mount {
+                    vr::Mount::RightWrist => piece.faded(portraits_alpha),
+                    _ => piece,
+                }),
+        );
         pieces
     };
     panel.mounts = mounts(&settings);
@@ -863,6 +900,8 @@ mod piece_tests {
         assert!(layered(false).0.iter().all(Option::is_none));
     }
 
+    use std::f32::consts::FRAC_PI_2;
+
     #[test]
     fn the_wrist_parts_and_the_crosshair_leave_the_panel_and_hang_from_the_hands() {
         let image = Handle::<Image>::default();
@@ -896,10 +935,22 @@ mod piece_tests {
         }
         // The crosshair far along the aim, the forearms behind the hands
         // facing up and towards the player.
-        let [left, _, aim] = mounts(&settings);
+        let [left, right, aim] = mounts(&settings);
         assert!(aim.translation.z < -1.0);
-        let face = left.rotation * Vec3::Z;
+        let face = right.rotation * Vec3::Z;
         assert!(face.y > 0.5 && face.z > 0.0, "{face}");
+        // The left one rolled to the forearm's inner side (+X, towards the
+        // body), its face turned a quarter to the left.
+        let face = left.rotation * Vec3::Z;
+        assert!(
+            face.x > 0.5 && face.z > 0.0 && face.y.abs() < 1e-4,
+            "{face}"
+        );
+        assert!(left.translation.x > 0.0 && left.translation.y.abs() < 1e-4);
+        let up = left.rotation * Vec3::Y;
+        let unturned = Quat::from_rotation_z(-FRAC_PI_2)
+            * Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians());
+        assert!(up.abs_diff_eq(unturned * Vec3::NEG_X, 1e-4), "{up}");
     }
 
     #[test]

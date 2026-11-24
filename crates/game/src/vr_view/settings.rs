@@ -50,6 +50,11 @@ pub struct VrSettings {
     pub wrist_tilt: f32,
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
+    pub wrist_roll_left: f32,
+    pub wrist_turn_left: f32,
+    pub wrist_roll_right: f32,
+    pub wrist_turn_right: f32,
+    pub portraits_shown: f32,
 }
 
 impl Default for VrSettings {
@@ -78,6 +83,11 @@ impl Default for VrSettings {
             wrist_tilt: 0.0,
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
+            wrist_roll_left: 0.0,
+            wrist_turn_left: 0.0,
+            wrist_roll_right: 0.0,
+            wrist_turn_right: 0.0,
+            portraits_shown: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -95,7 +105,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 23] = [
+const KEYS: [Key; 28] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -253,9 +263,44 @@ const KEYS: [Key; 23] = [
     Key {
         name: "crosshair_size",
         about: "How much of the middle of the view goes with the crosshair to your right hand (share of the view's height): large enough to hold a blaster's spread circle.",
-        default: 0.1,
-        range: (0.01, 0.5),
+        default: 0.3,
+        range: (0.01, 0.8),
         field: |s| &mut s.crosshair_size,
+    },
+    Key {
+        name: "wrist_roll_left",
+        about: "How far round your left forearm its HUD sits from the top (degrees, clockwise as you look down your arm: 90 = its inner side).",
+        default: 90.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.wrist_roll_left,
+    },
+    Key {
+        name: "wrist_turn_left",
+        about: "How far the left forearm's HUD is turned on its face (degrees to the left).",
+        default: 90.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.wrist_turn_left,
+    },
+    Key {
+        name: "wrist_roll_right",
+        about: "How far round your right forearm its HUD sits from the top (degrees, clockwise as you look down your arm).",
+        default: 0.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.wrist_roll_right,
+    },
+    Key {
+        name: "wrist_turn_right",
+        about: "How far the right forearm's HUD is turned on its face (degrees to the left).",
+        default: 0.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.wrist_turn_right,
+    },
+    Key {
+        name: "portraits_shown",
+        about: "How long the party's portraits show on your right forearm when you take another character (seconds; 0 = always shown).",
+        default: 3.0,
+        range: (0.0, 60.0),
+        field: |s| &mut s.portraits_shown,
     },
 ];
 
