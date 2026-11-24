@@ -164,6 +164,12 @@ impl Control {
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct VrBindings(pub [Option<GamepadButton>; Control::COUNT]);
 
+/// Pad buttons the game holds down itself, besides what the controls
+/// bound to them press (a tap of a control played as a pad button for a
+/// moment: the menu button's).
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct PadHeld(pub Vec<GamepadButton>);
+
 impl Default for VrBindings {
     fn default() -> Self {
         let mut pad = [None; Control::COUNT];
@@ -342,6 +348,7 @@ impl Plugin for ControlsPlugin {
             .init_resource::<PointerClaim>()
             .init_resource::<VrTriggers>()
             .init_resource::<VrBindings>()
+            .init_resource::<PadHeld>()
             .init_resource::<VrControls>()
             .init_resource::<Snap>()
             .init_resource::<SnapHold>()
@@ -523,7 +530,7 @@ fn read(
     pad: Option<Res<VirtualPad>>,
     hold: Res<SnapHold>,
     claim: Res<PointerClaim>,
-    bindings: Res<VrBindings>,
+    (bindings, held): (Res<VrBindings>, Res<PadHeld>),
     mut controls: ResMut<VrControls>,
     mut triggers: ResMut<VrTriggers>,
     mut sticks: ResMut<VrSticks>,
@@ -573,7 +580,12 @@ fn read(
     if claim.0 {
         values[Control::RightTrigger.index()] = 0.0;
     }
-    let now = pad_buttons(&bindings, &values);
+    let mut now = pad_buttons(&bindings, &values);
+    for (n, button) in PAD_BUTTONS.iter().enumerate() {
+        if held.0.contains(button) {
+            now[n] = 1.0;
+        }
+    }
     for (n, (button, value)) in PAD_BUTTONS.iter().zip(now).enumerate() {
         if sent.buttons[n] != value {
             raw.write(RawGamepadButtonChangedEvent::new(pad.0, *button, value).into());

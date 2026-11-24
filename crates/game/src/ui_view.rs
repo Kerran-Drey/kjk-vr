@@ -328,6 +328,55 @@ impl Ui {
         ])
     }
 
+    /// Where KOTOR's HUD draws the minimap, the action bar and the
+    /// portraits in a window of `window` pixels, each as shares of the
+    /// window (left, top, right, bottom), while the HUD shows and its layout
+    /// reads (for the VR fork's wrists). Each is the extent of its
+    /// controls: the minimap's border and view; the action slots, their
+    /// icons and backing (not the action's words); the portraits, their
+    /// backs and bars, and the companions' buttons.
+    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 3]> {
+        self.vm.hud.as_ref()?;
+        let (gui, ..) = hud_gui(self, window)?;
+        let (width, height) = gui.frame();
+        let (scale, [x, y]) = fit(window, (width as f32, height as f32));
+        let share = |at: i32, offset: f32, side: f32| (offset + at as f32 * scale) / side.max(1.0);
+        let extent = |wanted: &dyn Fn(&str) -> bool| {
+            let extents: Vec<_> = (gui.controls.iter())
+                .filter(|control| wanted(&control.tag))
+                .map(|control| control.extent)
+                .filter(|e| e.width > 0 && e.height > 0)
+                .collect();
+            let left = extents.iter().map(|e| e.left).min()?;
+            let top = extents.iter().map(|e| e.top).min()?;
+            let right = extents.iter().map(|e| e.left + e.width).max()?;
+            let bottom = extents.iter().map(|e| e.top + e.height).max()?;
+            Some([
+                share(left, x, window.0),
+                share(top, y, window.1),
+                share(right, x, window.0),
+                share(bottom, y, window.1),
+            ])
+        };
+        let numbered = |tag: &str, prefix: &str| {
+            tag.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        let map = extent(&|tag| tag.starts_with("LBL_MAPBORDER") || tag.starts_with("LBL_MAPVIEW"));
+        let bar = extent(&|tag| {
+            (tag.starts_with("BTN_ACTION") || tag.starts_with("LBL_ACTION"))
+                && !tag.starts_with("LBL_ACTIONDESC")
+                && !tag.starts_with("BTN_ACTIONUP")
+                && !tag.starts_with("BTN_ACTIONDOWN")
+        });
+        let portraits = extent(&|tag| {
+            ["LBL_CHAR", "LBL_BACK", "PB_VIT", "PB_FORCE", "BTN_CHAR"]
+                .iter()
+                .any(|prefix| numbered(tag, prefix))
+        });
+        Some([map, bar, portraits])
+    }
+
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's
     /// physical pixels (`ui::draw::Sizing::at`), for a layer drawn `scale`
     /// window pixels to each of its own pixels in a window of `window`

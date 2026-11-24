@@ -136,12 +136,17 @@ impl Plugin for VrViewPlugin {
     }
 }
 
-/// The pad buttons the controllers play: in play only the menu button
-/// (Start), the scheme pressing the game's actions itself (`scheme`);
-/// while a menu or a conversation has the pointer, A selects (South) and B
-/// goes back (East) too.
+/// The pad buttons the controllers play: in play none, the scheme
+/// pressing the game's actions itself (`scheme`) and the pad's Start on a
+/// tap of the menu button; while a menu or a conversation has the pointer,
+/// the menu button is Start, A selects (South) and B goes back (East).
 fn layered(pointing: bool) -> vr::VrBindings {
     let mut pad = vr::VrBindings::default();
+    // In play the menu button is the scheme's (a tap the menu, a long
+    // press the view: `scheme::Out::menu`).
+    if !pointing {
+        pad.0[vr::Control::Menu.index()] = None;
+    }
     if pointing {
         pad.0[vr::Control::A.index()] = Some(GamepadButton::South);
         pad.0[vr::Control::B.index()] = Some(GamepadButton::East);
@@ -201,6 +206,7 @@ fn play_scheme(
     mut actions: ResMut<Actions>,
     mut shown: ResMut<crate::pad::ShownAs>,
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
+    (mut pad_held, mut start_left): (ResMut<vr::PadHeld>, Local<f32>),
 ) {
     let dt = time.delta_secs();
     // No game yet (the main menu): no bar.
@@ -230,6 +236,16 @@ fn play_scheme(
         actions.set_pressed(*action);
     }
     actions.cycle += out.cycle;
+    // A menu tap: the pad's Start held a moment, so the game sees it.
+    if out.menu {
+        *start_left = scheme::PULSE_S;
+    }
+    let start = *start_left > 0.0;
+    *start_left -= dt;
+    let wanted: &[GamepadButton] = if start { &[GamepadButton::Start] } else { &[] };
+    if pad_held.0 != wanted {
+        pad_held.0 = wanted.to_vec();
+    }
     if out.stick_taken {
         hold.0 = true;
     }
@@ -283,6 +299,7 @@ fn hud_pieces(
     images: &[Handle<Image>],
     settings: &VrSettings,
     bubble: Option<Rect>,
+    holes: &[Rect],
 ) -> Vec<vr::Piece> {
     let (edge, shift, scale) = (settings.hud_edge, settings.hud_shift, settings.hud_scale);
     let columns = [
@@ -294,10 +311,13 @@ fn hud_pieces(
     let mut pieces: Vec<vr::Piece> = images
         .iter()
         .flat_map(|image| {
-            // The bubble is the screens' image's: its columns leave it out.
-            let hole = bubble.filter(|_| Some(image) == screens);
+            // The bubble is the screens' image's: its columns leave it out;
+            // what hangs elsewhere (`holes`) both images leave out.
+            let cut: Vec<Rect> = (holes.iter().copied())
+                .chain(bubble.filter(|_| Some(image) == screens))
+                .collect();
             columns.iter().flat_map(move |(column, shift)| {
-                without(*column, hole)
+                without_all(*column, &cut)
                     .into_iter()
                     .map(move |part| column_piece(image, *column, *shift, scale, part))
             })
@@ -327,6 +347,103 @@ fn column_piece(
         size: part.size() * scale,
         ..whole
     }
+}
+
+/// `whole` without each of `holes`.
+fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
+    holes.iter().fold(vec![whole], |parts, hole| {
+        parts
+            .into_iter()
+            .flat_map(|part| without(part, Some(*hole)))
+            .filter(|part| part.width() > 0.0 && part.height() > 0.0)
+            .collect()
+    })
+}
+
+/// How much is kept round each part hung on a forearm (share of the view).
+const WRIST_MARGIN: f32 = 0.004;
+
+/// The middle of the view a crosshair is drawn in: `size` of its height
+/// tall, as wide (a square) in a view `aspect` wide to its height.
+fn crosshair_rect(aspect: f32, size: f32) -> Rect {
+    Rect::from_center_size(Vec2::splat(0.5), Vec2::new(size / aspect.max(0.01), size))
+}
+
+/// Where the mounts hang under the aim poses (`vr::Mount::HUNG`): each
+/// forearm's `wrist_back` behind its controller and `wrist_up` above it,
+/// facing up and tipped `wrist_tilt` towards the player (its top towards
+/// the hand); the crosshair `crosshair_distance` along the right hand's
+/// aim, facing back.
+fn mounts(settings: &VrSettings) -> [Transform; 3] {
+    let wrist = Transform::from_xyz(0.0, settings.wrist_up, settings.wrist_back).with_rotation(
+        Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians()),
+    );
+    [
+        wrist,
+        wrist,
+        Transform::from_xyz(0.0, 0.0, -settings.crosshair_distance),
+    ]
+}
+
+/// The HUD's parts hung from the controllers: on the left forearm the
+/// action bar `wrist_width` across with the minimap above it (towards the
+/// hand) at six tenths of that; on the right forearm the portraits
+/// `wrist_width` across; along the right hand's aim the crosshair, as
+/// large to the eye as on the panel. Each from both images.
+fn hung_pieces(
+    images: &[Handle<Image>],
+    [map, bar, portraits]: [Option<Rect>; 3],
+    crosshair: Option<Rect>,
+    aspect: f32,
+    settings: &VrSettings,
+) -> Vec<vr::Piece> {
+    use vr::Mount;
+    // A part `width` metres across, its shape kept.
+    let sized = |uv: Rect, width: f32| {
+        let shape = Vec2::new(uv.width() * aspect, uv.height());
+        shape * (width / shape.x.max(1e-4))
+    };
+    let width = settings.wrist_width;
+    let mut placed: Vec<(Rect, Mount, Vec2, Vec2)> = Vec::new();
+    let bar_tall = bar.map_or(0.0, |bar| {
+        let size = sized(bar, width);
+        placed.push((bar, Mount::LeftWrist, Vec2::ZERO, size));
+        size.y
+    });
+    if let Some(map) = map {
+        let size = sized(map, width * 0.6);
+        let up = if bar.is_some() {
+            bar_tall / 2.0 + 0.01 + size.y / 2.0
+        } else {
+            0.0
+        };
+        placed.push((map, Mount::LeftWrist, Vec2::new(0.0, up), size));
+    }
+    if let Some(portraits) = portraits {
+        placed.push((
+            portraits,
+            Mount::RightWrist,
+            Vec2::ZERO,
+            sized(portraits, width),
+        ));
+    }
+    if let Some(crosshair) = crosshair {
+        // As tall to the eye as on the panel (`panel_width` across at
+        // `panel_distance`, the middle column `hud_scale` times as large).
+        let panel_tall = settings.panel_width / aspect.max(0.01);
+        let tall =
+            crosshair.height() * panel_tall * settings.hud_scale * settings.crosshair_distance
+                / settings.panel_distance.max(0.1);
+        placed.push((crosshair, Mount::RightAim, Vec2::ZERO, Vec2::splat(tall)));
+    }
+    images
+        .iter()
+        .flat_map(|image| {
+            placed.iter().map(|(uv, mount, at, size)| {
+                vr::Piece::part(image.clone(), *uv, Vec2::ZERO).hung(*mount, *at, *size)
+            })
+        })
+        .collect()
 }
 
 /// `whole` without `hole`: up to four parts (above, below, left and right
@@ -419,6 +536,7 @@ fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> V
                 at: *at,
                 size: *size,
                 alpha,
+                mount: vr::Mount::Panel,
             })
         })
         .collect()
@@ -545,8 +663,30 @@ fn feed_panel(
     } else if let Some(placed) = &talk {
         talk_pieces(&images, placed, &settings)
     } else {
-        hud_pieces(&images, &settings, bubble)
+        let aspect = size.x as f32 / size.y.max(1) as f32;
+        // The minimap, the bar and the portraits to the forearms, the
+        // crosshair along the right hand: cut out of the panel's HUD.
+        let parts = (settings.wrist_hud > 0.5)
+            .then(|| window.and_then(|window| ui_state.as_deref_mut()?.hud_parts(window)))
+            .flatten()
+            .map(|parts| {
+                parts.map(|part| {
+                    part.map(|[left, top, right, bottom]| {
+                        Rect::new(left, top, right, bottom)
+                            .inflate(WRIST_MARGIN)
+                            .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+                    })
+                })
+            })
+            .unwrap_or([None; 3]);
+        let crosshair = (settings.crosshair_distance > 0.0)
+            .then(|| crosshair_rect(aspect, settings.crosshair_size));
+        let holes: Vec<Rect> = parts.iter().flatten().copied().chain(crosshair).collect();
+        let mut pieces = hud_pieces(&images, &settings, bubble, &holes);
+        pieces.extend(hung_pieces(&images, parts, crosshair, aspect, &settings));
+        pieces
     };
+    panel.mounts = mounts(&settings);
     panel.pointer_image = Some(composite.screens.clone());
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu;
@@ -717,8 +857,49 @@ mod piece_tests {
         let menu = layered(true);
         assert_eq!(menu.0[Control::A.index()], Some(GamepadButton::South));
         assert_eq!(menu.0[Control::B.index()], Some(GamepadButton::East));
-        // In play only the menu button plays the pad.
-        assert_eq!(layered(false), vr::VrBindings::default());
+        assert_eq!(menu.0[Control::Menu.index()], Some(GamepadButton::Start));
+        // In play nothing plays the pad (the menu button's tap is the
+        // scheme's).
+        assert!(layered(false).0.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_wrist_parts_and_the_crosshair_leave_the_panel_and_hang_from_the_hands() {
+        let image = Handle::<Image>::default();
+        let settings = VrSettings::default();
+        let aspect = 16.0 / 9.0;
+        let bar = Rect::new(0.02, 0.85, 0.3, 0.97);
+        let map = Rect::new(0.02, 0.02, 0.2, 0.3);
+        let portraits = Rect::new(0.75, 0.8, 0.98, 0.98);
+        let crosshair = crosshair_rect(aspect, settings.crosshair_size);
+        let parts = [Some(map), Some(bar), Some(portraits)];
+        let hung = hung_pieces(&[image.clone()], parts, Some(crosshair), aspect, &settings);
+        assert_eq!(hung.len(), 4);
+        let on = |mount| hung.iter().filter(move |piece| piece.mount == mount);
+        let bar_piece = on(vr::Mount::LeftWrist).find(|p| p.uv == bar).unwrap();
+        assert!((bar_piece.size.x - settings.wrist_width).abs() < 1e-5);
+        let map_piece = on(vr::Mount::LeftWrist).find(|p| p.uv == map).unwrap();
+        assert!(map_piece.at.y > bar_piece.at.y, "the map nearer the hand");
+        assert_eq!(on(vr::Mount::RightWrist).count(), 1);
+        assert_eq!(on(vr::Mount::RightAim).count(), 1);
+        // The panel keeps none of them.
+        let holes = [map, bar, portraits, crosshair];
+        let pieces = hud_pieces(&[image], &settings, None, &holes);
+        for piece in &pieces {
+            assert_eq!(piece.mount, vr::Mount::Panel);
+            for hole in holes {
+                assert!(
+                    piece.uv.intersect(hole).is_empty(),
+                    "{piece:?} meets {hole:?}"
+                );
+            }
+        }
+        // The crosshair far along the aim, the forearms behind the hands
+        // facing up and towards the player.
+        let [left, _, aim] = mounts(&settings);
+        assert!(aim.translation.z < -1.0);
+        let face = left.rotation * Vec3::Z;
+        assert!(face.y > 0.5 && face.z > 0.0, "{face}");
     }
 
     #[test]

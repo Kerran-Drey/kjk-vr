@@ -43,6 +43,13 @@ pub struct VrSettings {
     pub gun_pitch: f32,
     pub saber_angle: f32,
     pub swing_speed: f32,
+    pub wrist_hud: f32,
+    pub wrist_width: f32,
+    pub wrist_back: f32,
+    pub wrist_up: f32,
+    pub wrist_tilt: f32,
+    pub crosshair_distance: f32,
+    pub crosshair_size: f32,
 }
 
 impl Default for VrSettings {
@@ -64,6 +71,13 @@ impl Default for VrSettings {
             gun_pitch: 0.0,
             saber_angle: 0.0,
             swing_speed: 0.0,
+            wrist_hud: 0.0,
+            wrist_width: 0.0,
+            wrist_back: 0.0,
+            wrist_up: 0.0,
+            wrist_tilt: 0.0,
+            crosshair_distance: 0.0,
+            crosshair_size: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -81,7 +95,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 16] = [
+const KEYS: [Key; 23] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -193,6 +207,55 @@ const KEYS: [Key; 16] = [
         default: 2.0,
         range: (0.0, 10.0),
         field: |s| &mut s.swing_speed,
+    },
+    Key {
+        name: "wrist_hud",
+        about: "In play the minimap and the action bar sit on your left forearm and the party's portraits on your right (1 = on, 0 = off: all of the HUD on the panel).",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.wrist_hud,
+    },
+    Key {
+        name: "wrist_width",
+        about: "How wide the action bar and the portraits are on your forearms (metres).",
+        default: 0.12,
+        range: (0.03, 0.5),
+        field: |s| &mut s.wrist_width,
+    },
+    Key {
+        name: "wrist_back",
+        about: "How far back from the controller, towards your elbow, the forearm HUD sits (metres).",
+        default: 0.12,
+        range: (-0.3, 0.5),
+        field: |s| &mut s.wrist_back,
+    },
+    Key {
+        name: "wrist_up",
+        about: "How far above the controller's middle the forearm HUD sits (metres; negative is below).",
+        default: 0.03,
+        range: (-0.3, 0.3),
+        field: |s| &mut s.wrist_up,
+    },
+    Key {
+        name: "wrist_tilt",
+        about: "How far the forearm HUD tips its face from straight up towards you (degrees: 0 = facing up, 90 = facing back along your arm).",
+        default: 40.0,
+        range: (-90.0, 180.0),
+        field: |s| &mut s.wrist_tilt,
+    },
+    Key {
+        name: "crosshair_distance",
+        about: "In play the crosshair floats this far along where your right hand points (metres; 0 = it stays in the middle of the view).",
+        default: 3.0,
+        range: (0.0, 20.0),
+        field: |s| &mut s.crosshair_distance,
+    },
+    Key {
+        name: "crosshair_size",
+        about: "How much of the middle of the view goes with the crosshair to your right hand (share of the view's height): large enough to hold a blaster's spread circle.",
+        default: 0.1,
+        range: (0.01, 0.5),
+        field: |s| &mut s.crosshair_size,
     },
 ];
 

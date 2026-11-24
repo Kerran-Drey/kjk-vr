@@ -17,6 +17,10 @@
 //! The panel draws over the world whatever stands between it and the head
 //! (`OnTop`): a character in a conversation's shot, a wall close by.
 //!
+//! A piece may hang from a controller instead (`Piece::mount`): a wrist
+//! or the right hand's aim, placed there as the game asks
+//! (`VrPanel::mounts`), drawn over the world too.
+//!
 //! The images' values are taken as they are (the game's flat images hold
 //! encoded values, premultiplied by their alpha, for an encoded target).
 
@@ -32,7 +36,35 @@ use bevy::render::render_resource::{
 };
 use bevy_mod_xr::session::XrTrackingRoot;
 
-use crate::{XrCamera, wrapped, yaw_of};
+use crate::{LeftAim, RightAim, XrCamera, wrapped, yaw_of};
+
+/// Where a piece hangs: on the panel, or from a controller's aim pose
+/// (`VrPanel::mounts` places each there; a mounted piece's `at` and `size`
+/// are in metres in that place, its face towards +Z).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Mount {
+    #[default]
+    Panel,
+    /// The left forearm, from the left controller's aim pose.
+    LeftWrist,
+    /// The right forearm, from the right controller's aim pose.
+    RightWrist,
+    /// Along the right hand's aim (a crosshair).
+    RightAim,
+}
+
+impl Mount {
+    /// The mounts off the panel, in `VrPanel::mounts`' order.
+    pub const HUNG: [Mount; 3] = [Mount::LeftWrist, Mount::RightWrist, Mount::RightAim];
+
+    fn hung(self) -> Option<usize> {
+        Mount::HUNG.iter().position(|mount| *mount == self)
+    }
+}
+
+/// A mount's place under its controller's aim pose (`Mount::HUNG`).
+#[derive(Component)]
+struct MountAnchor(usize);
 
 /// The render layer the panel is drawn on: give it to the eyes
 /// (`XrCamera`), and to no other camera.
@@ -98,6 +130,8 @@ pub struct Piece {
     /// one half its black lets half the world through, its words stay as
     /// bright).
     pub alpha: f32,
+    /// Where it hangs (the panel unless the game hangs it elsewhere).
+    pub mount: Mount,
 }
 
 impl Piece {
@@ -108,6 +142,7 @@ impl Piece {
             at: Vec2::ZERO,
             size: Vec2::ONE,
             alpha: 1.0,
+            mount: Mount::Panel,
         }
     }
 
@@ -124,6 +159,17 @@ impl Piece {
         Piece { alpha, ..self }
     }
 
+    /// This piece hung from `mount`, its middle at `at` and `size` across
+    /// and up there (metres).
+    pub fn hung(self, mount: Mount, at: Vec2, size: Vec2) -> Piece {
+        Piece {
+            mount,
+            at,
+            size,
+            ..self
+        }
+    }
+
     /// The part `uv` of `image`, where it stands on the panel moved by
     /// `shift` (in the panel's measure).
     pub fn part(image: Handle<Image>, uv: Rect, shift: Vec2) -> Piece {
@@ -134,6 +180,7 @@ impl Piece {
             at: Vec2::new(middle.x - 0.5, 0.5 - middle.y) + shift,
             size: uv.size(),
             alpha: 1.0,
+            mount: Mount::Panel,
         }
     }
 }
@@ -151,6 +198,9 @@ pub struct VrPanel {
     pub aspect: f32,
     pub focus: bool,
     pub shown: bool,
+    /// Where each mount off the panel hangs under its controller's aim pose
+    /// (`Mount::HUNG`'s order).
+    pub mounts: [Transform; 3],
 }
 
 /// Where the right controller's ray meets the panel: the point in the
@@ -267,7 +317,7 @@ impl Plugin for PanelPlugin {
             .add_plugins(MaterialPlugin::<PanelMaterial>::default())
             .add_systems(
                 PostUpdate,
-                (make, rebind, place)
+                (anchor, make, rebind, place, place_mounts)
                     .chain()
                     .before(TransformSystems::Propagate)
                     .before(crate::FollowAnchor),
@@ -277,10 +327,63 @@ impl Plugin for PanelPlugin {
 }
 
 /// The quads for the panel's images, made (or remade) when they change.
+/// The mounts' places under the aim poses, made once those are there.
+fn anchor(
+    mut commands: Commands,
+    anchors: Query<&MountAnchor>,
+    left: Query<Entity, With<LeftAim>>,
+    right: Query<Entity, With<RightAim>>,
+) {
+    if anchors.iter().count() == Mount::HUNG.len() {
+        return;
+    }
+    let (Ok(left), Ok(right)) = (left.single(), right.single()) else {
+        return;
+    };
+    for (n, mount) in Mount::HUNG.into_iter().enumerate() {
+        if anchors.iter().any(|anchor| anchor.0 == n) {
+            continue;
+        }
+        let aim = if mount == Mount::LeftWrist {
+            left
+        } else {
+            right
+        };
+        commands.spawn((
+            MountAnchor(n),
+            Transform::default(),
+            Visibility::Hidden,
+            ChildOf(aim),
+        ));
+    }
+}
+
+/// The mounts placed as the game asks, shown while the panel is.
+fn place_mounts(
+    wanted: Res<VrPanel>,
+    mut anchors: Query<(&MountAnchor, &mut Transform, &mut Visibility)>,
+) {
+    for (anchor, mut place, mut visibility) in &mut anchors {
+        let at = wanted.mounts[anchor.0];
+        if *place != at {
+            *place = at;
+        }
+        let shown = if wanted.shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != shown {
+            *visibility = shown;
+        }
+    }
+}
+
 fn make(
     mut commands: Commands,
     wanted: Res<VrPanel>,
     roots: Query<Entity, With<XrTrackingRoot>>,
+    anchors: Query<(Entity, &MountAnchor)>,
     mut panels: Query<(Entity, &mut Panel)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<PanelMaterial>>,
@@ -292,13 +395,21 @@ fn make(
     };
     // The same images in the same order: the pieces moved or cut anew in
     // place.
+    // A mounted piece waits on the panel for its anchor: built again once
+    // the anchors are there.
+    let anchored = anchors.iter().count() == Mount::HUNG.len()
+        || wanted
+            .pieces
+            .iter()
+            .all(|piece| piece.mount == Mount::Panel);
     if let Some((_, current)) = &panel
+        && anchored
         && current.quads.len() == wanted.pieces.len()
         && current
             .quads
             .iter()
             .zip(&wanted.pieces)
-            .all(|(quad, piece)| quad.piece.image == piece.image)
+            .all(|(quad, piece)| quad.piece.image == piece.image && quad.piece.mount == piece.mount)
     {
         let changed: Vec<(usize, Piece)> = current
             .quads
@@ -360,6 +471,14 @@ fn make(
             ChildOf(entity),
         ))
         .id();
+    // A mounted piece's anchor (none yet: on the panel meanwhile).
+    let hung_from = |mount: Mount| {
+        let n = mount.hung()?;
+        anchors
+            .iter()
+            .find(|(_, anchor)| anchor.0 == n)
+            .map(|(at, _)| at)
+    };
     let quads = wanted
         .pieces
         .iter()
@@ -384,7 +503,7 @@ fn make(
                     },
                     piece_place(piece, i),
                     RenderLayers::layer(PANEL_LAYER),
-                    ChildOf(entity),
+                    ChildOf(hung_from(piece.mount).unwrap_or(entity)),
                 ))
                 .id();
             Quad {
@@ -425,7 +544,8 @@ fn point(
         panel
             .quads
             .iter()
-            .filter(|quad| quad.piece.image == *image)
+            // Not the crosshair on the ray itself.
+            .filter(|quad| quad.piece.image == *image && quad.piece.mount != Mount::RightAim)
             .filter_map(|quad| {
                 let (hit, distance) = meets(quads.get(quad.entity).ok()?, from, toward)?;
                 let uv = quad.piece.uv;

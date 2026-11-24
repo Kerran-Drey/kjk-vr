@@ -16,15 +16,17 @@
 //!   steps it. A tap of A uses the right slot; right grip + A steps it.
 //!   The HUD's bar shows the two by their buttons ("LT", "A";
 //!   `pad::ShownAs`).
-//! - **B is the feat attack**: a tap fires the active one (R: the saber
-//!   throw with a lightsaber), a long press (0.5 s) picks the next (T).
-//! - **Taps on release** where a button does more: B, the stick clicks
-//!   (long: solo mode, holster), A (a double tap within `DOUBLE_S` switches
-//!   the party leader, so a single tap waits that long to use the slot).
+//! - **B is the feat attack**, at once: held as long as B is (R: a Power
+//!   Blast charges and a Sniper Shot steadies until let go; the saber
+//!   throw with a lightsaber). Right grip + B picks the next one (T).
+//! - **Taps on release** where a button does more: the menu button (long:
+//!   first person, F1), the stick clicks (long: solo mode, holster), A (a
+//!   double tap within `DOUBLE_S` switches the party leader, so a single
+//!   tap waits that long to use the slot).
 //! - X uses the target. Right trigger attacks. Y alone does nothing. Right
 //!   stick up jumps, held down crouches; left stick click: stealth, right
-//!   stick click: saber style. A and B together are the first-person key
-//!   (F1). The menu button opens the menu (the pad's Start).
+//!   stick click: saber style. A menu tap opens the menu (the pad's Start,
+//!   `Out::menu`); in a menu the button is the pad's Start at once.
 //!
 //! While a menu or a conversation has the pointer nothing of this plays:
 //! A selects, B goes back, the right trigger clicks (`vr_view::layered`).
@@ -41,7 +43,7 @@ pub(super) const LONG_S: f32 = 0.5;
 /// (seconds).
 pub(super) const DOUBLE_S: f32 = 0.35;
 /// How long a tap holds its action (seconds), so that a sim tick sees it.
-const PULSE_S: f32 = 0.12;
+pub(super) const PULSE_S: f32 = 0.12;
 /// A trigger is pulled past this far, and let go within the second.
 const TRIGGER_ON: f32 = 0.6;
 const TRIGGER_OFF: f32 = 0.4;
@@ -114,12 +116,12 @@ impl Press {
 
 /// The buttons with taps on release, in `Scheme::presses`.
 const A: usize = 0;
-const B: usize = 1;
+const MENU: usize = 1;
 const LEFT_CLICK: usize = 2;
 const RIGHT_CLICK: usize = 3;
 const PRESSES: [Control; 4] = [
     Control::A,
-    Control::B,
+    Control::Menu,
     Control::LeftStickClick,
     Control::RightStickClick,
 ];
@@ -144,6 +146,9 @@ pub(super) struct Out {
     pub cycle: i8,
     /// The right stick belongs to the right grip's layer (no snap turn).
     pub stick_taken: bool,
+    /// The menu button tapped: the pad's Start to press a moment (the
+    /// game's menu).
+    pub menu: bool,
 }
 
 /// The scheme's state between frames.
@@ -160,6 +165,9 @@ pub(super) struct Scheme {
     /// The left trigger casting the left slot (held since it was pulled
     /// without the left grip).
     casting: bool,
+    /// B holding the feat attack (held since it was pressed without the
+    /// right grip).
+    feating: bool,
     /// Taps holding their action a moment: each with its time left and
     /// whether it was pressed yet.
     pulses: Vec<(Action, f32, bool)>,
@@ -188,6 +196,7 @@ impl Scheme {
             self.flicks = [false; 4];
             self.a_waits = None;
             self.casting = false;
+            self.feating = false;
             self.pulses.clear();
             return out;
         }
@@ -272,23 +281,32 @@ impl Scheme {
             .zip(PRESSES)
             .map(|(press, control)| press.step(held(control), dt))
             .collect();
-        // A and B together: the first-person key; neither taps then.
-        if (pressed(Control::A) && held(Control::B)) || (pressed(Control::B) && held(Control::A)) {
-            out.pressed.push(Action::View);
-            self.presses[A].spent = true;
-            self.presses[B].spent = true;
-            self.a_waits = None;
+        // The menu button: a tap the game's menu, a long press the
+        // first-person key.
+        match edges[MENU] {
+            Edge::Tap => out.menu = true,
+            Edge::Long => taps.push(Action::View),
+            Edge::Nothing => {}
         }
         // Right grip + A steps the right slot; A does nothing else then.
-        if pressed(Control::A) && right_grip && !held(Control::B) {
+        if pressed(Control::A) && right_grip {
             self.slots[1] = next_slot(&context.kinds, self.slots[1], SlotKind::Other);
             self.presses[A].spent = true;
         }
-        // B: the feat attack (R), a long press the next one (T).
-        match edges[B] {
-            Edge::Tap if !self.presses[B].spent => taps.push(Action::DuelAltAttack),
-            Edge::Long => taps.push(Action::NextFeat),
-            _ => {}
+        // B: the feat attack (R) at once, held as long as B is (a Power
+        // Blast charges, a Sniper Shot steadies, and leaves when let go);
+        // right grip + B the next feat attack (T).
+        if pressed(Control::B) {
+            if right_grip {
+                out.pressed.push(Action::NextFeat);
+            } else {
+                self.feating = true;
+                taps.push(Action::DuelAltAttack);
+            }
+        }
+        self.feating &= held(Control::B);
+        if self.feating {
+            out.held.push(Action::DuelAltAttack);
         }
         // A: a tap waits for a second one; two switch the leader, one uses
         // the right slot.
@@ -465,18 +483,30 @@ mod tests {
     }
 
     #[test]
-    fn b_fires_the_feat_and_a_long_press_picks_the_next() {
+    fn b_fires_the_feat_at_once_held_while_held_and_the_right_grip_picks_the_next() {
         let mut scheme = Scheme::default();
-        let frames = run(&mut scheme, &context(), &[&[Control::B], &[], &[]]);
-        assert!(
-            !pressed_any(&frames[..1], Action::DuelAltAttack),
-            "on release"
+        let b: &[Control] = &[Control::B];
+        let frames = run(
+            &mut scheme,
+            &context(),
+            &[b, b, b, b, b, b, &[], &[], &[], &[]],
         );
-        assert!(pressed_any(&frames, Action::DuelAltAttack));
+        assert!(pressed_any(&frames[..1], Action::DuelAltAttack), "at once");
+        assert!(
+            held_at(&frames, 5, Action::DuelAltAttack),
+            "held while held"
+        );
+        assert!(!held_at(&frames, 9, Action::DuelAltAttack), "let go with B");
         assert!(!pressed_any(&frames, Action::Attack));
-        let mut long = vec![&[Control::B][..]; 12];
-        long.push(&[]);
-        let frames = run(&mut scheme, &context(), &long);
+        let frames = run(
+            &mut scheme,
+            &context(),
+            &[
+                &[Control::RightGrip],
+                &[Control::RightGrip, Control::B],
+                &[],
+            ],
+        );
         assert!(pressed_any(&frames, Action::NextFeat));
         assert!(!pressed_any(&frames, Action::DuelAltAttack));
     }
@@ -526,27 +556,24 @@ mod tests {
     }
 
     #[test]
-    fn a_and_b_together_switch_the_view_and_neither_taps() {
+    fn the_menu_button_opens_the_menu_on_a_tap_and_switches_the_view_on_a_long_press() {
         let mut scheme = Scheme::default();
-        let frames = run(
-            &mut scheme,
-            &context(),
-            &[
-                &[Control::A],
-                &[Control::A, Control::B],
-                &[Control::A],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-            ],
-        );
-        assert!(pressed_any(&frames, Action::View));
-        assert!(!pressed_any(&frames, BAR[1]), "{frames:?}");
-        assert!(!pressed_any(&frames, Action::Use));
+        let menu: &[Control] = &[Control::Menu];
+        let mut controls = VrControls::default();
+        let mut step = |held: &[Control]| {
+            let mut values = [0.0; Control::COUNT];
+            for control in held {
+                values[control.index()] = 1.0;
+            }
+            controls.read(values);
+            scheme.step(&controls, &context(), 0.05)
+        };
+        assert!(!step(menu).menu, "on release");
+        assert!(step(&[]).menu);
+        let mut outs: Vec<Out> = (0..12).map(|_| step(menu)).collect();
+        outs.push(step(&[]));
+        assert!(outs.iter().any(|out| out.pressed.contains(&Action::View)));
+        assert!(outs.iter().all(|out| !out.menu));
     }
 
     #[test]
