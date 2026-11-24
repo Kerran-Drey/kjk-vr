@@ -255,6 +255,10 @@ fn draw(
     cameras: Query<(&GlobalTransform, &Projection, &Camera), SceneCamera>,
     mut stores: SprayStores,
     (mut lights, mut facts): (ResMut<ForceLights>, ResMut<DumpFacts>),
+    (seat, camera_aim): (
+        Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::CameraAim>>,
+    ),
 ) {
     let Some(mut drawn) = drawn else { return };
     let mut lit = Vec::new();
@@ -278,6 +282,10 @@ fn draw(
     if let Some((own, shift)) = &own {
         casters.push((own, now + *shift as f32));
     }
+    // The own character's tracked hands (VR: `Command::left_hand`,
+    // `Command::hand`), which its powers leave from as the sim casts them.
+    let me = crate::cast::me(current, seat.map_or(sim::Seat(0), |seat| seat.0));
+    let tracked = camera_aim.map_or([None; 2], |aim| [aim.1[1], aim.1[0]]);
     let level = &swap.level;
     // The doors as they stand, found only when a bolt is traced.
     let doors = std::cell::OnceCell::new();
@@ -330,12 +338,20 @@ fn draw(
             sim::combat::Location::HandRight,
         ];
         let hands = &hands[..if both { 2 } else { 1 }];
-        let (forward, ..) = sim::math::angle_vectors(ps.view);
-        let axis = fx::axis(Vec3::from_array(forward));
         let effect = &drawn.lightning[usize::from(channel.level > 2)];
         let from = channel.from as f32;
         for (side, &location) in hands.iter().enumerate() {
-            let hand = spot(location);
+            // A tracked hand: from it, along where it points.
+            let held = tracked[side].filter(|_| Some(entity.id) == me);
+            let (hand, view) = match held {
+                Some(aim) => (
+                    Vec3::from_array(aim.point(sim::combat::mind::crosshair(&ps))),
+                    aim.view(),
+                ),
+                None => (spot(location), ps.view),
+            };
+            let (forward, ..) = sim::math::angle_vectors(view);
+            let axis = fx::axis(Vec3::from_array(forward));
             let mut bolts = Bolts::default();
             for start in frames(from.max(t - LIGHTNING_BACK_MS), t) {
                 let seed = (entity.id.0 as i32) ^ (start / FRAME_MS) as i32;

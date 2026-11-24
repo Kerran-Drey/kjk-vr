@@ -200,7 +200,7 @@ fn play_scheme(
     ),
     time: Res<Time>,
     (heads, right_aims): (
-        Query<&Transform, With<vr::XrCamera>>,
+        Query<&Transform, (With<vr::XrCamera>, Without<VrHudCamera>)>,
         Query<(&Transform, &vr::Tracked), With<vr::RightAim>>,
     ),
     mut hold: ResMut<vr::SnapHold>,
@@ -640,8 +640,8 @@ fn feed_panel(
         Local<f32>,
     ),
     (heads, left_aims): (
-        Query<&Transform, With<vr::XrCamera>>,
-        Query<(&Transform, &vr::Tracked), With<vr::LeftAim>>,
+        Query<&Transform, (With<vr::XrCamera>, Without<VrHudCamera>)>,
+        Query<(&Transform, &vr::Tracked), (With<vr::LeftAim>, Without<VrHudCamera>)>,
     ),
 ) {
     let dt = time.delta_secs();
@@ -1037,6 +1037,29 @@ mod piece_tests {
         // Unturned, the bars' top runs towards the hand.
         let up = bars_at.rotation * Vec3::Y;
         assert!(up.z < -0.5, "{up}");
+    }
+
+    /// Every VR system's parameters can be taken together (a clash, as two
+    /// queries of `Transform` one of them writes, stops the app at start).
+    #[test]
+    fn the_systems_parameters_do_not_clash() {
+        fn check<M>(system: impl IntoSystem<(), (), M>) {
+            let mut world = World::new();
+            let mut system = IntoSystem::into_system(system);
+            system.initialize(&mut world);
+        }
+        check(layer_buttons);
+        check(into_actions);
+        check(play_scheme);
+        check(dress_eyes);
+        check(feed_panel);
+        check(bubbles_in_place);
+        check(talk_in_a_column);
+        check(point_and_click);
+        check(free_cursor);
+        check(anchor_to_camera);
+        check(hands::hold);
+        check(hands::open_hand);
     }
 
     #[test]
