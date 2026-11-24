@@ -9,21 +9,22 @@
 //!   up and down choose the target's action, left and right the right and
 //!   left hand's weapon. Right grip + Y switches the weapon sets.
 //! - **Two active action-bar slots, one per hand** (`Scheme::slots`): the
-//!   left one holds only Force powers, the right one anything else
-//!   (items, mines, feats, stealth). Y casts the left slot's power, held
-//!   as long as Y is (from the left hand when it is empty: `hands`,
-//!   `sim::Command::left_hand`); left grip + Y steps it. A tap of B uses
-//!   the right slot; right grip + B steps it. The HUD's bar shows the two
-//!   by their buttons ("Y", "B"; `pad::ShownAs`).
-//! - **Taps on release** where a button does more: B (a long press, 0.5 s:
-//!   the next feat attack), the stick clicks (long: solo mode, holster),
-//!   A (a double tap within `DOUBLE_S` switches the party leader, so a
-//!   single tap waits that long to use the target).
-//! - X uses the target at once. Right trigger attacks; the left trigger
-//!   alone does nothing (kept for Force gestures later). Right stick up
-//!   jumps, held down crouches; left stick click: stealth, right stick
-//!   click: saber style. A and B together are the first-person key (F1).
-//!   The menu button opens the menu (the pad's Start).
+//!   left one holds only Force powers, the right one items, mines and
+//!   stealth (feats have their own button, B). The left trigger casts the
+//!   left slot's power, held as long as the trigger is (from the left hand
+//!   when it is empty: `hands`, `sim::Command::left_hand`); left grip + Y
+//!   steps it. A tap of A uses the right slot; right grip + A steps it.
+//!   The HUD's bar shows the two by their buttons ("LT", "A";
+//!   `pad::ShownAs`).
+//! - **B is the feat attack**: a tap fires the active one (R: the saber
+//!   throw with a lightsaber), a long press (0.5 s) picks the next (T).
+//! - **Taps on release** where a button does more: B, the stick clicks
+//!   (long: solo mode, holster), A (a double tap within `DOUBLE_S` switches
+//!   the party leader, so a single tap waits that long to use the slot).
+//! - X uses the target. Right trigger attacks. Y alone does nothing. Right
+//!   stick up jumps, held down crouches; left stick click: stealth, right
+//!   stick click: saber style. A and B together are the first-person key
+//!   (F1). The menu button opens the menu (the pad's Start).
 //!
 //! While a menu or a conversation has the pointer nothing of this plays:
 //! A selects, B goes back, the right trigger clicks (`vr_view::layered`).
@@ -49,10 +50,12 @@ const FLICK_ON: f32 = 0.7;
 const FLICK_OFF: f32 = 0.3;
 
 /// What an action-bar slot holds, for the hands: a Force power (the left
-/// hand's) or anything else (the right's).
+/// hand's), a feat attack (B's, never an active slot) or anything else (the
+/// right's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SlotKind {
     Force,
+    Feat,
     Other,
 }
 
@@ -60,6 +63,7 @@ impl SlotKind {
     pub(super) fn of(content: Content) -> SlotKind {
         match content {
             Content::Power(_) => SlotKind::Force,
+            Content::Feat(_) => SlotKind::Feat,
             _ => SlotKind::Other,
         }
     }
@@ -153,8 +157,8 @@ pub(super) struct Scheme {
     pub slots: [Option<usize>; 2],
     /// A first tap of A waiting for a second: the time left to wait.
     a_waits: Option<f32>,
-    /// Y casting the left slot (held since it was pressed without the left
-    /// grip).
+    /// The left trigger casting the left slot (held since it was pulled
+    /// without the left grip).
     casting: bool,
     /// Taps holding their action a moment: each with its time left and
     /// whether it was pressed yet.
@@ -201,12 +205,26 @@ impl Scheme {
         let [left_trigger, right_trigger] = self.triggers;
         let mut taps = Vec::new();
 
-        // The triggers: with their grip the wheel; the right one attacks.
+        // The triggers: with their grip the wheel; the right one attacks,
+        // the left one casts the Force slot while pulled.
         let wheeling = (right_trigger && right_grip) || (left_trigger && left_grip);
         if wheeling {
             out.held.push(Action::Wheel);
         } else if right_trigger {
             out.held.push(Action::Attack);
+        }
+        if left_trigger && !self.casting && !left_grip && !wheeling {
+            if let Some(slot) = self.slots[0] {
+                self.casting = true;
+                // Held at least a moment, so a quick pull casts too.
+                taps.push(BAR[slot]);
+            }
+        }
+        self.casting &= left_trigger && !wheeling;
+        if self.casting
+            && let Some(slot) = self.slots[0]
+        {
+            out.held.push(BAR[slot]);
         }
 
         // The right grip's layer on the right stick (the wheel's pointer
@@ -234,24 +252,14 @@ impl Scheme {
             out.pressed.push(Action::RightHand);
         }
 
-        // Y: the Force slot, cast while held; with the left grip it steps
-        // on; with the right grip the weapon sets switch.
+        // Y: with the left grip the Force slot steps on; with the right
+        // grip the weapon sets switch.
         if pressed(Control::Y) {
             if left_grip {
                 self.slots[0] = next_slot(&context.kinds, self.slots[0], SlotKind::Force);
             } else if right_grip {
                 out.pressed.push(Action::SwitchWeapons);
-            } else if let Some(slot) = self.slots[0] {
-                self.casting = true;
-                // Held at least a moment, so a quick tap casts too.
-                taps.push(BAR[slot]);
             }
-        }
-        self.casting &= held(Control::Y);
-        if self.casting
-            && let Some(slot) = self.slots[0]
-        {
-            out.held.push(BAR[slot]);
         }
 
         // X uses the target at once.
@@ -271,22 +279,24 @@ impl Scheme {
             self.presses[B].spent = true;
             self.a_waits = None;
         }
-        // Right grip + B steps the right slot; B does nothing else then.
-        if pressed(Control::B) && right_grip && !held(Control::A) {
+        // Right grip + A steps the right slot; A does nothing else then.
+        if pressed(Control::A) && right_grip && !held(Control::B) {
             self.slots[1] = next_slot(&context.kinds, self.slots[1], SlotKind::Other);
-            self.presses[B].spent = true;
+            self.presses[A].spent = true;
         }
+        // B: the feat attack (R), a long press the next one (T).
         match edges[B] {
-            Edge::Tap if !self.presses[B].spent => taps.extend(self.slots[1].map(|at| BAR[at])),
+            Edge::Tap if !self.presses[B].spent => taps.push(Action::DuelAltAttack),
             Edge::Long => taps.push(Action::NextFeat),
             _ => {}
         }
-        // A: a tap waits for a second one; two switch the leader.
+        // A: a tap waits for a second one; two switch the leader, one uses
+        // the right slot.
         if let Some(left) = &mut self.a_waits {
             *left -= dt;
             if *left <= 0.0 {
                 self.a_waits = None;
-                taps.push(Action::Use);
+                taps.extend(self.slots[1].map(|at| BAR[at]));
             }
         }
         if edges[A] == Edge::Tap && !self.presses[A].spent {
@@ -346,8 +356,8 @@ fn next_slot(
         .find(|&at| kinds[at] == Some(kind))
 }
 
-/// The HUD's bar labels for the active slots: the left one "Y", the right
-/// one "B", the others none.
+/// The HUD's bar labels for the active slots: the left one "LT", the right
+/// one "A", the others none.
 pub(super) fn slot_labels(slots: [Option<usize>; 2]) -> crate::pad::ShownAs {
     let label = |words: &str| ui::vm::KeyLabel {
         words: words.as_bytes().to_vec(),
@@ -358,9 +368,9 @@ pub(super) fn slot_labels(slots: [Option<usize>; 2]) -> crate::pad::ShownAs {
             .enumerate()
             .map(|(at, action)| {
                 let shown = if slots[0] == Some(at) {
-                    Some(label("Y"))
+                    Some(label("LT"))
                 } else if slots[1] == Some(at) {
-                    Some(label("B"))
+                    Some(label("A"))
                 } else {
                     None
                 };
@@ -419,16 +429,23 @@ mod tests {
     }
 
     #[test]
-    fn y_casts_the_force_slot_while_held_and_steps_it_with_the_left_grip() {
+    fn the_left_trigger_casts_the_force_slot_while_pulled_and_y_steps_it() {
         let mut scheme = Scheme::default();
-        let y: &[Control] = &[Control::Y];
-        let frames = run(&mut scheme, &context(), &[y, y, y, y, y, &[], &[], &[]]);
+        let lt: &[Control] = &[Control::LeftTrigger];
+        let frames = run(
+            &mut scheme,
+            &context(),
+            &[lt, lt, lt, lt, lt, &[], &[], &[]],
+        );
         assert!(pressed_any(&frames[..1], BAR[3]));
-        assert!(held_at(&frames, 4, BAR[3]), "held while Y is");
-        assert!(!held_at(&frames, 7, BAR[3]), "let go with Y");
-        // A quick tap still holds it a moment.
-        let frames = run(&mut scheme, &context(), &[y, &[], &[]]);
+        assert!(held_at(&frames, 4, BAR[3]), "held while pulled");
+        assert!(!held_at(&frames, 7, BAR[3]), "let go with the trigger");
+        // A quick pull still holds it a moment.
+        let frames = run(&mut scheme, &context(), &[lt, &[], &[]]);
         assert!(held_at(&frames, 1, BAR[3]));
+        // Y alone does nothing.
+        let frames = run(&mut scheme, &context(), &[&[Control::Y], &[]]);
+        assert!(frames.iter().all(|(p, h)| p.is_empty() && h.is_empty()));
         // Left grip + Y: the next Force slot, no cast.
         let frames = run(
             &mut scheme,
@@ -448,52 +465,64 @@ mod tests {
     }
 
     #[test]
-    fn b_uses_the_right_slot_and_steps_it_with_the_right_grip() {
+    fn b_fires_the_feat_and_a_long_press_picks_the_next() {
         let mut scheme = Scheme::default();
         let frames = run(&mut scheme, &context(), &[&[Control::B], &[], &[]]);
-        assert!(!pressed_any(&frames[..1], BAR[1]), "on release");
-        assert!(pressed_any(&frames, BAR[1]));
-        let frames = run(
-            &mut scheme,
-            &context(),
-            &[
-                &[Control::RightGrip],
-                &[Control::RightGrip, Control::B],
-                &[Control::RightGrip],
-                &[],
-            ],
+        assert!(
+            !pressed_any(&frames[..1], Action::DuelAltAttack),
+            "on release"
         );
-        assert!(!pressed_any(&frames, BAR[1]) && !pressed_any(&frames, BAR[6]));
-        assert_eq!(scheme.slots[1], Some(6));
-        // Held long: the next feat attack, no slot.
+        assert!(pressed_any(&frames, Action::DuelAltAttack));
+        assert!(!pressed_any(&frames, Action::Attack));
         let mut long = vec![&[Control::B][..]; 12];
         long.push(&[]);
         let frames = run(&mut scheme, &context(), &long);
         assert!(pressed_any(&frames, Action::NextFeat));
-        assert!(!pressed_any(&frames, BAR[6]));
+        assert!(!pressed_any(&frames, Action::DuelAltAttack));
     }
 
     #[test]
-    fn a_taps_use_and_a_double_tap_switches_the_leader() {
+    fn a_uses_the_right_slot_steps_it_with_the_right_grip_and_twice_switches_the_leader() {
         let mut scheme = Scheme::default();
         let a: &[Control] = &[Control::A];
-        // One tap: use, once the wait for a second is over.
+        // One tap: the right slot, once the wait for a second is over.
         let frames = run(
             &mut scheme,
             &context(),
             &[a, &[], &[], &[], &[], &[], &[], &[], &[], &[]],
         );
-        assert!(!pressed_any(&frames[..2], Action::Use));
-        assert!(pressed_any(&frames, Action::Use));
+        assert!(!pressed_any(&frames[..2], BAR[1]));
+        assert!(pressed_any(&frames, BAR[1]));
         assert!(!pressed_any(&frames, Action::Leader));
-        // Two quick taps: the leader, no use.
+        // Two quick taps: the leader, no slot.
         let frames = run(
             &mut scheme,
             &context(),
             &[a, &[], a, &[], &[], &[], &[], &[], &[], &[]],
         );
         assert!(pressed_any(&frames, Action::Leader));
-        assert!(!pressed_any(&frames, Action::Use));
+        assert!(!pressed_any(&frames, BAR[1]));
+        // Right grip + A: the next slot that is not a power or a feat.
+        let mut feats = context();
+        feats.kinds[4] = Some(SlotKind::Feat);
+        let frames = run(
+            &mut scheme,
+            &feats,
+            &[
+                &[Control::RightGrip],
+                &[Control::RightGrip, Control::A],
+                &[Control::RightGrip],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+            ],
+        );
+        assert!(!pressed_any(&frames, BAR[1]) && !pressed_any(&frames, BAR[6]));
+        assert_eq!(scheme.slots[1], Some(6));
     }
 
     #[test]
@@ -521,22 +550,10 @@ mod tests {
     }
 
     #[test]
-    fn x_uses_at_once_and_the_left_trigger_alone_does_nothing() {
+    fn x_uses_the_target_at_once() {
         let mut scheme = Scheme::default();
         let frames = run(&mut scheme, &context(), &[&[Control::X]]);
         assert!(pressed_any(&frames, Action::Use));
-        let mut scheme = Scheme::default();
-        let frames = run(
-            &mut scheme,
-            &context(),
-            &[&[], &[Control::LeftTrigger], &[Control::LeftTrigger]],
-        );
-        assert!(
-            frames
-                .iter()
-                .all(|(pressed, held)| pressed.is_empty() && held.is_empty()),
-            "{frames:?}"
-        );
     }
 
     #[test]
@@ -563,6 +580,7 @@ mod tests {
             &[&[Control::LeftGrip, Control::LeftTrigger]],
         );
         assert!(held_at(&frames, 0, Action::Wheel));
+        assert!(!pressed_any(&frames, BAR[3]), "the wheel, no cast");
         let frames = run(&mut scheme, &context(), &[&[Control::RightTrigger]]);
         assert!(held_at(&frames, 0, Action::Attack));
     }
@@ -631,7 +649,7 @@ mod tests {
         scheme.step(&controls, &context(), 0.05);
         controls.read([0.0; Control::COUNT]);
         let out = scheme.step(&controls, &context(), 0.05);
-        assert!(!out.pressed.contains(&BAR[1]), "{out:?}");
+        assert!(!out.pressed.contains(&Action::DuelAltAttack), "{out:?}");
     }
 
     #[test]
@@ -641,9 +659,16 @@ mod tests {
         assert_eq!(next_slot(&kinds, Some(5), SlotKind::Force), Some(3));
         assert_eq!(next_slot(&kinds, Some(1), SlotKind::Other), Some(6));
         assert_eq!(next_slot(&[None; SLOTS], None, SlotKind::Other), None);
+        let mut feats = kinds;
+        feats[2] = Some(SlotKind::Feat);
+        assert_eq!(
+            next_slot(&feats, Some(1), SlotKind::Other),
+            Some(6),
+            "skips feats"
+        );
         let labels = slot_labels([Some(3), Some(1)]);
-        assert_eq!(labels.0[&BAR[3]].as_ref().unwrap().words, b"Y");
-        assert_eq!(labels.0[&BAR[1]].as_ref().unwrap().words, b"B");
+        assert_eq!(labels.0[&BAR[3]].as_ref().unwrap().words, b"LT");
+        assert_eq!(labels.0[&BAR[1]].as_ref().unwrap().words, b"A");
         assert_eq!(labels.0[&BAR[0]], None);
     }
 }

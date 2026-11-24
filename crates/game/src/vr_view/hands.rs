@@ -88,8 +88,7 @@ pub(super) fn hold(
     held: Option<Res<OwnHeld>>,
     settings: Res<VrSettings>,
     (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
-    (fire, aim, drawn): (
-        Option<Res<crate::shots::OwnFire>>,
+    (aim, drawn): (
         Option<Res<crate::play_view::Aim>>,
         Option<Res<crate::scene::DrawnBlades>>,
     ),
@@ -273,8 +272,11 @@ pub(super) fn hold(
     // Which way the held blades point as drawn, in their controller's aim
     // (-Z where it points, +Y its top), now and then.
     logged.0 += time.delta_secs();
-    if logged.0 >= LOG_EVERY_S && !blades.is_empty() {
+    let log_now = logged.0 >= LOG_EVERY_S;
+    if log_now {
         logged.0 = 0.0;
+    }
+    if log_now && !blades.is_empty() {
         for (n, way) in &blades {
             if let Some(aim) = hands[*n].aim {
                 let along = aim.inverse().transform_vector3(*way).normalize_or_zero();
@@ -289,9 +291,11 @@ pub(super) fn hold(
     measured.0.retain(|hilt, _| kept.contains(hilt));
 
     // The shots, and the lasers along them.
-    let blaster = fire.is_some_and(|fire| fire.reticle.is_some());
+    // A gun in hand (`InHand::gun`: the sim's hand holds a blaster) aims;
+    // not only while the game shows a blaster's crosshair, which it does
+    // not for every character.
     let crosshair = aim.and_then(|aim| aim.0).map(|look| look.from);
-    let aiming = blaster && !menu && taken.body.is_some();
+    let aiming = !menu && taken.body.is_some();
     let aimed = guns.map(|gun| gun.filter(|_| aiming).zip(crosshair));
     // An empty left hand casts the Force: it is sent as the left hand
     // (`sim::Command::left_hand`), from the aim pose along where it points.
@@ -308,6 +312,17 @@ pub(super) fn hold(
             aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
         });
         sent[1] = sent[1].or(casting);
+        // What the shots leave from, now and then (for a character whose
+        // shots still follow the head).
+        if log_now && (guns[0].is_some() || held_hands[0].is_some()) {
+            info!(
+                "vr: aiming {who:?}: right hand holds {}, gun axes {}, crosshair {}, sent {}",
+                held_hands[0].is_some(),
+                guns[0].is_some(),
+                crosshair.is_some(),
+                sent[0].is_some(),
+            );
+        }
         camera_aim.1 = sent;
     }
     let lasers: [Option<Transform>; 2] = std::array::from_fn(|n| {
@@ -455,12 +470,13 @@ fn place_in_hand(
 
 /// Which way a held weapon's blade runs in its own space: its hilt's first
 /// blade's way, away from where it is held (a way pointing back into the
-/// hilt is turned round), else +Z (as KOTOR hangs a weapon in hand).
+/// hilt is turned round); else its longest way to its far end (a sword's
+/// or a vibroblade's blade: `InHand::reach`); else +Z.
 fn blade_way(in_hand: &InHand) -> Vec3 {
     match in_hand.blade {
         Some((from, way)) if (from - in_hand.middle).dot(way) < 0.0 => -way,
         Some((_, way)) => way,
-        None => Vec3::Z,
+        None => in_hand.reach.unwrap_or(Vec3::Z),
     }
 }
 
@@ -565,6 +581,7 @@ mod tests {
             hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
+            reach: None,
             middle: Vec3::ZERO,
             gun: Some(gun),
             blade: None,
@@ -604,6 +621,7 @@ mod tests {
             hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
+            reach: None,
             middle: Vec3::new(0.0, 0.0, 0.1),
             gun: None,
             blade: Some((Vec3::new(0.0, 0.0, 0.35), Vec3::Z)),
@@ -658,8 +676,17 @@ mod tests {
                 .abs_diff_eq(Vec3::NEG_Y, 1e-5),
             "the model's -Z runs down"
         );
-        // A melee weapon without blade ends: its +Z up.
+        // A melee weapon without blade ends: its longest way up (here -Y,
+        // a vibroblade's blade), else its +Z.
         in_hand.blade = None;
+        in_hand.reach = Some(Vec3::NEG_Y);
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
+        assert!(
+            place
+                .transform_vector3(Vec3::NEG_Y)
+                .abs_diff_eq(Vec3::Y, 1e-5)
+        );
+        in_hand.reach = None;
         let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
         assert!(place.transform_vector3(Vec3::Z).abs_diff_eq(Vec3::Y, 1e-5));
     }
