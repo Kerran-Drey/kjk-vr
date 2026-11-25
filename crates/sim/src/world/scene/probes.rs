@@ -91,6 +91,7 @@ const PROBES: &[Probe] = &[
         advanced_scene_takes_no_stance,
     ),
     ("scene_fights_same_by_rules", scene_fights_same_by_rules),
+    ("talk_moves_leader", talk_moves_leader),
     ("solo_click_holds", solo_click_holds),
     ("coop_private_free", coop_private_free),
     ("private_talk_kotor_blows", private_talk_kotor_blows),
@@ -453,7 +454,7 @@ fn tagged(tag: &str) -> [Op; 3] {
 fn library(dialog: &str, talk: Dlg, voices: BTreeMap<String, u32>) -> crate::script::Library {
     let call = |routine, args| Op::Action { routine, args };
     // `BeginConversation(dialog, GetFirstPC())`: run by no dialogue event,
-    // it names the PC, as a scene's script must.
+    // it names the main character, as a scene's script must.
     let begin = program(&[
         call(3, 0),
         Op::Const(Const::String(dialog.as_bytes().to_vec())),
@@ -543,9 +544,9 @@ fn library(dialog: &str, talk: Dlg, voices: BTreeMap<String, u32>) -> crate::scr
         ops.push(call(17, 11));
         ops
     };
-    let first_pc = [call(3, 0)];
+    let first_main_character = [call(3, 0)];
     // `ActionStartConversation(GetFirstPC(), dialog)`, a door's locked line.
-    let converse = converse_to(&first_pc, 0, 0);
+    let converse = converse_to(&first_main_character, 0, 0);
     let mut death = vec![Op::Const(Const::Float(0.0))];
     death.extend(tagged("dummy"));
     death.extend([0, 1, 0].map(|value| Op::Const(Const::Int(value))));
@@ -601,7 +602,7 @@ fn library(dialog: &str, talk: Dlg, voices: BTreeMap<String, u32>) -> crate::scr
     }
     asm.op(Op::StoreState { bp: 0, sp: 0 })
         .to(Op::Jmp, "assign");
-    for op in converse_to(&first_pc, 0, 0) {
+    for op in converse_to(&first_main_character, 0, 0) {
         asm.op(op);
     }
     asm.op(Op::Retn)
@@ -661,7 +662,7 @@ fn library(dialog: &str, talk: Dlg, voices: BTreeMap<String, u32>) -> crate::scr
             ("probe_assign_open", assign_talker(&open)),
             (
                 "probe_assign_converse",
-                assign_talker(&converse_to(&first_pc, 0, 0)),
+                assign_talker(&converse_to(&first_main_character, 0, 0)),
             ),
             ("probe_wait_4s", program(&wait(4.0))),
             ("probe_blocked", program(&[])),
@@ -684,10 +685,13 @@ fn library(dialog: &str, talk: Dlg, voices: BTreeMap<String, u32>) -> crate::scr
             ("probe_module_leave", program(&[])),
             ("probe_leave", leave),
             ("probe_converse", converse),
-            ("probe_computer", program(&converse_to(&first_pc, 1, 0))),
+            (
+                "probe_computer",
+                program(&converse_to(&first_main_character, 1, 0)),
+            ),
             (
                 "probe_converse_here",
-                program(&converse_to(&first_pc, 0, 1)),
+                program(&converse_to(&first_main_character, 0, 1)),
             ),
             (
                 "probe_converse_walker",
@@ -1708,22 +1712,24 @@ fn turned_hostile_held() -> Found {
     )
 }
 
-/// S4 while the player leads with a companion: the companion made the
-/// party's leader, the talker starts a cinematic conversation with
-/// `GetFirstPC()` (the companion then), and a creature hostile to the
-/// player told to attack the companion does nothing until the end, as with
-/// the player's own character leading (`hostile_held_in_talk`). Darth
-/// Bandon's two Dark Jedi on Manaan (`k_pman_survivex`) fought the party
-/// through his conversation when a companion led.
+/// S4 while a companion leads. The companion is made the party's leader,
+/// and the talker starts a cinematic conversation with `GetFirstPC()`,
+/// which is the main character and not the companion leading. A creature
+/// hostile to the main character is told to attack the companion. It does
+/// nothing until the conversation ends, as when the main character leads
+/// (`hostile_held_in_talk`). Darth Bandon's two Dark Jedi on Manaan
+/// (`k_pman_survivex`) once fought the party through his conversation when
+/// a companion led.
 fn hostile_held_companion_leads() -> Found {
     let (mut ground, buddy) = fight_ground(Stage::default(), Brawler::Hostile)?;
+    let main = ground.body(0)?;
     ground.lead(buddy);
     ground.run_script("probe_assign_converse", TALKER)?;
     ground.idle(1000);
-    let pc = ground.last.talk.party().map(|c| c.pc);
-    if pc != Some(ObjectId(buddy.0)) {
+    let speaker = ground.last.talk.party().map(|c| c.pc);
+    if speaker != Some(ObjectId(main.0)) {
         return Err(format!(
-            "the conversation's PC is {pc:?}, not the companion leading"
+            "the conversation's `GetPCSpeaker` is {speaker:?}, not the main character {main:?}"
         ));
     }
     let held = charge(&mut ground, "probe_attack_buddy", buddy)?;
@@ -3594,6 +3600,50 @@ fn solo_click_holds() -> Result<String, String> {
     check(!party && held, format!("a party one {party}, held {held}"))
 }
 
+/// A script's move of the party's leader during the leader's own
+/// conversation arrives, with one seat and with two, whether the host's own
+/// character leads or a companion does. Taris's Matrik sends the leader
+/// (`GetPartyMemberByIndex(0)`) out of his apartment before it blows
+/// (`k_ptar_matrik30x`). With two seats the conversation holds no one else,
+/// and the companion the host led never walked: the rubble shut it in.
+fn talk_moves_leader() -> Found {
+    let mut found = Vec::new();
+    for seats in [1, 2] {
+        for companion in [false, true] {
+            let mut ground = Ground::new(seats)?;
+            let host = ground.body(0)?;
+            if seats == 2 {
+                let guest = ground.body(1)?;
+                ground.put(guest, [-7.0, 3.0]);
+            }
+            ground.put(host, WALK_FROM);
+            let leader = if companion {
+                let buddy = ground.befriend(BUDDY)?;
+                ground.put(host, [-7.0, -3.0]);
+                ground.put(buddy, WALK_FROM);
+                ground.lead(buddy);
+                buddy
+            } else {
+                host
+            };
+            ground.place(TALKER, [-1.0, -5.0])?;
+            ground.click_talker(0)?;
+            let held = ground.held();
+            ground.queue(leader, move_to(WALK_TO, true, None));
+            ground.idle(6000);
+            let left = between(ground.at(leader), floor_at(WALK_TO));
+            found.push((seats, companion, held, left));
+        }
+    }
+    let range = crate::script::MOVE_TO_LOCATION_RANGE;
+    check(
+        found.iter().all(|&(.., left)| left <= range + 0.05),
+        format!(
+            "(seats, a companion leads, held, m left of the place, {range} m at most) {found:?}"
+        ),
+    )
+}
+
 /// S1: two seats, the guest in its own conversation: the world is not
 /// held, and the host's foe bears off to the side as JA's do.
 fn coop_private_free() -> Result<String, String> {
@@ -4506,8 +4556,11 @@ fn cut_clip_outlasts_voice() -> Found {
 /// line before began on (TSL's `kreia_kr`: 1200, then three 1000s under
 /// Kreia's words as the camera pans round Korriban): it films from where
 /// the clip began, and waiting on it (flag 1) it lasts what is left of the
-/// clip, 3 s from the first line's start; a second 1200 begins the clip
-/// afresh, 3 s from its own.
+/// clip, 3 s from the first line's start. A second 1200 while the clip
+/// still plays carries it on too, as the camera model goes on with a clip
+/// it already plays (TSLRCM's `enc_ruin`: Kreia's lines each start
+/// `cut001w`, one flight); a 1201 begins its own clip afresh, 3 s from its
+/// own start.
 fn carried_camera_clip_holds() -> Found {
     let second = |animation: u16| {
         let mut talk = in_turn(&["", ""]);
@@ -4515,11 +4568,12 @@ fn carried_camera_clip_holds() -> Found {
         talk.entries[0].camera_animation = 1200;
         talk.entries[1].camera_animation = animation;
         talk.entries[1].wait_flags = 1;
+        let clip = |name: &str| (("probe_cam".to_string(), name.to_string()), 3000);
         let mut ground = Ground::staged(
             1,
             Stage {
                 talk,
-                camera_clips: [(("probe_cam".to_string(), "cut001w".to_string()), 3000)].into(),
+                camera_clips: [clip("cut001w"), clip("cut002w")].into(),
                 ..Stage::default()
             },
         )?;
@@ -4535,12 +4589,17 @@ fn carried_camera_clip_holds() -> Found {
             c.until_ms - first,
         ])
     };
-    let (carried, afresh) = (second(1000)?, second(1200)?);
+    let (carried, again, afresh) = (second(1000)?, second(1200)?, second(1201)?);
     let shown = carried[0];
     check(
-        shown > 0 && carried == [shown, 0, 3000] && afresh == [shown, shown, shown + 3000],
+        shown > 0
+            && shown < 3000
+            && carried == [shown, 0, 3000]
+            && again == carried
+            && afresh == [shown, shown, shown + 3000],
         format!(
-            "second line [shown, clip from, until] after the first: carried {carried:?}, afresh {afresh:?}"
+            "second line [shown, clip from, until] after the first: carried {carried:?}, \
+             the same clip again {again:?}, another clip {afresh:?}"
         ),
     )
 }

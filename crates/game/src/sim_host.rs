@@ -52,7 +52,7 @@ use sim::{
     SimWorld, Snapshot, StepReason, TickInput, TickRate, buttons, step,
 };
 
-use crate::lifecycle::{Installer, Prepared};
+use crate::lifecycle::{HintAsk, Installer, Prepared};
 use crate::pad::Actions;
 use crate::play::BodyScene;
 use crate::scene::{Headless, SceneContent};
@@ -367,6 +367,27 @@ impl Look {
         let most = pitch_limit();
         self.pitch = (self.pitch + degrees.y).clamp(-most - held, most - held);
     }
+
+    /// The look that sends the angles the body of `seat` last took in
+    /// `snapshot` (`command_angles`). The sim adds the body's `view_offset`
+    /// to them, so the view after a load is the view the save holds. A save
+    /// keeps the angles and the offset apart, and the offset is often large:
+    /// a look started at a level pitch with that offset added turned the
+    /// view up to its limit, with the camera on the ground. `yaw` is the
+    /// look's yaw when the seat plays no body with a view.
+    pub fn resumed(snapshot: &Snapshot, seat: Seat, yaw: f32) -> Look {
+        let angles = snapshot
+            .body(seat)
+            .and_then(|body| body.player.as_ref())
+            .map(|player| player.command_angles);
+        match angles {
+            Some([pitch, yaw, _]) => Look {
+                pitch: sim::math::short_to_degrees(pitch),
+                yaw: sim::math::short_to_degrees(yaw),
+            },
+            None => Look { pitch: 0.0, yaw },
+        }
+    }
 }
 
 /// Says in the log which globals the module's scripts set that
@@ -479,7 +500,7 @@ pub fn look_probes() -> sim::probe::Checks {
         (view(&look), down)
     };
     let reaches = |(up, down): (f32, f32)| (up + limit).abs() < 0.5 && (down - limit).abs() < 0.5;
-    [
+    let mut checks: sim::probe::Checks = [
         ("a guest's look reaches the view's limit both ways", Seat(1)),
         (
             "the host's look through the companion it leads reaches the limit both ways",
@@ -491,12 +512,52 @@ pub fn look_probes() -> sim::probe::Checks {
         let told = format!("a {DELTA}° delta: up to {up:.1}°, down to {down:.1}° of ±{limit:.1}°");
         (name, check(reaches((up, down)), told))
     })
-    .into()
+    .into();
+    checks.push((
+        "a look resumed from a save keeps the save's view",
+        resumed_view(world.snapshot()),
+    ));
+    checks
+}
+
+/// A save from Hrakert Station on Manaan holds a level view as a command
+/// pitch of about 95° and a delta of about -95°, and a yaw delta of about
+/// -103°. The look resumed from it (`Look::resumed`) must give the sim the
+/// save's own view back.
+#[cfg(feature = "probes")]
+fn resumed_view(mut snapshot: Snapshot) -> Result<String, String> {
+    const ANGLES: [i16; 3] = [17317, 8509, 0];
+    const OFFSET: [i16; 3] = [-17317, -18748, 0];
+    let host = snapshot
+        .entities
+        .iter_mut()
+        .find(|entity| entity.kind == sim::Kind::Avatar(Seat(0)))
+        .and_then(|entity| entity.player.as_mut())
+        .ok_or("no host")?;
+    host.command_angles = ANGLES;
+    host.view_offset = OFFSET;
+    let saved = sim::motion::view_of(ANGLES, OFFSET);
+    let look = Look::resumed(&snapshot, Seat(0), 0.0);
+    let view = sim::motion::view_of(view_angles(look.pitch, look.yaw), OFFSET);
+    let kept = (0..2).all(|axis| (view[axis] - saved[axis]).abs() < 0.1);
+    sim::probe::check(
+        kept,
+        format!(
+            "saved view {:.1}° pitch, {:.1}° yaw; resumed {:.1}° pitch, {:.1}° yaw",
+            saved[0], saved[1], view[0], view[1]
+        ),
+    )
 }
 
 /// What a planning thread sends back.
 enum JobMessage {
-    Screen(Box<crate::lifecycle::LoadingScreen>),
+    /// The loading screen, and where the hints stand after it. The hints
+    /// are given only when the job was asked for a hint, and they have not
+    /// moved if no hint was found.
+    Screen(
+        Box<crate::lifecycle::LoadingScreen>,
+        Option<sim::script::Hints>,
+    ),
     Progress(f32),
     Prepared(Box<Result<Prepared, String>>),
 }
@@ -512,15 +573,18 @@ pub(crate) struct Job {
     expect: Option<Announcement>,
     /// A save made the world at commit, in place of the install (I30 P13).
     reload: Option<Box<Save>>,
+    /// Where the hints stand after the one the loading screen showed.
+    hints: Mutex<Option<sim::script::Hints>>,
 }
 
 impl Job {
     /// Starts planning `request` with `installer` on a thread of its own
     /// (with its scene when `scene`, `delay` late), and shows the loading
-    /// screen for it.
+    /// screen for it, with a hint when `ask` is given.
     pub(crate) fn spawn(
         installer: Arc<Installer>,
         request: Request,
+        ask: Option<HintAsk>,
         scene: bool,
         delay: Duration,
         loading: &mut Loading,
@@ -528,8 +592,10 @@ impl Job {
         let (sender, receiver) = channel();
         let job_request = request.clone();
         std::thread::spawn(move || {
-            let screen = installer.loading_screen(&job_request.module);
-            let _ = sender.send(JobMessage::Screen(Box::new(screen)));
+            let mut ask = ask;
+            let screen = installer.loading_screen(&job_request.module, ask.as_mut());
+            let hints = ask.map(|ask| ask.hints);
+            let _ = sender.send(JobMessage::Screen(Box::new(screen), hints));
             let progress = sender.clone();
             std::thread::sleep(delay);
             let prepared = installer.prepare_with(&job_request, scene, &move |done| {
@@ -558,6 +624,7 @@ impl Job {
             commanded: false,
             expect: None,
             reload: None,
+            hints: Mutex::new(None),
         }
     }
 
@@ -571,7 +638,8 @@ impl Job {
                 .expect("the job channel lock")
                 .try_recv();
             match message {
-                Ok(JobMessage::Screen(screen)) => {
+                Ok(JobMessage::Screen(screen, hints)) => {
+                    *self.hints.lock().expect("the job hints lock") = hints;
                     loading.image = screen.image;
                     loading.image_name = screen.name;
                     loading.bar = screen.bar;
@@ -580,7 +648,9 @@ impl Job {
                     loading.screen = true;
                     loading.progress = loading.progress.max(0.1);
                 }
-                Ok(JobMessage::Progress(progress)) => loading.progress = progress,
+                Ok(JobMessage::Progress(progress)) => {
+                    loading.progress = loading.progress.max(progress);
+                }
                 Ok(JobMessage::Prepared(prepared)) => return Some(*prepared),
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
@@ -679,6 +749,11 @@ struct Authority {
     /// settings have them now (`duel`). A world a save makes in play is set
     /// to them, so a changed option counts from the next load.
     damage_taken: Option<sim::combat::damage::Taken>,
+    /// Whether a live session played here shows chosen replies (the host's
+    /// lobby setting), taken from the settings when its world was made. A
+    /// world a save makes in play is set to it again, so it stays the same
+    /// for the whole session.
+    show_replies: Option<bool>,
     slowed: Slowed,
 }
 
@@ -903,6 +978,16 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
         if let Some(taken) = damage_taken {
             world.set_damage_taken(taken);
         }
+        // A live world shows chosen replies as the host's settings choose; a
+        // replay keeps its recording's. A headless live world has no
+        // settings and keeps what it has.
+        let show_replies = app
+            .get_resource::<crate::settings::Settings>()
+            .filter(|_| recording.is_none())
+            .map(|settings| settings.on(ui::screens::options::SHOW_REPLIES));
+        if let Some(on) = show_replies {
+            world.set_show_replies(on);
+        }
         let last = world.snapshot();
         let source = match recording {
             Some(recording) => Source::Replay {
@@ -975,10 +1060,7 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
             setup: Setup { rate, ..setup },
             driver,
             aim,
-            look: Look {
-                pitch: 0.0,
-                yaw: setup.world.yaw,
-            },
+            look: Look::resumed(&last, seat, setup.world.yaw),
             controls: Controls::default(),
             last,
             frames: 0,
@@ -997,6 +1079,7 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
             music_asked: None,
             rules,
             damage_taken,
+            show_replies,
             slowed: Slowed::default(),
         });
     }
@@ -1047,6 +1130,14 @@ impl PlayerInput<'_, '_> {
     }
 
     pub(crate) fn read(&self) -> Read {
+        // In walk mode the keys and the mouse move the camera, never the
+        // player.
+        if crate::walk::on() {
+            return Read {
+                actions: None,
+                turn: None,
+            };
+        }
         let headless = self.headless.0;
         let held = self.movie_up() || self.screens.as_ref().is_some_and(|open| open.0);
         let feel = self
@@ -1499,14 +1590,26 @@ impl Authority {
 
     /// Starts planning `request` on a thread of its own, if the session
     /// installs modules and this transition did not fail before (a command
-    /// or a replay asks regardless).
+    /// or a replay asks regardless). Its loading screen's hint comes from
+    /// where the hints stand in `ask`, else in the world now.
     fn start(
         &mut self,
         request: Request,
         commanded: bool,
         expect: Option<Announcement>,
+        ask: Option<HintAsk>,
         loading: &mut Loading,
     ) -> bool {
+        if self.lifecycle.is_none() {
+            return false;
+        }
+        let ask = ask.unwrap_or_else(|| {
+            self.settle();
+            HintAsk {
+                hints: self.world.hints(),
+                visited: self.last.visited(&request.module),
+            }
+        });
         let Some(lifecycle) = &self.lifecycle else {
             return false;
         };
@@ -1527,7 +1630,14 @@ impl Authority {
         self.job = Some(Job {
             commanded,
             expect,
-            ..Job::spawn(installer, request, scene, Duration::ZERO, loading)
+            ..Job::spawn(
+                installer,
+                request,
+                Some(ask),
+                scene,
+                Duration::ZERO,
+                loading,
+            )
         });
         true
     }
@@ -1560,6 +1670,7 @@ impl Authority {
             Request::of(&announcement),
             false,
             Some(announcement),
+            None,
             loading,
         )
     }
@@ -1672,6 +1783,11 @@ fn store(
         character,
         build: Some(env!("KJK_GIT_SHA").into()),
         version: Some(env!("KJK_VERSION").into()),
+        game: snapshot
+            .place
+            .as_ref()
+            .map(|place| place.game.clone())
+            .filter(|game| !game.is_empty()),
         formats: Some(saves::Formats {
             save: sim::SAVE_FORMAT,
             snapshot: sim::SNAPSHOT_FORMAT,
@@ -1962,7 +2078,11 @@ fn reload_start(authority: &mut Authority, id: &str, loading: &mut Loading) -> R
          or the save is not in one.",
     )?;
     info!(target: "saves", id, module = %request.module, "reloading");
-    if authority.start(request, true, None, loading)
+    let ask = HintAsk {
+        hints: save.script.hints,
+        visited: save.snapshot.visited(&request.module),
+    };
+    if authority.start(request, true, None, Some(ask), loading)
         && let Some(job) = authority.job.as_mut()
     {
         job.reload = Some(Box::new(save));
@@ -2124,7 +2244,7 @@ fn advance(
                     lifecycle
                         .installer
                         .request_from(&authority.last, &module, arrival.as_deref());
-                authority.start(request, true, None, &mut loading);
+                authority.start(request, true, None, None, &mut loading);
             }
             Some(_) => request.failed = Some("a module is being installed already".into()),
             None => request.failed = Some("this run installs no modules".into()),
@@ -2149,7 +2269,13 @@ fn advance(
         let prepare_ms = job.started.elapsed().as_secs_f64() * 1000.0;
         let reloaded = job.reload.take();
         let was_reload = reloaded.is_some();
-        let committed = result.and_then(|prepared| {
+        let shown = job.hints.lock().expect("the job hints lock").take();
+        let committed = result.and_then(|mut prepared| {
+            // Walk mode takes each module's scripts and fights away, as it
+            // does for the first one (`walk::stage`).
+            if crate::walk::on() {
+                prepared.plan.level = crate::walk::level(prepared.plan.level.clone());
+            }
             // A replay's install must be the recorded one, before and
             // after.
             if let Some(expect) = &job.expect {
@@ -2179,6 +2305,9 @@ fn advance(
                     if let Some(taken) = taken {
                         world.set_damage_taken(taken);
                     }
+                    if let Some(on) = authority.show_replies.filter(|_| live) {
+                        world.set_show_replies(on);
+                    }
                     if let Some((rules, targeted)) = authority.rules {
                         world.set_saber_rules(rules);
                         world.set_targeted_blocks(targeted);
@@ -2190,6 +2319,9 @@ fn advance(
                         first =
                             sim::Announcement::new(&prepared.plan.level, None, &world.snapshot())
                                 .ok_or("the save was not made in a module")?;
+                    }
+                    if let Some(hints) = shown {
+                        world.set_hints(hints);
                     }
                     authority.world = WorldSlot::new(world);
                     info!(target: "saves", tick, "reloaded");
@@ -2203,6 +2335,9 @@ fn advance(
                         .plan
                         .commit(&mut authority.world)
                         .map_err(|error| error.to_string())?;
+                    if let Some(hints) = shown {
+                        authority.world.set_hints(hints);
+                    }
                     if let Some(report) = authority.world.reconciled() {
                         warn!(target: "save-migrate", "{report}");
                         for snap in &report.snaps {
@@ -2512,7 +2647,7 @@ fn advance(
                 &transition.module,
                 Some(&transition.tag),
             );
-            if authority.start(request, false, None, &mut loading) {
+            if authority.start(request, false, None, None, &mut loading) {
                 states.0.insert("loading".into(), true);
                 states.0.insert("world".into(), false);
                 held_up = true;
@@ -2796,7 +2931,7 @@ fn advance(
                 &transition.module,
                 Some(&transition.tag),
             );
-            if authority.start(request, false, None, &mut loading) {
+            if authority.start(request, false, None, None, &mut loading) {
                 authority.clock = Accumulator::new(rate, tick);
                 states.0.insert("loading".into(), true);
                 states.0.insert("world".into(), false);

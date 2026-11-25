@@ -89,8 +89,8 @@ use script_ncs::catalog::Catalog;
 use script_ncs::vm::{self, Deferred, ObjectId, Program, Routines};
 
 pub use state::{
-    Delayed, DoorMine, Left, Pending, Perceived, SkillUse, State, StealthXp, TrapState, UseKind,
-    Watch, Watched, global, set_global,
+    Delayed, DoorMine, Hints, Left, Pending, Perceived, SkillUse, State, StealthXp, TrapState,
+    UseKind, Watch, Watched, global, set_global,
 };
 
 /// `GetNearestCreature`'s criteria (`CREATURE_TYPE_*`).
@@ -2230,6 +2230,10 @@ pub struct View<'a> {
     /// body at a table), in seat order: the asking seat's body, and the
     /// body whose match it is (`u32::MAX`: stop watching).
     pub watches: &'a [(ObjectId, u32)],
+    /// The seats holding a container open (`world::containers`), one bit a
+    /// seat (`world::party::bit`): such a seat is busy, and joins no
+    /// conversation by standing near it.
+    pub looting: u64,
     /// The area's sound as scripts set it so far.
     pub area_sound: crate::snapshot::AreaSound,
     /// The screen's fade as scripts set it so far.
@@ -2309,7 +2313,8 @@ impl View<'_> {
     /// one's, and not that seat's own character.
     pub fn guest_companion(&self, table: &party::Party, id: ObjectId) -> bool {
         let driver = self.thing(id).and_then(|thing| thing.character?.driver);
-        driver.is_some_and(|seat| seat != crate::world::LEADER_SEAT) && !self.is_player(table, id)
+        driver.is_some_and(|seat| seat != crate::world::LEADER_SEAT)
+            && !self.is_main_character(table, id)
     }
 
     /// The bodies the seats act through (`seats`), for whether a
@@ -3368,6 +3373,14 @@ impl Step<'_> {
             // A player's legs are its seat's, but in a conversation (a
             // cinematic's) a script walks it.
             let legs_free = player && !self.state.talk.conversations.iter().any(|c| c.pc == who);
+            // A character in a grapple finisher, holding or held, starts its
+            // queued actions only when the finisher lets it go
+            // (`world::grapples`): an animation or a conversation a script
+            // queued for it waits, as Marl's surrender in the Taris dueling
+            // ring waits for the finisher that beat him.
+            if thing.character.as_ref().is_some_and(|c| c.grappled) {
+                continue;
+            }
             for _ in 0..ACTIONS_PER_STEP {
                 if self.runs >= RUNS_PER_STEP {
                     return;
@@ -3837,6 +3850,13 @@ impl Step<'_> {
                     } => self.cast(thing, (row, target), (fake, cheat), (starting, started)),
                     &Action::Bark { strref } => {
                         dialogue::bark(self.library, self.state, self.report, now, (who, strref));
+                        true
+                    }
+                    Action::Sound { resref } => {
+                        let sound = crate::notice::Sound::new(id, resref);
+                        self.out
+                            .notices
+                            .push((None, crate::notice::Notice::Sound(sound)));
                         true
                     }
                 };
@@ -4677,13 +4697,13 @@ pub fn run_due(
 /// then the module's `Mod_OnClientLeav`, the PC their exiting object
 /// (`GetExitingObject`).
 pub(crate) fn leaving(view: &View, party: &party::Party) -> Vec<Pending> {
-    let pcs = view.pcs(party);
+    let mains = view.main_characters(party);
     [AREA, MODULE]
         .into_iter()
         .filter_map(|holder| Some((holder, view.hook(holder, Hook::Exit)?)))
         .flat_map(|(holder, script)| {
-            pcs.iter().map(move |pc| Pending {
-                entering: Some(*pc),
+            mains.iter().map(move |main| Pending {
+                entering: Some(*main),
                 ..Pending::new(&script, holder)
             })
         })

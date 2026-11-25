@@ -10,7 +10,7 @@ pub mod camera_room_probes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::FRAC_PI_2;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use asset_odyssey::model::Matrix;
 use asset_odyssey::texture::{Encoding, TextureFacts, TextureIr};
@@ -104,6 +104,10 @@ pub(crate) struct Culling {
     /// The rooms the VIS and the fog pick, before the occlusion queries
     /// (`room_queries`) leave out those hidden behind walls.
     picked: Vec<bool>,
+    /// The room the controlled character (the one the local seat's body
+    /// is) last stood in. It stays when that character steps off every
+    /// floor, as the original keeps its last room.
+    controlled_room: Option<usize>,
     /// What the rooms give a fight's light (its room, the rooms it does
     /// not reach), worked out when the scene is spawned.
     pub(crate) fight: crate::fight_rooms::FightRooms,
@@ -122,8 +126,9 @@ impl Culling {
     /// a floor whose model's bounds, grown by `EYE_ROOM_MARGIN`, hold it,
     /// so a camera inside the wall between two rooms is in both. A room
     /// that is only seen (a sky) does not count, because its bounds can
-    /// hold the whole area. A room whose walkmesh did not read counts. Outside every room it is in none (`None`), and
-    /// then every room shows.
+    /// hold the whole area. A room whose walkmesh did not read counts.
+    /// Outside every room it is in none (`None`), and then every room
+    /// shows.
     fn eye_rooms(&self, rooms: &[RoomView], eye: Vec3) -> Option<Vec<usize>> {
         if let Some(room) = room_at(rooms, eye.x, eye.y) {
             return Some(vec![room]);
@@ -144,8 +149,39 @@ impl Culling {
         (!held.is_empty()).then_some(held)
     }
 
+    /// Remembers the room the controlled character stands in, `room` of
+    /// `count` rooms. A controlled character off every floor (`None`) or a
+    /// room past the scene's last one (left over from the scene before)
+    /// changes nothing. Returns whether the remembered room changed.
+    fn see_controlled(&mut self, room: Option<usize>, count: usize) -> bool {
+        let changed = room.is_some_and(|room| room < count && self.controlled_room != Some(room));
+        if changed {
+            self.controlled_room = room;
+        }
+        changed
+    }
+
+    /// The rooms whose lists decide what shows: the rooms the camera is in
+    /// (`eye_rooms`, `camera`) and the room the controlled character last
+    /// stood in. The original picks the room from the controlled character
+    /// alone. The camera here can stand further away, in a room that the
+    /// controlled character's room does not list, so the camera's room
+    /// counts too. The controlled character's room always counts, so a
+    /// camera in a neighbouring room never hides what the controlled
+    /// character's room lists. A camera in no room (a cutscene or a free
+    /// camera) gives `None`, and then every room shows.
+    fn shown_from(&self, camera: Option<Vec<usize>>) -> Option<Vec<usize>> {
+        let mut here = camera?;
+        if let Some(controlled) = self.controlled_room
+            && !here.contains(&controlled)
+        {
+            here.push(controlled);
+        }
+        Some(here)
+    }
+
     /// Whether room `room` shows to an eye at `eye` (game space) standing
-    /// in the rooms `here` (`eye_rooms`). The rooms linked with any room of
+    /// in the rooms `here` (`shown_from`). The rooms linked with any room of
     /// `here` show (`fight_rooms::linked`). That covers the rooms either
     /// VIS lists and the rooms that are only seen, such as the Ebon Hawk's
     /// space outside its cockpit (003eboq). In an area with fog, any room some part of
@@ -247,16 +283,16 @@ pub fn local_triangles(ir: &asset_odyssey::model::ModelIr) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
-/// The room the player stands in (`room_at` under its feet), found each
-/// frame; `None` off every floor.
+/// The room the controlled character stands in (`room_at` under its
+/// feet), found each frame; `None` off every floor.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct PlayerRoom(pub Option<usize>);
+pub(crate) struct ControlledRoom(pub Option<usize>);
 
-/// Where the player stands (game space, metres): its feet as the sim
-/// presents them, else (the viewers, no sim) on the floor under the
-/// camera (the eye height under it off every floor).
+/// Where the controlled character stands (game space, metres): its feet
+/// as the sim presents them, else (the viewers, no sim) on the floor
+/// under the camera (the eye height under it off every floor).
 #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
-pub(crate) struct PlayerAt(pub Option<Vec3>);
+pub(crate) struct ControlledAt(pub Option<Vec3>);
 
 /// What a scene spawned at its top level: despawned (with everything
 /// under it) when the next scene replaces it.
@@ -331,6 +367,7 @@ impl Plugin for ScenePlugin {
             crate::fixed_bounds::FixedBoundsPlugin,
         ))
         .add_systems(Startup, spawn_camera)
+        .add_systems(Update, crate::walk::step)
         .add_systems(
             Update,
             // The warm-up reads the new meshes before their data goes
@@ -346,8 +383,8 @@ impl Plugin for ScenePlugin {
                 .before(apply_camera_request),
         )
         .init_resource::<Culling>()
-        .init_resource::<PlayerRoom>()
-        .init_resource::<PlayerAt>()
+        .init_resource::<ControlledRoom>()
+        .init_resource::<ControlledAt>()
         .init_resource::<SceneLights>()
         .init_resource::<CarriedLights>()
         .init_resource::<crate::blaster_view::ShotLights>()
@@ -362,7 +399,7 @@ impl Plugin for ScenePlugin {
                 apply_camera_request,
                 fly,
                 cull_rooms.in_set(RoomsCulled).before(console::ConsoleQueue),
-                find_player,
+                find_controlled,
                 pick_lights
                     .in_set(LightsPicked)
                     .before(console::ConsoleQueue),
@@ -667,18 +704,33 @@ fn apply_camera_request(
 }
 
 /// WASD to move, Q/E down and up, Shift faster, right mouse button to look.
+/// In walk mode (`walk`) the mouse also looks while the game holds the
+/// cursor, and nothing moves while a screen is open (a bug report's box
+/// takes typing).
 fn fly(
     time: Res<Time>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     motion: Option<Res<AccumulatedMouseMotion>>,
+    (screens, windows): (
+        Option<Res<crate::ui_view::UiOpen>>,
+        Query<&bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
+    ),
     mut cameras: Query<(&mut Transform, &mut FlyCamera)>,
 ) {
     let (Some(keys), Some(buttons), Some(motion)) = (keys, buttons, motion) else {
         return;
     };
+    let walk = crate::walk::on();
+    if walk && screens.is_some_and(|open| open.0) {
+        return;
+    }
+    let grabbed = walk
+        && windows
+            .iter()
+            .any(|cursor| cursor.grab_mode != bevy::window::CursorGrabMode::None);
     for (mut transform, mut fly) in &mut cameras {
-        if buttons.pressed(MouseButton::Right) {
+        if buttons.pressed(MouseButton::Right) || grabbed {
             fly.yaw -= motion.delta.x * 0.15;
             let most = crate::sim_host::pitch_limit();
             fly.pitch = (fly.pitch - motion.delta.y * 0.15).clamp(-most, most);
@@ -756,6 +808,18 @@ pub(crate) fn fit_to_gpu(texture: &TextureIr, name: Option<&str>) -> Option<Text
         );
     }
     Some(fitted)
+}
+
+/// The anisotropic filtering every texture uploaded from now on samples
+/// with (the options' Anisotropic Filtering, `Settings::anisotropy`). A
+/// texture keeps the filtering it was uploaded with, so a change applies
+/// when the next area uploads its textures.
+static ANISOTROPY: AtomicU16 = AtomicU16::new(16);
+
+/// Sets the anisotropic filtering of textures uploaded from now on: 1
+/// (off), 2, 4, 8 or 16.
+pub(crate) fn set_anisotropy(samples: u16) {
+    ANISOTROPY.store(samples, Ordering::Relaxed);
 }
 
 /// `texture` for any material: a DXT1 with holes is decoded (its holes
@@ -868,9 +932,10 @@ fn upload(texture: &TextureIr) -> Image {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        // 16x anisotropic filtering keeps floors and walls sharp when the
-        // camera sees them at a shallow angle.
-        anisotropy_clamp: 16,
+        // Anisotropic filtering keeps floors and walls sharp when the
+        // camera sees them at a shallow angle (the options' Anisotropic
+        // Filtering, 16x unless the player chose less).
+        anisotropy_clamp: ANISOTROPY.load(Ordering::Relaxed),
         ..default()
     });
     image
@@ -939,8 +1004,12 @@ impl AnimatedMaterials {
 }
 
 /// How fast an animated surface (water, screens) scrolls: its texture's
-/// direction scaled by this each second. Our chosen speed.
-const UV_ANIMATION_SPEED: f32 = 250.0;
+/// direction scaled by this each second. It is KotOR.js's speed
+/// (`ShaderOdysseyModel.ts`). It was reone's 250 until the owner said of
+/// Peragus's force cage on 18 November 2026: "the force cage animation is
+/// moving way too fast". [verify: the games' own rate; neither engine's
+/// number is measured against the executable.]
+const UV_ANIMATION_SPEED: f32 = 50.0;
 
 /// Every light in the scene, and the ones the shader gets now (`None`
 /// until the scene's first are picked).
@@ -1042,6 +1111,9 @@ pub(crate) struct Tally {
     hidden: usize,
     skinned_meshes: usize,
     dangly: usize,
+    /// The placeables' meshes that take their baked light
+    /// (`placeable_light`).
+    vertex_lit: usize,
     /// The see-through room meshes cut into pieces, and their pieces.
     split: [usize; 2],
     animated: usize,
@@ -1058,6 +1130,9 @@ pub(crate) struct Tally {
 pub(crate) struct Spawner<'t> {
     pub textures: BTreeMap<&'t str, Handle<Image>>,
     irs: &'t BTreeMap<String, TextureIr>,
+    /// The stored lightmaps that baked ones replace in `irs`
+    /// (`LoadedScene::stored_lightmaps`). Empty but for an area's scene.
+    stored: &'t BTreeMap<String, TextureIr>,
     /// One image per frame for each flip-book diffuse, and its rate.
     frames: BTreeMap<&'t str, (Vec<Handle<Image>>, f32)>,
     area: AreaLight,
@@ -1091,6 +1166,10 @@ pub(crate) struct Spawner<'t> {
     /// scene's models. Their meshes are marked `light_probes::Unowned`, and
     /// take the number of the body they hang on once they are hung.
     pub unowned: bool,
+    /// The baked light of the placeable spawned now, under the baked trial
+    /// (`placeable_light`). Each of its meshes with light for every vertex
+    /// takes it as its vertex colour.
+    pub vertex_light: Option<std::sync::Arc<crate::placeable_light::BakedPlaceable>>,
     rest_box: Option<(Vec3, Vec3)>,
 }
 
@@ -1124,6 +1203,9 @@ impl SharedImages {
         handle
     }
 }
+
+/// No stored lightmap, for a scene that shows no bake.
+static NO_STORED: BTreeMap<String, TextureIr> = BTreeMap::new();
 
 impl<'t> Spawner<'t> {
     /// Images for `textures` (each flip-book's frames too).
@@ -1167,6 +1249,7 @@ impl<'t> Spawner<'t> {
         Spawner {
             textures: handles,
             irs: textures,
+            stored: &NO_STORED,
             frames,
             area,
             cache: BTreeMap::new(),
@@ -1179,6 +1262,7 @@ impl<'t> Spawner<'t> {
             solid: false,
             bakes: false,
             unowned: false,
+            vertex_light: None,
             rest_box: None,
         }
     }
@@ -1253,8 +1337,26 @@ impl<'t> Spawner<'t> {
         }
         let mut parts = Vec::new();
         for (index, part) in placed.ir.meshes.iter().enumerate() {
+            // The mesh's baked light, where the bake gave every vertex one.
+            // The bake lit the mesh with its long triangles split
+            // (`placeable_light::subdivide`), and the game draws it so.
+            let light = (self.vertex_light.as_ref())
+                .and_then(|light| light.meshes.get(index)?.clone())
+                .filter(|_| !is_room);
+            let divided = light
+                .as_ref()
+                .map(|_| crate::placeable_light::subdivide(part));
+            let light = light.filter(|light| {
+                divided
+                    .as_ref()
+                    .is_some_and(|divided| light.len() == divided.positions.len())
+            });
+            let part = match (&light, &divided) {
+                (Some(_), Some(divided)) => divided,
+                _ => part,
+            };
             if let Some((entity, mesh, material, skinned)) =
-                self.mesh(commands, stores, (placed, part, is_room), &nodes)
+                self.mesh(commands, stores, (placed, part, is_room), &nodes, light)
             {
                 parts.push(crate::shadow_tiles::SpawnedPart {
                     part: index,
@@ -1334,6 +1436,7 @@ impl<'t> Spawner<'t> {
         stores: &mut Stores,
         (placed, part, is_room): (&Placed, &asset_odyssey::model::MeshIr, bool),
         nodes: &[Entity],
+        light: Option<Vec<[f32; 3]>>,
     ) -> Option<(Entity, AssetId<Mesh>, Handle<OdysseyMaterial>, bool)> {
         let tally = &mut self.tally;
         let textures = &self.textures;
@@ -1411,16 +1514,40 @@ impl<'t> Spawner<'t> {
         // both sides, a JA shader's `cull none`), and a mesh whose textures
         // say nothing is drawn from both sides.
         let culled = !facts.iter().all(|facts| facts.decal || facts.two_sided);
+        // A model hung under a room's reference node (a palm tree, a shrub,
+        // a vine) is an object of its own in the games, lit as a placeable
+        // is lit: by the area's ambient light and its lamps.
+        let hung = is_room && part.referenced;
+        // A room's own mesh without a lightmap that has a self-illumination
+        // is lit as the games light their rooms (`Lighting::room_flat`).
+        let room_flat = self.room.is_some() && !part.referenced && lightmap.is_none();
+        // Under the fitted lights' trial a room's lamp that the files do
+        // not set to glow glows by how lit its stored lightmap shows it.
+        let switched = if is_room {
+            crate::fitted_lights::switched_on(part, self.area.fitted, || {
+                let name = part.lightmap.as_deref()?;
+                crate::viewer::stored_or_drawn(self.stored, self.irs, name).cloned()
+            })
+        } else {
+            0.0
+        };
         let lighting = Lighting {
-            self_illum: part.self_illum,
+            self_illum: if switched > 0.0 {
+                [switched * crate::fitted_lights::SWITCHED_GLOW; 3]
+            } else {
+                material::decal_glow(part.self_illum, diffuse)
+            },
             ambient: part.ambient,
             diffuse: part.diffuse,
             alpha: part.alpha,
-            is_static: placed.is_static,
+            // A room is static, and so is a room's own mesh without a
+            // lightmap. A model hung under it moves as an object would.
+            is_static: (placed.is_static && !hung) || room_flat,
             // A room's untextured mesh is lit in its material's colours, as
             // the executable's flat path lights it. Drawn unlit as the rest
             // of a room, it would show plain white.
-            is_room: is_room && !facts.is_empty(),
+            is_room: is_room && !hung && !facts.is_empty(),
+            room_flat,
             fogged: placed.ir.affected_by_fog,
         };
         // The env map named by any of the mesh's textures (xoreos takes
@@ -1444,6 +1571,10 @@ impl<'t> Spawner<'t> {
             tally.additive_without_hint += 1;
         }
         let area = self.area;
+        // A mesh with baked light draws with a material of its own, which
+        // reads the light from its vertex colours.
+        let mut bits = lighting.bits();
+        bits[10] |= u32::from(light.is_some()) << 3;
         let material = self
             .cache
             .entry((
@@ -1451,7 +1582,7 @@ impl<'t> Spawner<'t> {
                 lightmap,
                 surface,
                 envmap,
-                lighting.bits(),
+                bits,
                 part.uv_scroll.map(|dir| dir.map(f32::to_bits)),
                 culled,
                 whole,
@@ -1475,7 +1606,16 @@ impl<'t> Spawner<'t> {
                     )
                     .sphere_envmap(handle(envmap.filter(|_| sphere)))
                     .opaque_texture(opaque)
+                    .lamp_texels(switched > 0.0)
+                    .vertex_light(light.is_some())
                     .culled(culled)
+                    .ranked(match (is_room, surface) {
+                        (true, Surface::OpaqueAlpha) => texture
+                            .and_then(|name| self.irs.get(name))
+                            .map_or(0.0, |texture| 1.0 - texture.sort_key().clamp(0.0, 1.0)),
+                        (false, Surface::OpaqueAlpha) => crate::material::OBJECTS_RANK,
+                        _ => 0.0,
+                    })
                 };
                 let material = match whole {
                     Some(whole) => made(surface).whole_as(&made(whole)),
@@ -1534,6 +1674,11 @@ impl<'t> Spawner<'t> {
             }
         }
         let mut mesh = odyssey_mesh(part, usage, lightmap.is_some(), None);
+        if let Some(light) = &light {
+            let colours: Vec<[f32; 4]> = light.iter().map(|[r, g, b]| [*r, *g, *b, 1.0]).collect();
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+            tally.vertex_lit += 1;
+        }
         // Every vertex must be weighted whole, so each one skinned stays near its
         // bones, and its bones' boxes must be made for its box to follow them.
         let mut culled = false;
@@ -1680,6 +1825,7 @@ impl<'t> Spawner<'t> {
             alpha: part.alpha,
             is_static: false,
             is_room: false,
+            room_flat: false,
             fogged: false,
         };
         let made = OdysseyMaterial::new(
@@ -1754,6 +1900,7 @@ impl<'t> Spawner<'t> {
                     alpha: 1.0,
                     is_static: false,
                     is_room: true,
+                    room_flat: false,
                     fogged: false,
                 },
                 &self.area,
@@ -1775,6 +1922,11 @@ impl<'t> Spawner<'t> {
         let glow = list(material(&spec.glow, true, 1.0), false);
         let core = list(material(&spec.core, true, BLADE_CORE_GLOW), false);
         let trail_quads = list(material(&spec.trail_texture, false, 1.0), true);
+        let trail_core_name = crate::viewer_ja::second_stage(&spec.trail_texture);
+        let trail_core = self
+            .textures
+            .contains_key(trail_core_name.as_str())
+            .then(|| list(material(&trail_core_name, false, 1.0), true));
         if shipped.is_empty() {
             parts.push(glow.drawn());
             parts.push(core.drawn());
@@ -1782,6 +1934,9 @@ impl<'t> Spawner<'t> {
         let (origin, dir) = (Vec3::from_array(spec.origin), Vec3::from_array(spec.dir));
         if !spec.trail.is_empty() || spec.live {
             parts.push(trail_quads.drawn());
+            if let Some(core) = &trail_core {
+                parts.push(core.drawn());
+            }
         }
         commands
             .spawn((
@@ -1806,6 +1961,7 @@ impl<'t> Spawner<'t> {
                     period: spec.period,
                     trail: spec.trail.clone(),
                     trail_quads,
+                    trail_core,
                     trail_color: own.unwrap_or(spec.trail_color),
                     shown: spec.shown.clone(),
                     glow_empty: true,
@@ -1887,6 +2043,7 @@ pub(crate) fn spawn_scene(
         bounds,
         shown: Vec::new(),
         picked: Vec::new(),
+        controlled_room: None,
     };
     queries.reset(&culling.bounds);
     let (images, mut stores) = assets.split();
@@ -1896,6 +2053,7 @@ pub(crate) fn spawn_scene(
         images,
         &loaded.images,
     );
+    spawner.stored = &loaded.stored_lightmaps;
     // Lights in Bevy world space: model offset and bearing, then the
     // light node's rest-pose position.
     let mut lights = Vec::new();
@@ -1946,6 +2104,134 @@ pub(crate) fn spawn_scene(
             light_rooms.push(room);
         }
     }
+    // `KJK_FOUND_LIGHTS=<file>`: the lights of that file join the area's
+    // lamps (`kjk room-light-fit --found`, step 10). Shadows are cast from
+    // them too. A trial's switch.
+    if loaded.lit
+        && let Ok(path) = std::env::var("KJK_FOUND_LIGHTS")
+    {
+        match std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                serde_json::from_str::<Vec<serde_json::Value>>(&text).map_err(|e| e.to_string())
+            }) {
+            Ok(found) => {
+                let three = |value: &serde_json::Value| -> Option<Vec3> {
+                    let v = value.as_array()?;
+                    Some(Vec3::new(
+                        v.first()?.as_f64()? as f32,
+                        v.get(1)?.as_f64()? as f32,
+                        v.get(2)?.as_f64()? as f32,
+                    ))
+                };
+                // The files' lamps and the sun stay: the found lights hold
+                // the light they do not explain.
+                for light in &found {
+                    let (Some(at), Some(colour), Some(radius)) = (
+                        three(&light["at"]),
+                        three(&light["colour"]),
+                        light["radius"].as_f64(),
+                    ) else {
+                        continue;
+                    };
+                    // `"rooms": true`: the light reaches the rooms' baked
+                    // surfaces too, as a fight's light does. `"way"` and
+                    // `"half"` make it a strip: its direction and half its
+                    // length in metres (the light kinds' trial).
+                    let rooms = light["rooms"].as_bool().unwrap_or(false);
+                    let way = three(&light["way"])
+                        .map(|way| (game_to_bevy() * way).normalize_or_zero())
+                        .unwrap_or(Vec3::ZERO);
+                    let half = light["half"].as_f64().unwrap_or(0.0) as f32;
+                    // `"aim"` and `"cone"`: the way it shines and how
+                    // narrow (`GpuLight::aim`).
+                    let aim = three(&light["aim"])
+                        .map(|aim| (game_to_bevy() * aim).normalize_or_zero())
+                        .unwrap_or(Vec3::ZERO);
+                    let cone = light["cone"].as_f64().unwrap_or(0.0) as f32;
+                    lights.push(GpuLight {
+                        position_radius: (game_to_bevy() * at).extend(radius as f32),
+                        color_multiplier: colour.extend(1.0),
+                        // A light that reaches the rooms reaches every
+                        // placeable too, the static ones included, as a
+                        // fight's light does.
+                        kind: UVec4::new(
+                            0,
+                            if rooms {
+                                crate::material::LIGHT_DYNAMIC_ALL
+                            } else {
+                                2
+                            },
+                            if rooms {
+                                crate::material::LIGHT_COMBAT
+                            } else {
+                                0
+                            },
+                            0,
+                        ),
+                        way: way.extend(half),
+                        aim: aim.extend(cone),
+                        ..Default::default()
+                    });
+                    light_rooms.push(None);
+                }
+                info!("KJK_FOUND_LIGHTS: {} lights from {path}", lights.len());
+            }
+            Err(error) => warn!("KJK_FOUND_LIGHTS: {path}: {error}"),
+        }
+    }
+    // `KJK_FITTED_LIGHTS=on`: the area's own light fittings shine
+    // (`fitted_lights`). They reach the rooms and every object, as a
+    // fight's light does. A trial's switch.
+    if crate::fitted_lights::wanted_in(loaded.baked) {
+        let fitted = if loaded.lit {
+            crate::fitted_lights::lights(loaded)
+        } else {
+            Vec::new()
+        };
+        info!("KJK_FITTED_LIGHTS: {} lights", fitted.len());
+        let placed: Vec<crate::fitted_lights::GridLight> = (fitted.iter())
+            .map(|light| crate::fitted_lights::GridLight {
+                position_radius: (game_to_bevy() * light.at).extend(light.radius),
+                colour: light.colour,
+                way: (game_to_bevy() * light.way)
+                    .normalize_or_zero()
+                    .extend(light.half),
+                aim: (game_to_bevy() * light.aim)
+                    .normalize_or_zero()
+                    .extend(light.cone),
+                // It stays out of the rooms not linked with its own.
+                room: culling.fight.room_of(&loaded.rooms, light.at),
+            })
+            .collect();
+        // For each room, the rooms whose lights reach it: those that do
+        // not keep their lights from it.
+        let rooms = loaded.rooms.len().min(crate::material::VIS_ROOMS);
+        let linked: Vec<UVec4> = (0..rooms)
+            .map(|room| {
+                let mut bits = [0u32; 4];
+                for from in 0..rooms {
+                    let unseen = culling.fight.unseen(from).to_array();
+                    if unseen[room / 32] & (1 << (room % 32)) == 0 {
+                        bits[from / 32] |= 1 << (from % 32);
+                    }
+                }
+                UVec4::from_array(bits)
+            })
+            .collect();
+        crate::fitted_lights::fill_grid(
+            stores.buffers,
+            crate::fitted_lights::grid(&placed, &linked),
+        );
+        crate::fitted_lights::note_grid(true);
+    } else if crate::fitted_lights::note_grid(false)
+        && let Some(mut buffer) = stores.buffers.get_mut(&crate::fitted_lights::GRID)
+    {
+        // An area under Enhanced Lightmaps with no bake the game shows,
+        // after one with a bake: its rooms take no fitted light, as under
+        // Enhanced.
+        buffer.data = Some(crate::fitted_lights::no_grid());
+    }
     let root = commands
         .spawn((
             Transform::from_rotation(game_to_bevy()),
@@ -1979,6 +2265,7 @@ pub(crate) fn spawn_scene(
         });
         spawner.solid = false;
         spawner.bakes = !is_room && !placeables.contains(&index) && !doors.contains(&index);
+        spawner.vertex_light = loaded.probes.placeables.get(&index).cloned();
         let (model_root, nodes) = spawner.placed(
             &mut commands,
             &mut stores,
@@ -2008,6 +2295,7 @@ pub(crate) fn spawn_scene(
     }
     spawner.room = None;
     spawner.walled = false;
+    spawner.vertex_light = None;
     let tally = &spawner.tally;
     let refused: Vec<String> = loaded
         .models
@@ -2076,6 +2364,7 @@ pub(crate) fn spawn_scene(
             "hidden_no_texture_loaded": tally.hidden,
             "skinned_meshes": tally.skinned_meshes,
             "dangly_meshes": tally.dangly,
+            "vertex_lit_meshes": tally.vertex_lit,
             "see_through_split": { "meshes": tally.split[0], "pieces": tally.split[1] },
             "animated": tally.animated,
             "missing_clips": loaded.missing_clips,
@@ -2235,31 +2524,38 @@ fn floor_at(rooms: &[RoomView], x: f32, y: f32) -> Option<(usize, f32)> {
     best
 }
 
-/// Where the player stands and the room it stands in: its body's feet in
-/// the presented snapshot (the own seat's, seat 0's without one), else the
-/// floor under the camera.
-fn find_player(
+/// Where the controlled character stands and the room it stands in: its
+/// body's feet in the presented snapshot (the own seat's, seat 0's
+/// without one), else the floor under the camera.
+fn find_controlled(
     scene: Option<Res<SceneContent>>,
     presented: Option<Res<crate::sim_host::PresentedSnapshot>>,
     seat: Option<Res<crate::sim_host::OwnSeat>>,
     cameras: Query<&Transform, crate::lifecycle_view::SceneCamera>,
-    (mut at, mut room): (ResMut<PlayerAt>, ResMut<PlayerRoom>),
+    (mut at, mut room): (ResMut<ControlledAt>, ResMut<ControlledRoom>),
 ) {
     let Some(scene) = scene else { return };
     let rooms = &scene.0.rooms;
-    let feet = presented.as_ref().and_then(|presented| {
-        let current = presented.0.current();
-        let seat = seat.as_ref().map_or(sim::Seat(0), |seat| seat.0);
-        crate::script_fx::feet(current, current.body(seat)?.id)
-    });
+    // In walk mode the player stands still and the camera is where the
+    // player would be.
+    let feet = presented
+        .as_ref()
+        .filter(|_| !crate::walk::on())
+        .and_then(|presented| {
+            let current = presented.0.current();
+            let seat = seat.as_ref().map_or(sim::Seat(0), |seat| seat.0);
+            crate::script_fx::feet(current, current.body(seat)?.id)
+        });
     let under_eye = || {
         let eye = game_to_bevy().inverse() * cameras.iter().next()?.translation;
         let floor = floor_at(rooms, eye.x, eye.y).map_or(eye.z - EYE_HEIGHT, |(_, z)| z);
         Some(eye.with_z(floor))
     };
     let found = feet.or_else(under_eye);
-    if at.set_if_neq(PlayerAt(found)) || scene.is_changed() {
-        room.set_if_neq(PlayerRoom(found.and_then(|at| room_at(rooms, at.x, at.y))));
+    if at.set_if_neq(ControlledAt(found)) || scene.is_changed() {
+        room.set_if_neq(ControlledRoom(
+            found.and_then(|at| room_at(rooms, at.x, at.y)),
+        ));
     }
 }
 
@@ -2361,7 +2657,7 @@ fn cull_rooms(
     scene: Option<Res<SceneContent>>,
     cameras: Query<(Ref<Transform>, &bevy::camera::primitives::Frustum), With<FlyCamera>>,
     mut rooms: Query<(&RoomOf, &mut Visibility)>,
-    mut culling: ResMut<Culling>,
+    (mut culling, controlled): (ResMut<Culling>, Res<ControlledRoom>),
     mut occlusion: crate::room_queries::Occlusion,
     mut facts: ResMut<DumpFacts>,
     (casters, mut doors, mut exempt): (
@@ -2380,17 +2676,21 @@ fn cull_rooms(
         return;
     }
     let eye = game_to_bevy().inverse() * camera.translation;
-    let moved = camera.is_changed() || culling.picked.len() != all.len();
+    // `find_controlled` runs after this system, so a new scene's first frame
+    // still holds the room of the scene before.
+    let controlled_moved = !scene.is_changed() && culling.see_controlled(controlled.0, all.len());
+    let moved = camera.is_changed() || controlled_moved || culling.picked.len() != all.len();
     let current = moved.then(|| culling.eye_rooms(all, eye));
     let mut picked_changed = false;
     if let Some(current) = &current {
         let fog_far = scene.0.fog.as_ref().map_or(f32::INFINITY, |fog| fog.far);
+        let from = culling.shown_from(current.clone());
         let picked: Vec<bool> = (0..all.len())
-            .map(|index| culling.room_visible(all, current.as_deref(), eye, fog_far, index))
+            .map(|index| culling.room_visible(all, from.as_deref(), eye, fog_far, index))
             .collect();
         *exempt = (0..all.len())
             .map(|index| {
-                current.as_deref().is_none_or(|here| here.contains(&index))
+                from.as_deref().is_none_or(|here| here.contains(&index))
                     || crate::fight_rooms::seen_only(&all[index])
             })
             .collect();
@@ -3055,6 +3355,9 @@ struct Blade {
     period: f32,
     trail: Vec<crate::viewer::TrailKey>,
     trail_quads: QuadList,
+    /// The trail's second shader stage, which Jedi Academy draws untinted
+    /// as the white core of the trail.
+    trail_core: Option<QuadList>,
     trail_color: [f32; 3],
     /// Seconds of the period the blade is drawn in; empty for always.
     shown: Vec<(f32, f32)>,
@@ -3296,6 +3599,32 @@ pub(crate) fn blade_mesh(mut positions: Vec<[f32; 3]>, mut uvs: Vec<[f32; 2]>) -
 /// life and fading out over it, its texture sliding along as it ages.
 /// Coloured `color`; none when no segment shows.
 fn trail_quads(keys: &[crate::viewer::TrailKey], at: f32, color: [f32; 3]) -> Option<Quads> {
+    trail_quads_of(keys, at, |age| [color[0], color[1], color[2], 1.0 - age])
+}
+
+/// The trail's untinted second stage over the same segments (JA's
+/// `rgbGen identity`: white, with no fade of its own).
+fn trail_core_quads(keys: &[crate::viewer::TrailKey], at: f32) -> Option<Quads> {
+    trail_quads_of(keys, at, |_| [1.0; 4])
+}
+
+/// The trail's quads and, when the blade draws one (`with_core`), those of
+/// its core over the same segments.
+fn trail_and_core(
+    keys: &[crate::viewer::TrailKey],
+    at: f32,
+    color: [f32; 3],
+    with_core: bool,
+) -> (Option<Quads>, Option<Quads>) {
+    let core = with_core.then(|| trail_core_quads(keys, at)).flatten();
+    (trail_quads(keys, at, color), core)
+}
+
+fn trail_quads_of(
+    keys: &[crate::viewer::TrailKey],
+    at: f32,
+    colour: impl Fn(f32) -> [f32; 4],
+) -> Option<Quads> {
     let game = game_to_bevy();
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
@@ -3312,7 +3641,7 @@ fn trail_quads(keys: &[crate::viewer::TrailKey], at: f32, color: [f32; 3]) -> Op
         // How far back the older edge's texture starts: one less what is
         // left of that edge's alpha.
         let back = 1.0 - (1.0 - (new.time - old.time) / life);
-        let colour = [color[0], color[1], color[2], 1.0 - age];
+        let colour = colour(age);
         let corners = [
             (new.base, [age, 1.0]),
             (new.tip, [age, 0.0]),
@@ -3448,7 +3777,9 @@ fn draw_blades(
                     tip: (to_game * (origin + dir * (current + 3.0) * unit)).to_array(),
                     life_ms: if current >= 0.5 { wanted.trail_ms } else { 0.0 },
                 });
-                let trail = trail_quads(live.recent.make_contiguous(), seconds, blade.trail_color);
+                let keys = live.recent.make_contiguous();
+                let trail =
+                    trail_and_core(keys, seconds, blade.trail_color, blade.trail_core.is_some());
                 (current, Some(trail))
             }
             None => {
@@ -3460,16 +3791,25 @@ fn draw_blades(
                     asset_odyssey::anim::sample_position(&blade.extend, at)
                         .map_or(blade.length, |extent| extent[0])
                 };
-                let trail = (!blade.trail.is_empty())
-                    .then(|| trail_quads(&blade.trail, at, blade.trail_color));
+                let trail = (!blade.trail.is_empty()).then(|| {
+                    trail_and_core(
+                        &blade.trail,
+                        at,
+                        blade.trail_color,
+                        blade.trail_core.is_some(),
+                    )
+                });
                 (length, trail)
             }
         };
-        if let Some(trail) = trail {
+        if let Some((trail, core)) = trail {
             let empty = trail.is_none();
             if !(empty && blade.trail_empty) {
-                let trail = trail.unwrap_or_else(Quads::default);
+                let trail = trail.unwrap_or(Quads::EMPTY);
                 blade.trail_quads.write(&trail, stores.assets());
+                if let Some(list) = &mut blade.trail_core {
+                    list.write(&core.unwrap_or(Quads::EMPTY), stores.assets());
+                }
             }
             blade.trail_empty = empty;
         }
@@ -3477,7 +3817,7 @@ fn draw_blades(
         if current < 0.5 {
             if !blade.glow_empty {
                 for list in [&mut blade.glow, &mut blade.core] {
-                    list.write(&Quads::default(), stores.assets());
+                    list.write(&Quads::EMPTY, stores.assets());
                 }
                 let (meshes, ..) = stores.assets();
                 for part in &blade.shipped {
