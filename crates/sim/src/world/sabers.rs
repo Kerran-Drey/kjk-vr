@@ -34,6 +34,17 @@
 //! 6. The blades' trails, the tick's saber boxes for `fly` (`Blades`), and
 //!    on the authority everyone's blades and guard for the history.
 //!
+//! **Tracked blades** (the VR fork's 1:1 blades, `Command::blades`): a
+//! player whose command carries its blades has them placed there, not
+//! where its animation holds them (step 2); it swings when a blade's tip
+//! moves faster than `TRACKED_SPEED`, each stroke a swing of its own
+//! (`TRACKED_GAP_MS` apart at least; step 3), whatever its moves; its
+//! sweeps cut by contact (step 4): no block by state turns them, and a
+//! foe's blade turns them only where it meets them, always. Its own body
+//! blocks nothing by state either (`blocks`): only its blade, where it is,
+//! turns a blow, always. KOTOR's chance to hit still sizes a landed blow
+//! (the margin model, `damage`), so the stats still count.
+//!
 //! Every roll is the server's (the `authority` stream), in id order.
 //!
 //! `seen_cuts` is the sweep (`sweeping`, the segments, `cut`) run by a
@@ -87,6 +98,12 @@ pub(super) const SABER: u32 = 1 << 30;
 /// How far a thrown saber's steering looks along its owner's view (units):
 /// beyond any level's reach.
 const VIEW_REACH: f32 = 4096.0;
+/// A tracked blade swings while its tip moves faster than this (units a
+/// second: some 2 m/s).
+pub const TRACKED_SPEED: f32 = 80.0;
+/// A tracked blade's strokes are this far apart at least (ms): a new
+/// stroke within it is the same swing.
+pub const TRACKED_GAP_MS: u64 = 350;
 
 /// The tick's saber boxes (units), by holder: what bolts clip against
 /// (rulebook 5.6), for `fly`.
@@ -146,6 +163,27 @@ impl Man {
 
     fn blade(&self) -> Option<Blade> {
         self.kit.blade(self.f.hand)
+    }
+
+    /// Its blades held in tracked hands (`Command::blades`), if any.
+    fn tracked(&self) -> bool {
+        self.f.alive() && self.f.last_command.blades.iter().any(Option::is_some)
+    }
+
+    /// A tracked blade's way this tick: how fast its fastest tip moved
+    /// (units a second), from its placed sweeps.
+    fn tip_speed(&self, sweeps: &[Option<Sweep>; 2], msec: u32) -> f32 {
+        sweeps
+            .iter()
+            .flatten()
+            .filter_map(|sweep| {
+                let before = sweep.before?;
+                let then = math::mad(before.muzzle, sweep.length, before.direction);
+                Some(math::length(math::sub(sweep.now.tip, then)))
+            })
+            .fold(0.0, f32::max)
+            * 1000.0
+            / msec.max(1) as f32
     }
 
     /// A lightsaber lit in hand (not thrown or knocked away).
@@ -540,6 +578,27 @@ impl Step<'_> {
                 if !someone && !something {
                     return [None; 2];
                 }
+                // A tracked blade where its hand holds it.
+                let held = |i: usize, slot: &Slot| {
+                    let aim = man.f.last_command.blades[i]?;
+                    let length = slot.length(data.saber_blade(slot.id).map(|b| b.length))?;
+                    let muzzle = aim.point(mind::crosshair(&man.ps));
+                    let direction = math::angle_vectors(aim.view()).0;
+                    Some(Sweep {
+                        before: blades::fresh(man.f.trails[i], self.now),
+                        now: crate::skeleton::Blade {
+                            muzzle,
+                            direction,
+                            tip: math::mad(muzzle, length, direction),
+                        },
+                        length,
+                    })
+                };
+                if man.tracked() {
+                    return std::array::from_fn(|i| {
+                        slots[i].as_ref().and_then(|slot| held(i, slot))
+                    });
+                }
                 let saber = (&man.f.saber, man.f.alive());
                 let Some((pose, legs_yaw)) = man.f.pose.pose(data, &man.ps, saber, self.now) else {
                     return [None; 2];
@@ -562,8 +621,24 @@ impl Step<'_> {
     /// the old one owed is delivered.
     fn swings(&mut self, authority: bool) {
         let mut due = Vec::new();
-        for man in &mut self.men {
+        for (at, man) in self.men.iter_mut().enumerate() {
             if man.blade().is_none() {
+                continue;
+            }
+            // A tracked blade: a new stroke when its tip moves fast again,
+            // its moves aside.
+            if man.tracked() {
+                let fast = man.tip_speed(&self.placed[at], self.msec) > TRACKED_SPEED;
+                let gap = self.now.saturating_sub(man.f.swing.struck_ms) >= TRACKED_GAP_MS;
+                if fast && gap {
+                    if authority {
+                        due.extend(owed(man, self.now, true));
+                    }
+                    let flip = !man.f.swing.flip;
+                    let whole_ms = Kit::whole_ms(man.f.saber.style);
+                    man.f.swing =
+                        Swing::begin(&man.f.swing, Move::A_T2B, flip, 1, whole_ms, self.now);
+                }
                 continue;
             }
             let mv = man.f.saber.current_move;
@@ -806,7 +881,13 @@ impl Step<'_> {
                     break;
                 }
                 let torso = man.ps.torso;
-                let Some((strength, arcs)) = sweeping(anims, &man.ps, &man.f) else {
+                let tracked = man.tracked();
+                let swinging = if tracked {
+                    (man.tip_speed(&self.placed[a], self.msec) > TRACKED_SPEED).then_some((0, true))
+                } else {
+                    sweeping(anims, &man.ps, &man.f)
+                };
+                let Some((strength, arcs)) = swinging else {
                     continue;
                 };
                 let (b0, d0) = blade.start();
@@ -821,6 +902,12 @@ impl Step<'_> {
                     .then(|| self.meets(a, &blade, view))
                     .flatten();
                 if let Some((d, point)) = met {
+                    // A tracked blade on either side: blades that meet turn
+                    // the blow, always (no chance to miss, no lock).
+                    if tracked || self.men[d].tracked() {
+                        self.parry(a, d, point);
+                        continue;
+                    }
                     if self.pair_rules(a, d).duel() {
                         if self.duel_turned(a, d, point, true) {
                             continue;
@@ -835,7 +922,11 @@ impl Step<'_> {
                     continue;
                 }
                 self.strike_thrown(a, &segments, strength);
-                let half = sweep_half(&self.men[a].f);
+                let half = if tracked && self.men[a].blade().is_some_and(|b| !b.saber) {
+                    rules::sabers::sweep::MELEE_BOX
+                } else {
+                    sweep_half(&self.men[a].f)
+                };
                 if self.men[a].party {
                     self.bash(a, &segments, half);
                 }
@@ -1017,6 +1108,8 @@ impl Step<'_> {
                 }
             } else if !mv.special()
                 && !assured
+                && !self.men[a].tracked()
+                && !self.men[d].tracked()
                 && self.turns(d, from, view)
                 && self.foes(a, d)
                 && self.turned(a, d, point)
@@ -1083,7 +1176,8 @@ impl Step<'_> {
     /// defend itself (`Fighter::can_defend`) blocks nothing.
     fn blocks(&self, d: usize, point: Vec3, against: Against) -> bool {
         let man = &self.men[d];
-        if !man.saber_out() || !man.f.can_defend(self.now) {
+        // A tracked blade blocks where it is, not by state.
+        if !man.saber_out() || !man.f.can_defend(self.now) || man.tracked() {
             return false;
         }
         let level = self.block_level(d);
@@ -1136,6 +1230,21 @@ impl Step<'_> {
         self.placed[d][0].map_or(point, |blade| {
             sweep::closest_on_segment(point, blade.now.muzzle, blade.now.tip)
         })
+    }
+
+    /// A tracked blade met another (`a`'s sweep met `d`'s blade at
+    /// `point`): the blow turned, both recording the parry; no lock and no
+    /// clash tree, whose bounces are the animation's.
+    fn parry(&mut self, a: usize, d: usize, point: Vec3) {
+        let tick = self.tick;
+        let (ida, idd) = (self.men[a].id, self.men[d].id);
+        let (wa, wd) = (self.men[a].delivery(), self.men[d].delivery());
+        self.men[a].record(idd, Outcome::Parried, tick, wd, point);
+        self.men[d].record(ida, Outcome::Parried, tick, wa, point);
+        self.men[a].f.swing.turn(idd, point, self.now);
+        for man in [a, d] {
+            self.men[man].f.combat_until = self.now + super::COMBAT_MS;
+        }
     }
 
     /// Two blades met (rulebook 8): a lock sometimes (`start::CLASH_ODDS`;
@@ -1896,7 +2005,9 @@ impl Step<'_> {
     fn trails(&mut self) {
         for (man, sweeps) in self.men.iter_mut().zip(&self.placed) {
             let mv = man.f.saber.current_move;
-            let swinging = mv.attack() || mv.in_between();
+            // A tracked blade keeps its trail always: how fast it moves is
+            // how it swings.
+            let swinging = mv.attack() || mv.in_between() || man.tracked();
             for (trail, sweep) in man.f.trails.iter_mut().zip(sweeps) {
                 *trail = sweep
                     .filter(|_| swinging)
@@ -2052,6 +2163,11 @@ pub(super) fn bolt_block(
     rng: &mut SimRng,
 ) -> Option<BoltFate> {
     if !bolt.blockable || !fighter.can_defend(now) {
+        return None;
+    }
+    // Blades held in tracked hands turn only the bolts they meet: none on
+    // the body.
+    if !on_blade && fighter.last_command.blades.iter().any(Option::is_some) {
         return None;
     }
     if !saber_out(fighter, sheet) {

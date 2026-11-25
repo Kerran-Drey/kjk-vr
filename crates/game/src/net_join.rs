@@ -880,6 +880,7 @@ pub(crate) fn advance(
         aim: camera_aim.0,
         hand: camera_aim.1[0],
         left_hand: camera_aim.1[1],
+        blades: camera_aim.2,
         ..command
     };
     // The frame makes its commands with the client locked (the net thread

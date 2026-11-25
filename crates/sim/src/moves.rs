@@ -248,6 +248,7 @@ impl Script {
                     holds: segment.holds,
                     hand: None,
                     left_hand: None,
+                    blades: [None; 2],
                 };
             }
             from = to;

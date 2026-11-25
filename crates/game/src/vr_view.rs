@@ -267,6 +267,12 @@ fn play_scheme(
     let blade = held.as_ref().is_some_and(|held| {
         held.body.is_some() && held.hands[0].is_some_and(|in_hand| in_hand.gun.is_none())
     });
+    // 1:1 blades cut where they are held: no attack of the character's own
+    // (the right trigger's or a swing's) with a blade in the right hand.
+    if blade && settings.one_to_one >= 0.5 {
+        actions.set_held(crate::settings::Action::Attack, false);
+        return;
+    }
     let at = right_aims
         .iter()
         .find(|(_, tracked)| tracked.0)

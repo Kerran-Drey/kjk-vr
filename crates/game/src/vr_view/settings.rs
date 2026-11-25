@@ -50,6 +50,7 @@ pub struct VrSettings {
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
+    pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
     pub portraits_scale: f32,
@@ -85,6 +86,7 @@ impl Default for VrSettings {
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
+            one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
             portraits_scale: 0.0,
@@ -109,7 +111,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 30] = [
+const KEYS: [Key; 31] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -217,7 +219,7 @@ const KEYS: [Key; 30] = [
     },
     Key {
         name: "swing_speed",
-        about: "How fast the right controller must move (metres a second) for a swing of a lightsaber or melee weapon to make the character swing that way (0 = swings off; the right trigger still attacks).",
+        about: "With one_to_one off: how fast the right controller must move (metres a second) for a swing of a lightsaber or melee weapon to make the character swing that way (0 = swings off; the right trigger still attacks).",
         default: 2.0,
         range: (0.0, 10.0),
         field: |s| &mut s.swing_speed,
@@ -319,6 +321,13 @@ const KEYS: [Key; 30] = [
         default: 1.0,
         range: (0.2, 4.0),
         field: |s| &mut s.map_scale,
+    },
+    Key {
+        name: "one_to_one",
+        about: "Your lightsaber or melee weapon cuts where you hold it, as fast as you swing it (1 = on; 0 = off: a fast swing picks one of the character's own attacks, swing_speed).",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.one_to_one,
     },
 ];
 

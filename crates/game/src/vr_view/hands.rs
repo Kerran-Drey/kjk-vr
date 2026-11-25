@@ -169,6 +169,9 @@ pub(super) fn hold(
     let mut kept = Vec::new();
     let mut guns = [None; 2];
     let mut blades = Vec::new();
+    // Each hand's blades in the world (start, way): its first, and a
+    // staff's other end (the 1:1 blades, `sim::Command::blades`).
+    let mut held_blades: [[Option<(Vec3, Vec3)>; 2]; 2] = [[None; 2]; 2];
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
         let (Some(grip), Some(grip_at)) = (grips[n], hand.grip) else {
@@ -246,6 +249,28 @@ pub(super) fn hold(
         };
         show(in_hand.root, &mut visibility, shown);
         kept.push(in_hand.root);
+        if in_hand.gun.is_none() {
+            // A lightsaber's blade where it was drawn (a frame ago); a
+            // melee weapon's (or a blade not drawn yet) from its hilt.
+            let drawn_blade = |spec: Option<usize>| {
+                let [from, tip] = (*drawn.as_deref()?.0.get(spec?)?)?;
+                let to_bevy = crate::scene::game_to_bevy();
+                let (from, tip) = (to_bevy * from, to_bevy * tip);
+                (from.distance(tip) >= MEASURE_FROM_M)
+                    .then(|| (from, (tip - from).normalize_or_zero()))
+            };
+            let hilt = || {
+                let start = holding.blade.map_or(Vec3::ZERO, |(from, _)| from);
+                let way = place
+                    .transform_vector3(blade_way(&holding))
+                    .normalize_or_zero();
+                (place.transform_point3(start), way)
+            };
+            held_blades[n] = [
+                drawn_blade(in_hand.blade_spec).or_else(|| Some(hilt())),
+                drawn_blade(in_hand.second_spec),
+            ];
+        }
         guns[n] = in_hand.gun.map(|axes| {
             let muzzle = place.transform_point3(axes.muzzle);
             let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
@@ -326,6 +351,19 @@ pub(super) fn hold(
             );
         }
         camera_aim.1 = sent;
+        // The 1:1 blades by the sim's blade slots: the right hand's first
+        // blade, then a staff's other end or the left hand's blade.
+        let one_to_one = settings.one_to_one >= 0.5 && !menu && taken.body.is_some();
+        let [right, left] = held_blades;
+        let slots = [right[0], right[1].or(left[0])];
+        camera_aim.2 = if one_to_one {
+            slots.map(|slot| {
+                slot.zip(crosshair)
+                    .map(|((at, way), crosshair)| hand_aim(at, way, crosshair))
+            })
+        } else {
+            [None; 2]
+        };
     }
     let lasers: [Option<Transform>; 2] = std::array::from_fn(|n| {
         let ((muzzle, barrel), _) = aimed[n].filter(|_| settings.aim_laser >= 0.5)?;
@@ -583,6 +621,7 @@ mod tests {
             hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
+            second_spec: None,
             reach: None,
             middle: Vec3::ZERO,
             gun: Some(gun),
@@ -623,6 +662,7 @@ mod tests {
             hand: Entity::PLACEHOLDER,
             local: Transform::IDENTITY,
             blade_spec: None,
+            second_spec: None,
             reach: None,
             middle: Vec3::new(0.0, 0.0, 0.1),
             gun: None,

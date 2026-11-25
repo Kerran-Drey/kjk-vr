@@ -1511,6 +1511,8 @@ pub struct InHand {
     pub gun: Option<GunAxes>,
     pub blade: Option<BladeEnd>,
     pub blade_spec: Option<usize>,
+    /// A second blade's (a staff's other end), as `blade_spec`.
+    pub second_spec: Option<usize>,
     /// The model's longest way, towards its far end from the grip (its
     /// shape's barrel, `GunShape`): a sword's or a vibroblade's blade.
     pub reach: Option<Vec3>,
@@ -1905,6 +1907,7 @@ impl Wielded {
                     }),
                 blade: wield.ends.first().copied(),
                 blade_spec: wield.blades.first().copied(),
+                second_spec: wield.blades.get(1).copied(),
                 reach: wield.gun.as_ref().map(|gun| gun.barrel),
             })
         })

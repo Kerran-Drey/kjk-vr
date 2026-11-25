@@ -54,6 +54,13 @@ pub struct Command {
     /// The left hand's, as `hand` is the right's: a pair of pistols fires
     /// the left one's shots from it (`world::firing`).
     pub left_hand: Option<HandAim>,
+    /// The blades of a player who holds them in tracked hands (VR's 1:1
+    /// blades), by the holder's blade slots (`saber::blades::slots`: the
+    /// first the right hand's, or a staff's first; the second a staff's
+    /// other end, or the left hand's): each blade's start and the way it
+    /// runs. A blade sent is placed there, not where the animation holds it,
+    /// and cuts as fast as it moves (`world::sabers`). Live only, as `hand`.
+    pub blades: [Option<HandAim>; 2],
 }
 
 /// A tracked aiming hand: its point off the crosshair point
@@ -287,6 +294,7 @@ impl TickInput {
                 // Live only (`Command::hand`): a replay plays without it.
                 hand: _,
                 left_hand: _,
+                blades: _,
             } = *command;
             for angle in angles {
                 out.u16(angle as u16);
@@ -349,6 +357,7 @@ impl TickInput {
                 holds: input.u8()?,
                 hand: None,
                 left_hand: None,
+                blades: [None; 2],
             };
             commands.insert(Seat(seat), command);
         }

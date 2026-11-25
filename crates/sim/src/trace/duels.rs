@@ -487,6 +487,12 @@ struct Keys {
     at: Option<u32>,
     /// A seat to look at instead of the next seat.
     seat: Option<u8>,
+    /// A blade held in a tracked hand (`Command::blades`, the VR fork's):
+    /// its first blade from 30 units under the crosshair point, level,
+    /// this many degrees left of where it looks, tipped `blade_pitch`
+    /// degrees down (`z`).
+    blade: Option<f32>,
+    blade_pitch: f32,
 }
 
 /// `Command::buttons` by names joined by `+`, or a number, with the
@@ -995,6 +1001,17 @@ impl Duel {
                 weapon: k.weapon,
                 force: k.power,
                 holds: k.holds,
+                blades: [
+                    k.blade.map(|left| crate::HandAim {
+                        // At the waist: 30 units under the crosshair.
+                        from: [0, 0, -60],
+                        angles: [
+                            (k.blade_pitch * 65_536.0 / 360.0).round() as i32 as i16,
+                            ((yaw + k.turn + left) * 65_536.0 / 360.0).round() as i32 as i16,
+                        ],
+                    }),
+                    None,
+                ],
                 ..mind::looking(&me, pitch, yaw + k.turn)
             };
             input.insert(Seat(seat), command);
@@ -1149,6 +1166,8 @@ fn tick_keys(a: &[String], seats: usize) -> Result<(u64, Vec<Keys>), String> {
             "w" => k.weapon = int(value)?,
             "p" => k.power = int(value)?,
             "h" => k.holds |= hold_names(value)?,
+            "x" => k.blade = Some(float(value)?),
+            "z" => k.blade_pitch = float(value)?,
             other => return Err(format!("tick: no key {other}")),
         }
     }

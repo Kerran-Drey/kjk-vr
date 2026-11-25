@@ -1314,7 +1314,13 @@ impl Controls {
 /// `Command::left_hand`), set by the VR
 /// view (`vr_view`) while a headset's controller aims; none otherwise.
 #[derive(Resource, Default)]
-pub struct CameraAim(pub [i8; 3], pub [Option<sim::HandAim>; 2]);
+/// The third is the tracked hands' blades (`Command::blades`), by blade
+/// slot, set by the VR view while its 1:1 blades are on.
+pub struct CameraAim(
+    pub [i8; 3],
+    pub [Option<sim::HandAim>; 2],
+    pub [Option<sim::HandAim>; 2],
+);
 
 /// The player's command in `kjk play`: the mouse looks, WASD moves (or the
 /// pad's stick, as far as it is pushed: `pad::step`), space
@@ -1389,6 +1395,7 @@ pub(crate) fn player_command(
         // The tracked hand's, put in as the command is sent (`CameraAim`).
         hand: None,
         left_hand: None,
+        blades: [None; 2],
     };
     let mut command = share_button(command, actions.block_shared, || *hand);
     let own_key = held(Action::DuelAltAttack);
@@ -2798,6 +2805,7 @@ fn advance(
                 aim: camera_aim.0,
                 hand: camera_aim.1[0],
                 left_hand: camera_aim.1[1],
+                blades: camera_aim.2,
                 ..command
             }),
             (_, _, own) => own,

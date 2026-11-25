@@ -573,7 +573,10 @@ const HOLDS: u16 = 1 << 9;
 /// VR fork's).
 const HAND: u16 = 1 << 10;
 const LEFT_HAND: u16 = 1 << 11;
-const ALL: u16 = (LEFT_HAND << 1) - 1;
+/// The tracked blades (`Command::blades`), each its own bit.
+const BLADE: u16 = 1 << 12;
+const SECOND_BLADE: u16 = 1 << 13;
+const ALL: u16 = (SECOND_BLADE << 1) - 1;
 
 /// Appends `command` coded against `before`: a varint mask of the fields
 /// that changed (one byte while only the first seven do), then each.
@@ -593,6 +596,7 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         holds,
         hand,
         left_hand,
+        blades,
     } = *command;
     let mut body = Vec::new();
     let mut mask = 0;
@@ -634,6 +638,8 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
     for (hand, before, bit) in [
         (hand, before.hand, HAND),
         (left_hand, before.left_hand, LEFT_HAND),
+        (blades[0], before.blades[0], BLADE),
+        (blades[1], before.blades[1], SECOND_BLADE),
     ] {
         if hand != before {
             mask |= bit;
@@ -756,6 +762,12 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
     if mask & LEFT_HAND != 0 {
         left_hand = read_hand(input, before.left_hand)?;
     }
+    let mut blades = before.blades;
+    for (n, bit) in [BLADE, SECOND_BLADE].into_iter().enumerate() {
+        if mask & bit != 0 {
+            blades[n] = read_hand(input, before.blades[n])?;
+        }
+    }
     let [forward, right, up] = axes;
     Ok(Command {
         angles,
@@ -770,6 +782,7 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
         holds,
         hand,
         left_hand,
+        blades,
     })
 }
 
@@ -1112,6 +1125,19 @@ mod hand_tests {
         assert_eq!(round_trip(&moved, &both), both);
         assert_eq!(round_trip(&none, &both), both);
         assert_eq!(round_trip(&both, &held), held);
+        // The blades, each on its own.
+        let blading = Command {
+            blades: [
+                None,
+                Some(sim::HandAim {
+                    from: [1, 2, 3],
+                    angles: [-4_000, 9_000],
+                }),
+            ],
+            ..both
+        };
+        assert_eq!(round_trip(&both, &blading), blading);
+        assert_eq!(round_trip(&blading, &held), held);
         // Unchanged, it costs nothing beyond the mask.
         let mut bytes = Vec::new();
         put_command(&mut bytes, &held, &held);

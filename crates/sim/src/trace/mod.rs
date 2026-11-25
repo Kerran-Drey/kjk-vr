@@ -40,6 +40,8 @@ mod rules;
 mod scenario;
 pub mod stance_probes;
 pub mod stances;
+/// The VR fork's tracked blades (`world::sabers`).
+pub mod tracked_probes;
 
 use std::path::{Path, PathBuf};
 
