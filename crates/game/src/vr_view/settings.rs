@@ -50,6 +50,9 @@ pub struct VrSettings {
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
+    pub blade_marks: f32,
+    pub hit_rumble: f32,
+    pub melee_turn: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
@@ -86,6 +89,9 @@ impl Default for VrSettings {
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
+            blade_marks: 0.0,
+            hit_rumble: 0.0,
+            melee_turn: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
@@ -111,7 +117,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 31] = [
+const KEYS: [Key; 34] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -328,6 +334,27 @@ const KEYS: [Key; 31] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.one_to_one,
+    },
+    Key {
+        name: "melee_turn",
+        about: "How far a melee weapon (a sword, a vibroblade) is turned in your hand about its up (degrees), should its blade face the wrong way.",
+        default: 180.0,
+        range: (-360.0, 360.0),
+        field: |s| &mut s.melee_turn,
+    },
+    Key {
+        name: "hit_rumble",
+        about: "How strongly the right controller rumbles when your blade's blow lands (0 to 1; a parry a little less; 0 = off).",
+        default: 0.6,
+        range: (0.0, 1.0),
+        field: |s| &mut s.hit_rumble,
+    },
+    Key {
+        name: "blade_marks",
+        about: "Sparks and a sizzle where your lightsaber passes through someone not fighting, as against a wall (1 = on, 0 = off).",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.blade_marks,
     },
 ];
 

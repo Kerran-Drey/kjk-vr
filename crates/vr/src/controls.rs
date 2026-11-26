@@ -262,6 +262,12 @@ const POSES: [&str; 4] = [
     "left_grip_pose",
 ];
 const STICKS: [&str; 2] = ["walk", "turn"];
+/// The controllers' rumble, right then left.
+const HAPTICS: [&str; 2] = ["right_haptic", "left_haptic"];
+const HAPTIC_PATHS: [&str; 2] = [
+    "/user/hand/right/output/haptic",
+    "/user/hand/left/output/haptic",
+];
 
 /// Every action's name.
 #[cfg(test)]
@@ -270,7 +276,7 @@ fn action_names() -> Vec<&'static str> {
         .iter()
         .chain(&SQUEEZES)
         .map(|(control, _)| control.name());
-    controls.chain(POSES).chain(STICKS).collect()
+    controls.chain(POSES).chain(STICKS).chain(HAPTICS).collect()
 }
 
 /// The pad buttons the controls may play.
@@ -346,7 +352,21 @@ struct Actions {
     turn: openxr::Action<openxr::Vector2f>,
     buttons: Vec<(Control, openxr::Action<bool>)>,
     squeezes: Vec<(Control, openxr::Action<f32>)>,
+    haptics: Vec<openxr::Action<openxr::Haptic>>,
 }
+
+/// A rumble the game asks of a controller: which hand (0 right, 1 left),
+/// how strong (0 to 1) and how long (seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pulse {
+    pub hand: usize,
+    pub amplitude: f32,
+    pub seconds: f32,
+}
+
+/// The rumbles asked for this frame, played and cleared by the controls.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct VrHaptics(pub Vec<Pulse>);
 
 /// What the virtual pad was last sent (`PAD_BUTTONS`), to send only
 /// changes.
@@ -365,6 +385,7 @@ impl Plugin for ControlsPlugin {
             .init_resource::<VrTriggers>()
             .init_resource::<VrBindings>()
             .init_resource::<PadHeld>()
+            .init_resource::<VrHaptics>()
             .init_resource::<VrControls>()
             .init_resource::<Snap>()
             .init_resource::<SnapHold>()
@@ -380,6 +401,7 @@ impl Plugin for ControlsPlugin {
                 (
                     sync.before(OxrActionSetSyncSet),
                     read.after(OxrActionSetSyncSet).in_set(ReadControllers),
+                    buzz.after(OxrActionSetSyncSet),
                 )
                     .run_if(openxr_session_running)
                     .run_if(resource_exists::<Actions>),
@@ -407,6 +429,10 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
             left_grip: set.create_action(POSES[3], POSES[3], &[])?,
             walk: set.create_action(STICKS[0], STICKS[0], &[])?,
             turn: set.create_action(STICKS[1], STICKS[1], &[])?,
+            haptics: HAPTICS
+                .iter()
+                .map(|name| set.create_action(name, name, &[]))
+                .collect::<openxr::Result<_>>()?,
             buttons,
             squeezes,
             set,
@@ -471,6 +497,27 @@ fn suggest_bindings(
     }
     for ((_, action), (_, path)) in actions.squeezes.iter().zip(SQUEEZES) {
         bind(action.as_raw(), path);
+    }
+    for (action, path) in actions.haptics.iter().zip(HAPTIC_PATHS) {
+        bind(action.as_raw(), path);
+    }
+}
+
+/// Plays the rumbles asked for (`VrHaptics`) on their controllers.
+fn buzz(actions: Res<Actions>, session: Res<OxrSession>, mut asked: ResMut<VrHaptics>) {
+    for pulse in asked.0.drain(..) {
+        let Some(action) = actions.haptics.get(pulse.hand) else {
+            continue;
+        };
+        let vibration = openxr::HapticVibration::new()
+            .amplitude(pulse.amplitude.clamp(0.0, 1.0))
+            .duration(openxr::Duration::from_nanos(
+                (pulse.seconds.max(0.0) * 1e9) as i64,
+            ))
+            .frequency(openxr::FREQUENCY_UNSPECIFIED);
+        if let Err(error) = action.apply_feedback(&session, openxr::Path::NULL, &vibration) {
+            warn!("vr: a rumble could not be played: {error}");
+        }
     }
 }
 

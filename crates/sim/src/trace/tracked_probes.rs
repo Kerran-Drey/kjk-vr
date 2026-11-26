@@ -102,12 +102,29 @@ fn tracked_foe_has_no_guard() -> Result<String, String> {
     )
 }
 
+/// Holding the attack button with a tracked blade starts no attack of the
+/// body's: its blade swings only as its hand does.
+fn no_animated_attack() -> Result<String, String> {
+    let ticks = play(&duel("tick 120 b0=attack x0=60"))?;
+    let attacked = ticks.iter().any(|tick| {
+        tick.own(Seat(0))
+            .and_then(|entity| entity.fighter)
+            .is_some_and(|f| f.saber.current_move.attack())
+    });
+    let left = hp(&ticks, 1).ok_or("no foe")?;
+    check(
+        !attacked && left == 40_000,
+        format!("attacked: {attacked}; the foe kept {left} of 40000"),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
         ("tracked_still_harms_none", still_harms_none()),
         ("tracked_blade_turns_a_sweep", met_blade_turns()),
         ("tracked_foe_has_no_guard", tracked_foe_has_no_guard()),
+        ("tracked_no_animated_attack", no_animated_attack()),
     ]
 }
 

@@ -127,7 +127,7 @@ impl Plugin for VrViewPlugin {
                 PostUpdate,
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
-                (hands::hold, hands::open_hand)
+                (hands::hold, hands::open_hand, hands::feedback)
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
                     .before(TransformSystems::Propagate)
@@ -1095,6 +1095,7 @@ mod piece_tests {
         check(anchor_to_camera);
         check(hands::hold);
         check(hands::open_hand);
+        check(hands::feedback);
     }
 
     #[test]

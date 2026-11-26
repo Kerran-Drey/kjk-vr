@@ -9,7 +9,9 @@
 //!   camera, every frame (`sound::Loops`).
 //! - Swings: a new attack (an attacking move other than the one before, not
 //!   a kick) sounds one of `saberhup1–8` in the weapon slot, where it
-//!   starts; any other weapon's, its KOTOR swing (`weapon_sounds`). The
+//!   starts; any other weapon's, its KOTOR swing (`weapon_sounds`). So does
+//!   a stroke of a blade held in a tracked hand (a new swing begun by no
+//!   attacking move: the VR fork's 1:1 blades). The
 //!   whooshes keyed to animation frames are `play_view`'s (`keyframed`).
 //! - Blocks: a blow turned by a blade (a `Parried` event; a clash records
 //!   one on each side, played once) sounds one of `saberblock1–9` (a blow
@@ -219,6 +221,9 @@ struct Seen {
     next_event: u16,
     /// Its last perfect block (`Duel::perfect_at`).
     perfect_at: u64,
+    /// When its swing last began (`Swing::struck_ms`): a new one without an
+    /// attacking move is a stroke of a blade held in a tracked hand.
+    struck_ms: u64,
 }
 
 /// How a blade last met a wall: where in the last client frame (units),
@@ -236,6 +241,14 @@ impl Wall {
         sounded: f32::MIN,
     };
 }
+
+/// Whose lit blades melt the bodies they touch as they do walls, sparks and
+/// sound (no burn: that is the level's): the VR fork's own character, so a
+/// blade held through someone not fighting shows it touched them. Only
+/// bodies not in combat (`Fighter::combat_until` past): a fight's blows have
+/// their own effects.
+#[derive(Resource, Default)]
+pub struct BodySparks(pub Option<SimId>);
 
 /// The lit blades in hand the view drew this frame: whose (character and
 /// slot), and their index in `scene::DrawnBlades`.
@@ -288,6 +301,7 @@ impl Plugin for BladeFxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Wielders>()
             .init_resource::<ClashShake>()
+            .init_resource::<BodySparks>()
             .add_systems(
                 PostUpdate,
                 sound
@@ -317,7 +331,7 @@ fn sound(
         Res<crate::sim_host::PresentedDoors>,
     ),
     cameras: Query<(&GlobalTransform, &Projection), SceneCamera>,
-    kotor: Option<Res<WeaponSounds>>,
+    (kotor, body_sparks): (Option<Res<WeaponSounds>>, Res<BodySparks>),
 ) {
     let kotor = kotor.as_deref();
     let seat = seat.map_or(Seat(0), |seat| seat.0);
@@ -362,6 +376,16 @@ fn sound(
             (now, frames),
             out,
         );
+        if let Some(id) = body_sparks.0 {
+            bodies(
+                blades,
+                id,
+                (&wielders.0, &drawn),
+                current,
+                now,
+                (&mut cues.0, &mut bursts.0),
+            );
+        }
     }
     let me = cast::me(current, seat);
     let eye = cameras
@@ -571,6 +595,7 @@ fn changes(
         saber_move: f.saber.current_move,
         next_event: f.next_event,
         perfect_at: f.saber.duel.perfect_at,
+        struck_ms: f.swing.struck_ms,
     };
     let Some(before) = blades.seen.insert(entity.id, now) else {
         return;
@@ -610,7 +635,10 @@ fn changes(
     }
     let attack =
         now.saber_move.attack() && (!now.saber_move.kick() || now.saber_move == Move::HILT_BASH);
-    if attack && now.saber_move != before.saber_move {
+    // A stroke of a blade held in a tracked hand (the VR fork's 1:1
+    // blades): a new swing begun by no attacking move.
+    let stroke = !now.saber_move.attack() && now.struck_ms > before.struck_ms && f.alive();
+    if (attack && now.saber_move != before.saber_move) || stroke {
         let name = match (saber, row(entity)) {
             (Some(_), _) => Some(numbered("saber/saberhup", rng.roll_between(1, 8))),
             (None, Some((kotor, row))) => kotor.swing(row, Swing::Short, &mut rng),
@@ -841,6 +869,99 @@ fn walls(
         wall.met = None;
     }
     blades.walls.extend(touched);
+}
+
+/// `id`'s lit blades through the bodies of characters not fighting
+/// (`BodySparks`): where a blade first enters one, the wall's sparks; its
+/// sound at most every `WALL_SOUND_MS` a blade.
+fn bodies(
+    blades: &mut Blades,
+    id: SimId,
+    (wielders, drawn): (&[(SimId, usize, usize)], &DrawnBlades),
+    snapshot: &Snapshot,
+    ms: f32,
+    (cues, bursts): (&mut Vec<Cue>, &mut Vec<Burst>),
+) {
+    for &(wielder, slot, spec) in wielders.iter().filter(|(who, ..)| *who == id) {
+        let Some([hilt, tip]) = drawn.0.get(spec).copied().flatten() else {
+            continue;
+        };
+        let met = snapshot
+            .entities
+            .iter()
+            .filter(|entity| entity.id != wielder)
+            .filter_map(|entity| {
+                let f = entity.fighter?;
+                let ps = entity.player.as_ref()?;
+                let calm = f.alive() && f.combat_until <= snapshot.time_ms;
+                calm.then(|| body_entry((hilt, tip), Vec3::from_array(entity.position), ps.maxs_z))?
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, at, normal)) = met else {
+            continue;
+        };
+        bursts.push(Burst {
+            effect: WALL_EFFECT,
+            at: at / UNIT,
+            normal,
+            ms,
+            times: 1,
+            axis: None,
+        });
+        // The sounds' clock: its own per blade, apart from the walls'.
+        let key = (wielder, slot | 0x100);
+        let mut wall = blades.walls.get(&key).copied().unwrap_or(Wall::FRESH);
+        if ms - wall.sounded >= WALL_SOUND_MS {
+            let tick = (ms / FRAME_MS) as u32;
+            let mut rng = Rng((wielder.0 ^ tick).wrapping_mul(37) as i32);
+            cues.push(Cue {
+                channel: Channel::Weapon,
+                ..Cue::at(
+                    numbered("saber/saberhitwall", rng.roll_between(1, 3)),
+                    at / UNIT,
+                    ms,
+                )
+            });
+            wall.sounded = ms;
+            blades.walls.insert(key, wall);
+        }
+    }
+}
+
+/// Where the segment `(from, to)` (metres) first enters a standing body's
+/// box whose origin is `origin` and top `maxs_z` units above it: how far
+/// along (0 to 1), the point, and the box face's outward normal.
+fn body_entry((from, to): (Vec3, Vec3), origin: Vec3, maxs_z: f32) -> Option<(f32, Vec3, Vec3)> {
+    const HALF: f32 = 15.0;
+    const SOLE: f32 = -24.0;
+    let lo = origin + Vec3::new(-HALF, -HALF, SOLE) * UNIT;
+    let hi = origin + Vec3::new(HALF, HALF, maxs_z) * UNIT;
+    let way = to - from;
+    let (mut enter, mut leave) = (0.0f32, 1.0f32);
+    let mut normal = Vec3::Z;
+    for axis in 0..3 {
+        if way[axis].abs() < 1e-6 {
+            if from[axis] < lo[axis] || from[axis] > hi[axis] {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = (
+            (lo[axis] - from[axis]) / way[axis],
+            (hi[axis] - from[axis]) / way[axis],
+        );
+        let (near, far) = if a < b { (a, b) } else { (b, a) };
+        if near > enter {
+            enter = near;
+            normal = Vec3::ZERO;
+            normal[axis] = -way[axis].signum();
+        }
+        leave = leave.min(far);
+        if enter > leave {
+            return None;
+        }
+    }
+    Some((enter, from + way * enter, normal))
 }
 
 /// A keyframed sound (`asset_ja::events`) of `entity`'s, at `at` (units),

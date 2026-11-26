@@ -20,9 +20,9 @@
 //!   Blast charges and a Sniper Shot steadies until let go; the saber
 //!   throw with a lightsaber). Right grip + B picks the next one (T).
 //! - **Taps on release** where a button does more: the menu button (long:
-//!   first person, F1), Y (a tap holsters, a double tap solo mode, a long
-//!   press stealth; a single tap waits `DOUBLE_S` for a second), the right
-//!   stick click (tap: saber style, long: the weapon sets), A (a double tap
+//!   first person, F1), Y (a tap the weapon sets, a double tap solo mode, a
+//!   long press stealth; a single tap waits `DOUBLE_S` for a second), the
+//!   right stick click (tap: holster, long: saber style), A (a double tap
 //!   within `DOUBLE_S` switches the party leader, so a single tap waits that
 //!   long to use the slot).
 //! - X uses the target. Right trigger attacks. Right stick up jumps, held
@@ -328,13 +328,13 @@ impl Scheme {
             out.pressed.push(Action::SwitchWeapons);
             self.presses[Y].spent = true;
         }
-        // Y: a tap holsters (once the wait for a second is over), a double
-        // tap solo mode, a long press stealth.
+        // Y: a tap switches the weapon sets (once the wait for a second is
+        // over), a double tap solo mode, a long press stealth.
         if let Some(left) = &mut self.y_waits {
             *left -= dt;
             if *left <= 0.0 {
                 self.y_waits = None;
-                taps.push(Action::Holster);
+                taps.push(Action::SwitchWeapons);
             }
         }
         match edges[Y] {
@@ -349,8 +349,8 @@ impl Scheme {
             _ => {}
         }
         match edges[RIGHT_CLICK] {
-            Edge::Tap => taps.push(Action::SaberStyle),
-            Edge::Long => taps.push(Action::SwitchWeapons),
+            Edge::Tap => taps.push(Action::Holster),
+            Edge::Long => taps.push(Action::SaberStyle),
             Edge::Nothing => {}
         }
 
@@ -673,12 +673,12 @@ mod tests {
         let mut scheme = Scheme::default();
         let right: &[Control] = &[Control::RightStickClick];
         let frames = run(&mut scheme, &context(), &[right, &[]]);
-        assert!(pressed_any(&frames, Action::SaberStyle));
+        assert!(pressed_any(&frames, Action::Holster));
         let mut long = vec![right; 12];
         long.push(&[]);
         let frames = run(&mut scheme, &context(), &long);
-        assert!(pressed_any(&frames, Action::SwitchWeapons));
-        assert!(!pressed_any(&frames, Action::SaberStyle));
+        assert!(pressed_any(&frames, Action::SaberStyle));
+        assert!(!pressed_any(&frames, Action::Holster));
         // The left stick click does nothing.
         let left: &[Control] = &[Control::LeftStickClick];
         let mut long = vec![left; 12];
@@ -688,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn y_holsters_twice_is_solo_mode_and_held_is_stealth() {
+    fn y_switches_weapon_sets_twice_is_solo_mode_and_held_is_stealth() {
         let mut scheme = Scheme::default();
         let y: &[Control] = &[Control::Y];
         let frames = run(
@@ -697,10 +697,13 @@ mod tests {
             &[y, &[], &[], &[], &[], &[], &[], &[], &[]],
         );
         assert!(
-            !pressed_any(&frames[..5], Action::Holster),
+            !pressed_any(&frames[..5], Action::SwitchWeapons),
             "waits for a second tap"
         );
-        assert!(pressed_any(&frames, Action::Holster), "one tap: holster");
+        assert!(
+            pressed_any(&frames, Action::SwitchWeapons),
+            "one tap: the weapon sets"
+        );
         assert!(!pressed_any(&frames, Action::Solo));
         let frames = run(
             &mut scheme,
@@ -708,7 +711,7 @@ mod tests {
             &[y, &[], y, &[], &[], &[], &[], &[], &[], &[]],
         );
         assert!(pressed_any(&frames, Action::Solo));
-        assert!(!pressed_any(&frames, Action::Holster));
+        assert!(!pressed_any(&frames, Action::SwitchWeapons));
         assert!(!pressed_any(&frames, Action::Stealth));
         let mut long = vec![y; 12];
         long.push(&[]);
@@ -731,7 +734,11 @@ mod tests {
                 &[],
             ],
         );
-        assert!(pressed_any(&frames, Action::SwitchWeapons));
+        let switched = frames
+            .iter()
+            .filter(|(pressed, _)| pressed.contains(&Action::SwitchWeapons))
+            .count();
+        assert_eq!(switched, 1, "once, no tap after");
         assert!(!pressed_any(&frames, Action::Solo) && !pressed_any(&frames, Action::Stealth));
     }
 

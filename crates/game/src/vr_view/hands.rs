@@ -500,7 +500,14 @@ fn place_in_hand(
             )
         }
     };
-    let turn = aim_turn * Quat::from_rotation_x(tip.to_radians());
+    // A melee weapon (no lightsaber's blade, no gun) turned about the
+    // hand's up as `melee_turn` asks: its model's longest way can run either
+    // way from the grip.
+    let melee = in_hand.gun.is_none() && in_hand.blade.is_none();
+    let about_up = if melee { settings.melee_turn } else { 0.0 };
+    let turn = aim_turn
+        * Quat::from_rotation_y(about_up.to_radians())
+        * Quat::from_rotation_x(tip.to_radians());
     Some(
         Affine3A::from_rotation_translation(turn * model, at)
             * Affine3A::from_scale(scale)
@@ -733,3 +740,67 @@ mod tests {
         assert!(place.transform_vector3(Vec3::Z).abs_diff_eq(Vec3::Y, 1e-5));
     }
 }
+
+/// What the own blade's contacts feel and show (the 1:1 blades): a rumble
+/// in the right hand for each blow of its that lands (`hit_rumble`) and a
+/// lighter one for each of its parries; and, with `blade_marks` on, sparks
+/// where its blade passes through someone not fighting (`BodySparks`).
+pub(super) fn feedback(
+    presented: Option<Res<crate::sim_host::PresentedSnapshot>>,
+    held: Option<Res<crate::play_view::OwnHeld>>,
+    settings: Res<VrSettings>,
+    mut haptics: ResMut<vr::VrHaptics>,
+    mut sparks: ResMut<crate::blade_fx::BodySparks>,
+) {
+    use sim::combat::Outcome;
+    let who = held.as_ref().and_then(|held| held.who);
+    let marks = who.filter(|_| settings.blade_marks >= 0.5);
+    if sparks.0 != marks {
+        sparks.0 = marks;
+    }
+    let (Some(who), Some(presented)) = (who, presented) else {
+        return;
+    };
+    if settings.hit_rumble <= 0.0 {
+        return;
+    }
+    for snapshot in &presented.1 {
+        for entity in &snapshot.entities {
+            let Some(f) = entity.fighter else { continue };
+            for event in f
+                .events
+                .iter()
+                .flatten()
+                .filter(|e| e.tick == snapshot.tick)
+            {
+                let blade = event.weapon.is_some_and(|w| {
+                    matches!(
+                        w,
+                        sim::combat::Delivery::Melee | sim::combat::Delivery::Saber(_)
+                    )
+                });
+                let landed = matches!(
+                    event.result,
+                    Outcome::Hit | Outcome::Critical | Outcome::Automatic
+                );
+                let amplitude = if blade && landed && event.by == Some(who) {
+                    settings.hit_rumble
+                } else if blade && event.result == Outcome::Parried && entity.id == who {
+                    settings.hit_rumble * PARRY_RUMBLE
+                } else {
+                    continue;
+                };
+                haptics.0.push(vr::Pulse {
+                    hand: 0,
+                    amplitude,
+                    seconds: RUMBLE_S,
+                });
+            }
+        }
+    }
+}
+
+/// How long a blow's rumble lasts (seconds).
+const RUMBLE_S: f32 = 0.06;
+/// A parry's rumble, of a landed blow's.
+const PARRY_RUMBLE: f32 = 0.6;

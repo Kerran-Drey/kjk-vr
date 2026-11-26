@@ -1536,12 +1536,21 @@ fn command_for(
         angles: player.command_angles,
         ..Command::default()
     };
-    match avatar {
+    let mut command = match avatar {
         _ if !fighter.alive() || fighter.force.stunned(now) => idle,
         Some(_) if fighter.mind.steered => fighter.last_command,
         Some(avatar) => inputs.get(avatar.0).copied().unwrap_or(idle),
         None => fighter.last_command,
+    };
+    // Blades held in tracked hands (`Command::blades`) swing as the hands
+    // do: the body makes no attack of its own (`world::sabers`), its seat's
+    // or its mind's (a script's attack while it steers).
+    let tracked = |command: &Command| command.blades.iter().any(Option::is_some);
+    let held = avatar.and_then(|avatar| inputs.get(avatar.0));
+    if tracked(&command) || held.is_some_and(tracked) {
+        command.buttons &= !crate::input::buttons::ATTACK;
     }
+    command
 }
 
 /// `command` as the body of `fighter` moves by it. While the gun is raised
