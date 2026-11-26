@@ -236,8 +236,17 @@ pub(super) fn fire(
                 true,
             );
             let ps = &player.0;
-            let (forward, ..) = math::angle_vectors(ps.view);
-            let base = muzzle(ps, grenades::MUZZLE);
+            // A gesture throw (`Command::throw`, the VR fork's): from the
+            // hand along its swing, at its strength.
+            let thrown = fighter.last_command.throw;
+            let strength = thrown.map_or(strength, |throw| {
+                throw.charge().clamp(grenades::MIN_STRENGTH, 1.0)
+            });
+            let (forward, ..) = math::angle_vectors(thrown.map_or(ps.view, |t| t.aim.view()));
+            let base = thrown.map_or_else(
+                || muzzle(ps, grenades::MUZZLE),
+                |throw| throw.aim.point(mind::crosshair(ps)),
+            );
             let row = if launcher {
                 grenades::launched(carried.row)
             } else {

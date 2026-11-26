@@ -479,14 +479,36 @@ impl Move<'_, '_> {
         }
     }
 
+    /// Whether its blades are held in tracked hands (`Command::blades`, the
+    /// VR fork's): the body stands, walks and runs as with no blade lit, so
+    /// the eyes it lends the headset stay at a standing height; the blades
+    /// go where the hands hold them whatever the body plays.
+    pub(super) fn tracked_blades(&self) -> bool {
+        self.cmd.blades.iter().any(Option::is_some)
+    }
+
+    /// The stance a blade stands in (`blade_stance`), the plain stand for
+    /// blades held in tracked hands.
+    pub(super) fn stance_of(&self, saber: &SaberState, pair: bool) -> Anim {
+        if self.tracked_blades() {
+            BOTH_STAND1
+        } else {
+            Self::blade_stance(saber, pair)
+        }
+    }
+
     /// The stance a lit blade in hand stands in.
     pub(super) fn saber_stand(&self) -> Option<Anim> {
         self.lit()
+            .filter(|_| !self.tracked_blades())
             .map(|(saber, pair)| Self::blade_stance(saber, pair))
     }
 
     /// The walk or run a lit blade in hand takes, by its style.
     pub(super) fn saber_gait(&self, walking: bool, backward: bool) -> Option<Anim> {
+        if self.tracked_blades() {
+            return None;
+        }
         let (saber, _) = self.lit()?;
         let style = saber.style?;
         if backward && !walking {

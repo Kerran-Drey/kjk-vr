@@ -129,6 +129,7 @@ pub fn pilot(seed: u64, tick: u64, seats: u8) -> TickInput {
                 hand: None,
                 left_hand: None,
                 blades: [None; 2],
+                throw: None,
             },
         );
     }

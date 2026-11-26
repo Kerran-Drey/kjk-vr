@@ -666,6 +666,84 @@ summary = "After a creature has kept to a direction, it does not commit to the s
 source = "JA: a Jedi NPC's direction changes"
 see = "sim::combat::pace::Pace::hold"
 
+[blades.calm]
+title = "Against a Held Blade"
+summary = """
+Against an enemy whose lightsaber is held in a tracked hand (the VR fork's
+1:1 blades), a creature fights at a calmer pace, so the player can watch its
+blade and block it. It walks rather than runs when it is within
+{ai.blades.calm.walk_within:m}, and circles more often. When it is rested it
+closes in and attacks, swings at most {ai.blades.calm.chain_most} times in a
+row, at {ai.blades.calm.swing_speed:bare} of its usual pace, and then backs
+away for {ai.blades.calm.retreat_ms[0]:s} to {ai.blades.calm.retreat_ms[1]:s}
+and rests {ai.blades.calm.rest_scale:bare} times as long as usual before it
+comes in again.
+"""
+
+[blades.calm.walk_within]
+name = "Calm Walk Distance"
+value = 384.0
+unit = "units"
+range = [0.0, 4096.0]
+summary = "Against a held blade, a creature walks instead of running when it is within {ai.blades.calm.walk_within:m} of its enemy."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::combat::pace::Pace::finish"
+
+[blades.calm.circling_odds]
+name = "Calm Circling Chance"
+type = "i64"
+value = 1
+range = [0, 50]
+summary = "Against a held blade, each time a creature tries there is a 1 in ({ai.blades.calm.circling_odds} + 1) chance that it starts to circle."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::combat::pace::Pace::circle"
+
+[blades.calm.chain_most]
+name = "Calm Chain"
+type = "i64"
+value = 2
+range = [1, 10]
+summary = "Against a held blade, a creature swings at most {ai.blades.calm.chain_most} times in a row."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::motion::Move::chain_done"
+
+[blades.calm.swing_speed]
+name = "Calm Swing Pace"
+value = 0.75
+range = [0.25, 1.0]
+summary = "Against a held blade, a creature's attacks play at {ai.blades.calm.swing_speed:bare} of their usual pace."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::motion::saber"
+
+[blades.calm.retreat_ms]
+name = "Calm Retreat"
+type = "u64"
+value = [700, 1500]
+labels = ["least", "most"]
+unit = "ms"
+range = [0, 10000]
+summary = "Against a held blade, a creature backs away for {ai.blades.calm.retreat_ms[0]:s} to {ai.blades.calm.retreat_ms[1]:s} after its attacks."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::combat::pace::Pace::note_rest"
+
+[blades.calm.rest_scale]
+name = "Calm Rest"
+value = 1.5
+range = [1.0, 10.0]
+summary = "Against a held blade, a creature rests {ai.blades.calm.rest_scale:bare} times as long between its attacks."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::combat::pace::Pace::note_rest"
+
+[blades.calm.rest_ms]
+name = "Calm Least Rest"
+type = "u64"
+value = 800
+unit = "ms"
+range = [0, 10000]
+summary = "Against a held blade, a creature rests at least {ai.blades.calm.rest_ms:s} between its attacks, under any saber rules."
+source = "the owner's call, 2026-11-26 (VR)"
+see = "sim::combat::pace::Pace::note_rest"
+
 [blades.striking]
 title = "Melee Attacks"
 summary = """

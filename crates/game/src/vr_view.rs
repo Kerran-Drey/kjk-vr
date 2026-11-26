@@ -63,6 +63,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+mod gestures;
 mod hands;
 mod scheme;
 mod settings;
@@ -90,6 +91,15 @@ impl Plugin for VrViewPlugin {
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<crate::pad::ShownAs>()
             .init_resource::<HudFlash>()
+            .init_resource::<TriggerHeld>()
+            .init_resource::<crate::scene::BladesFollowHilts>()
+            .add_systems(
+                PreUpdate,
+                gestures
+                    .in_set(crate::pad::Sampled)
+                    .after(play_scheme)
+                    .run_if(resource_exists::<vr::VirtualPad>),
+            )
             .add_systems(
                 PreUpdate,
                 play_scheme
@@ -214,13 +224,14 @@ fn play_scheme(
     mut shown: ResMut<crate::pad::ShownAs>,
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
     (mut pad_held, mut start_left): (ResMut<vr::PadHeld>, Local<f32>),
-    mut flash: ResMut<HudFlash>,
+    (mut flash, mut trigger): (ResMut<HudFlash>, ResMut<TriggerHeld>),
 ) {
     let dt = time.delta_secs();
     // No game yet (the main menu): no bar.
     let kinds = presented
-        .zip(own)
-        .zip(swap)
+        .as_deref()
+        .zip(own.as_deref())
+        .zip(swap.as_deref())
         .and_then(|((presented, own), swap)| {
             let (_, sheet) = crate::cast::body_sheet(presented.0.current(), own.0, &swap.level)?;
             Some(
@@ -237,6 +248,7 @@ fn play_scheme(
         kinds,
     };
     let out = scheme.step(&controls, &context, dt);
+    trigger.0 = out.held.contains(&crate::settings::Action::Attack);
     for action in &out.held {
         actions.set_held(*action, true);
     }
@@ -263,10 +275,18 @@ fn play_scheme(
         *shown = labels;
     }
 
+    // A grenade readied: the right trigger throws it (`gestures`), whatever
+    // is in hand.
+    let readied = presented
+        .as_deref()
+        .zip(own.as_deref())
+        .and_then(|(presented, own)| presented.0.current().body(own.0)?.fighter.as_ref())
+        .is_some_and(|f| f.pack.readied == sim::combat::items::Readied::On);
     // A blade in the right hand, in first person: its swings.
-    let blade = held.as_ref().is_some_and(|held| {
-        held.body.is_some() && held.hands[0].is_some_and(|in_hand| in_hand.gun.is_none())
-    });
+    let blade = !readied
+        && held.as_ref().is_some_and(|held| {
+            held.body.is_some() && held.hands[0].is_some_and(|in_hand| in_hand.gun.is_none())
+        });
     // 1:1 blades cut where they are held: no attack of the character's own
     // (the right trigger's or a swing's) with a blade in the right hand.
     if blade && settings.one_to_one >= 0.5 {
@@ -288,6 +308,158 @@ fn play_scheme(
         }
         if starts {
             actions.set_pressed(crate::settings::Action::Attack);
+        }
+    }
+}
+
+/// Whether the right trigger is held as the play scheme read it this
+/// frame (its attack, whether or not a 1:1 blade passes it on).
+#[derive(Resource, Default)]
+struct TriggerHeld(bool);
+
+/// What the hands' motion does beyond cutting (`gestures`): a held
+/// lightsaber's swing sound, and the throws of a lightsaber or a grenade
+/// by a swing with the right trigger held.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn gestures(
+    settings: Res<VrSettings>,
+    trigger: Res<TriggerHeld>,
+    held: Option<Res<crate::play_view::OwnHeld>>,
+    (presented, own, open): (
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::ui_view::UiOpen>>,
+    ),
+    (claim, aim, drawn): (
+        Res<vr::PointerClaim>,
+        Option<Res<crate::play_view::Aim>>,
+        Option<Res<crate::scene::DrawnBlades>>,
+    ),
+    hands: Query<
+        (
+            &Transform,
+            &GlobalTransform,
+            &vr::Tracked,
+            Has<vr::RightAim>,
+        ),
+        Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
+    >,
+    (mut actions, camera_aim, cues): (
+        ResMut<Actions>,
+        Option<ResMut<crate::sim_host::CameraAim>>,
+        Option<ResMut<crate::sound::Cues>>,
+    ),
+    time: Res<Time>,
+    (mut motion, mut tips, mut whooshes): (
+        Local<gestures::Motion>,
+        Local<[gestures::Motion; 2]>,
+        Local<[gestures::Whoosh; 2]>,
+    ),
+    (mut throw, mut left, mut rolled): (Local<gestures::Throw>, Local<(f32, f32)>, Local<u32>),
+) {
+    let dt = time.delta_secs();
+    let menu = claim.0 || open.is_some_and(|open| open.0);
+    let (who, in_hands) = held.map_or((None, [None; 2]), |held| {
+        (held.who.filter(|_| held.body.is_some()), held.hands)
+    });
+    let mut places = [None; 2];
+    for (local, global, tracked, right) in &hands {
+        if tracked.0 {
+            places[usize::from(!right)] = Some((*local, *global));
+        }
+    }
+    let snapshot = presented.as_deref().map(|presented| presented.0.current());
+
+    // The swing sounds: each hand's lit lightsaber, by its tip in the play
+    // space (so walking and turning are not swings).
+    let lit = |n: usize| {
+        let spec = in_hands[n]?.blade_spec?;
+        let [from, tip] = (*drawn.as_deref()?.0.get(spec)?)?;
+        (from.distance(tip) >= 0.3).then_some(())
+    };
+    let blade_way = Quat::from_rotation_x(settings.saber_angle.to_radians()) * Vec3::NEG_Z;
+    let mut heard = Vec::new();
+    for n in 0..2 {
+        let tip = places[n]
+            .filter(|_| who.is_some() && !menu && lit(n).is_some())
+            .map(|(local, _)| local.translation + local.rotation * blade_way);
+        let velocity = tips[n].step(tip, dt);
+        if whooshes[n].step(velocity, settings.swing_sound, dt)
+            && let Some((_, global)) = places[n]
+        {
+            heard.push(global.translation());
+        }
+    }
+    if let (Some(mut cues), Some(snapshot), Some(who)) = (cues, snapshot, who) {
+        let to_game = crate::scene::game_to_bevy().inverse();
+        for at in heard {
+            *rolled = rolled.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let n = (*rolled >> 16) % 8 + 1;
+            cues.0.push(crate::sound::Cue {
+                entity: Some(who),
+                channel: audio::Channel::Weapon,
+                ..crate::sound::Cue::at(
+                    format!("sound/weapons/saber/saberhup{n}.wav"),
+                    to_game * at / asset_ja::UNIT,
+                    snapshot.time_ms as f32,
+                )
+            });
+        }
+    }
+
+    // The throws: the right hand's swing as the right trigger is let go.
+    let right = places[0].filter(|_| who.is_some() && !menu);
+    let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
+    let swing = throw.step(trigger.0, velocity, dt);
+    let readied = snapshot
+        .zip(own.as_deref())
+        .and_then(|(snapshot, own)| snapshot.body(own.0)?.fighter.as_ref())
+        .is_some_and(|f| f.pack.readied == sim::combat::items::Readied::On);
+    let saber = in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
+    let (saber_left, send_left) = &mut *left;
+    if let (Some(swing), Some((local, global))) = (swing, right) {
+        // Into the world's axes: the play space's turn.
+        let turn = global.rotation() * local.rotation.inverse();
+        let swing = turn * swing;
+        if readied && settings.grenade_full_speed > 0.0 {
+            let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
+            let pointing = global.rotation() * Vec3::NEG_Z;
+            let (way, strength) =
+                gestures::grenade_throw(swing, pointing, settings.grenade_full_speed);
+            if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
+                camera_aim.3 = Some(sim::Throw {
+                    aim: hands::hand_aim(global.translation(), way, crosshair),
+                    strength: (strength * 255.0).round() as u8,
+                });
+                *send_left = gestures::THROW_SEND_S;
+            }
+            info!(
+                "vr: a grenade thrown by a swing of {:.1} m/s",
+                swing.length()
+            );
+        } else if saber
+            && !readied
+            && settings.one_to_one >= 0.5
+            && gestures::throws_saber(swing, settings.saber_throw_speed)
+        {
+            *saber_left = gestures::THROW_HOLD_S;
+            info!(
+                "vr: a lightsaber thrown by a swing of {:.1} m/s",
+                swing.length()
+            );
+        }
+        return;
+    }
+    if *saber_left > 0.0 {
+        actions.set_held(crate::settings::Action::DuelAltAttack, true);
+        *saber_left -= dt;
+    }
+    if *send_left > 0.0 {
+        *send_left -= dt;
+        if *send_left <= 0.0
+            && let Some(mut camera_aim) = camera_aim
+        {
+            camera_aim.3 = None;
         }
     }
 }
@@ -1086,6 +1258,7 @@ mod piece_tests {
         check(layer_buttons);
         check(into_actions);
         check(play_scheme);
+        check(gestures);
         check(dress_eyes);
         check(feed_panel);
         check(bubbles_in_place);

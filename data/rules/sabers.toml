@@ -1144,3 +1144,32 @@ summary = "A blade's hit on a player on another machine waits up to {sabers.lag.
 source = "ours"
 see = "sim::combat::saber::grace::wait"
 applies = ["kind:player", "kind:lightsaber", "kind:melee"]
+
+[tracked]
+title = "Blades in Tracked Hands"
+summary = """
+In VR a lightsaber or melee weapon can be held in a tracked hand (the VR
+fork's 1:1 blades): the blade goes where the hand holds it, and it cuts
+only while it moves. It swings while its tip moves faster than
+{sabers.tracked.speed:bare} units a second, and strokes closer together
+than {sabers.tracked.gap_ms:s} are one swing.
+"""
+
+[tracked.speed]
+name = "Swing Speed"
+value = 80.0
+unit = "units/s"
+range = [1.0, 1000.0]
+summary = "A blade in a tracked hand swings, and cuts, while its tip moves faster than {sabers.tracked.speed:bare} units a second (some 2 m/s)."
+source = "the owner's call, 2026-11-25 (VR)"
+see = "sim::world::sabers::TRACKED_SPEED"
+
+[tracked.gap_ms]
+name = "Stroke Gap"
+type = "u64"
+value = 350
+unit = "ms"
+range = [0, 5000]
+summary = "A new stroke of a blade in a tracked hand within {sabers.tracked.gap_ms:s} of the last is the same swing."
+source = "the owner's call, 2026-11-25 (VR)"
+see = "sim::world::sabers::TRACKED_GAP_MS"

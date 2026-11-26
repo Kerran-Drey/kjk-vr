@@ -333,6 +333,7 @@ crates/sim/src/input.rs AIM  # bit flag: a held command button
 crates/sim/src/input.rs ALT_ATTACK  # bit flag: a command button
 crates/sim/src/input.rs ATTACK  # bit flag: a command button
 crates/sim/src/input.rs BLOCK  # bit flag: a held command button
+crates/sim/src/input.rs CALM  # bit flag: a held command button
 crates/sim/src/input.rs FEAT  # bit flag: a held command button
 crates/sim/src/input.rs FORCE_DRAIN  # bit flag: a command button
 crates/sim/src/input.rs FORCE_GRIP  # bit flag: a command button

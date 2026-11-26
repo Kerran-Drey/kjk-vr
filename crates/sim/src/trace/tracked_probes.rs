@@ -5,7 +5,9 @@
 //! blade swept fast through a foe at rest hurts it, though the foe's guard
 //! would have turned an animated swing; held still it hurts no one; a foe's
 //! tracked blade held in its way turns it; and a tracked foe takes
-//! animated swings on its body when its blade is not in the way.
+//! animated swings on its body when its blade is not in the way. A body
+//! holding a tracked blade stands as with none lit, and a creature against
+//! it paces itself calmer (`ai.blades.calm`).
 
 use super::duels::play;
 use crate::Seat;
@@ -118,6 +120,84 @@ fn no_animated_attack() -> Result<String, String> {
     )
 }
 
+/// A body whose blade is held in a tracked hand stands as with no blade
+/// lit (the headset's eyes at a standing height), and a foe's animated
+/// blade still takes its medium style's stance.
+fn tracked_stands_plain() -> Result<String, String> {
+    let ticks = play(&duel("tick 240 x0=60\ntick 60 x0=60"))?;
+    let legs = |n: u8| {
+        ticks
+            .last()
+            .and_then(|tick| tick.own(Seat(n)))
+            .and_then(|entity| entity.player)
+            .map(|ps| ps.legs.anim)
+    };
+    let (held, animated) = (legs(0), legs(1));
+    check(
+        held == Some(crate::motion::Anim::BOTH_STAND1)
+            && animated == Some(crate::motion::Anim::BOTH_STAND2),
+        format!("the tracked body's legs play {held:?}, the foe's {animated:?}"),
+    )
+}
+
+/// A creature's pacing against a held blade (`Sight::calm`, under JA's
+/// rules): a timid creature (its starting Aggression) that would back away
+/// from a foe at its blade's tip closes in once rested, walks, chains at
+/// most `ai.blades.calm.chain_most` swings, and after its swing ends backs
+/// away and rests at least `ai.blades.calm.rest_ms`.
+fn calm_pacing() -> Result<String, String> {
+    use crate::combat::pace::{Dice, Keys, Pace, Way};
+    use crate::snapshot::SimId;
+    let clear = |_: i8, _: i8| true;
+    let think = |pace: &mut Pace, sight: &crate::combat::pace::Sight, now: u64| {
+        let mut dice = Dice::new(now, SimId(1));
+        let (way, reaction) = pace.decide(sight, now, &mut dice, &clear);
+        let keys = pace.finish(
+            Keys::default(),
+            sight,
+            reaction,
+            now,
+            &mut dice,
+            &clear,
+            0.0,
+            0.0,
+        );
+        (way, keys)
+    };
+    let mut sight = super::duelling_probes::duel_sight(120.0);
+    sight.duel = false;
+    let mut usual = Pace {
+        aggression: rules::ai::blades::aggression::START,
+        ..Pace::default()
+    };
+    let (usual_way, _) = think(&mut usual, &sight, 1_000);
+    sight.calm = true;
+    let mut calm = Pace {
+        aggression: rules::ai::blades::aggression::START,
+        ..Pace::default()
+    };
+    let (closes, keys) = think(&mut calm, &sight, 1_000);
+    let chain = calm.chain_limit;
+    // Its swing, then the end of it.
+    sight.own_swinging = true;
+    think(&mut calm, &sight, 5_000);
+    sight.own_swinging = false;
+    let (after, _) = think(&mut calm, &sight, 5_200);
+    let rests = calm.rest_until >= 5_200 + rules::ai::blades::calm::REST_MS;
+    check(
+        closes == Way::Advance
+            && keys.walk
+            && chain == rules::ai::blades::calm::CHAIN_MOST as u8
+            && after == Way::Retreat
+            && rests,
+        format!(
+            "usually {usual_way:?}; calm: {closes:?} (walking {}), chain {chain}, \
+             after its swing {after:?}, rests until {}",
+            keys.walk, calm.rest_until
+        ),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
@@ -125,6 +205,8 @@ pub fn probes() -> Checks {
         ("tracked_blade_turns_a_sweep", met_blade_turns()),
         ("tracked_foe_has_no_guard", tracked_foe_has_no_guard()),
         ("tracked_no_animated_attack", no_animated_attack()),
+        ("tracked_stands_plain", tracked_stands_plain()),
+        ("tracked_calm_pacing", calm_pacing()),
     ]
 }
 

@@ -1316,10 +1316,13 @@ impl Controls {
 #[derive(Resource, Default)]
 /// The third is the tracked hands' blades (`Command::blades`), by blade
 /// slot, set by the VR view while its 1:1 blades are on.
+/// The fourth is a gesture throw (`Command::throw`), set by the VR view a
+/// moment as a swing lets a grenade go.
 pub struct CameraAim(
     pub [i8; 3],
     pub [Option<sim::HandAim>; 2],
     pub [Option<sim::HandAim>; 2],
+    pub Option<sim::Throw>,
 );
 
 /// The player's command in `kjk play`: the mouse looks, WASD moves (or the
@@ -1396,6 +1399,7 @@ pub(crate) fn player_command(
         hand: None,
         left_hand: None,
         blades: [None; 2],
+        throw: None,
     };
     let mut command = share_button(command, actions.block_shared, || *hand);
     let own_key = held(Action::DuelAltAttack);
@@ -2806,6 +2810,7 @@ fn advance(
                 hand: camera_aim.1[0],
                 left_hand: camera_aim.1[1],
                 blades: camera_aim.2,
+                throw: camera_aim.3,
                 ..command
             }),
             (_, _, own) => own,

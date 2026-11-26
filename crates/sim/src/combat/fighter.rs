@@ -1080,5 +1080,6 @@ pub(crate) fn decode_command(input: &mut Reader) -> Result<Command, DecodeError>
         hand: None,
         left_hand: None,
         blades: [None; 2],
+        throw: None,
     })
 }

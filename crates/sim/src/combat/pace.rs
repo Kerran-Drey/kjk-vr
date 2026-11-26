@@ -23,6 +23,7 @@ use crate::snapshot::SimId;
 use crate::wire::{DecodeError, Reader, Writer};
 use rules::ai::blades;
 use rules::ai::blades::aggression;
+use rules::ai::blades::calm;
 use rules::ai::blades::circling;
 use rules::ai::blades::distance;
 use rules::ai::blades::events;
@@ -610,6 +611,9 @@ pub enum Arms {
 /// What a mind knows on a think.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sight {
+    /// Its enemy's blade is held in a tracked hand (the VR fork's): it
+    /// paces itself calmer (`ai.blades.calm`).
+    pub calm: bool,
     pub foe: SimId,
     /// From its blade's tip to where its enemy will be (`LEAD_MS`; units).
     pub gap: f32,
@@ -1154,7 +1158,13 @@ impl Pace {
         self.events(sight, now, dice);
         self.rise(sight, now, dice);
         if !sight.duel {
-            self.circle(now, dice, clear);
+            self.circle(now, dice, clear, sight.calm);
+            if sight.calm {
+                self.calm_chain();
+                self.note_rest(sight, now, dice);
+                let way = self.way(sight, now);
+                return (self.keep_decision(way, now), Reaction::None);
+            }
             return (self.way(sight, now), Reaction::None);
         }
         self.forget_when_stale(now);
@@ -1163,12 +1173,15 @@ impl Pace {
             self.circle_left_until = 0;
             self.circle_right_until = 0;
         } else {
-            self.circle(now, dice, clear);
+            self.circle(now, dice, clear, sight.calm);
         }
         self.watch_target(sight, now);
         let reaction = self.read(sight, now);
         self.tier = sight.tier;
         self.chain_limit = chain_limit(sight.tier, reaction == Reaction::Press);
+        if sight.calm {
+            self.calm_chain();
+        }
         self.note_special(sight, reaction, now);
         self.note_rest(sight, now, dice);
         if let Some(way) = self.charging_step(sight, reaction, now, dice) {
@@ -1237,14 +1250,32 @@ impl Pace {
         self.sidestep_until = 0;
     }
 
-    /// A rest between attacks begins when its own swing ends.
+    /// A rest between attacks begins when its own swing ends. Against a
+    /// held blade (`Sight::calm`) it backs away first and rests longer.
     fn note_rest(&mut self, sight: &Sight, now: u64, dice: &mut Dice) {
         if sight.own_swinging {
             self.swung = true;
         } else if self.swung {
             self.swung = false;
-            self.rest_until = now + rest_ms(sight.tier, dice);
+            let rest = rest_ms(sight.tier, dice);
+            self.rest_until = now + rest;
+            if sight.calm {
+                let calm_rest = (rest as f32 * calm::REST_SCALE) as u64;
+                self.rest_until = now + calm_rest.max(calm::REST_MS);
+                self.decided_until = now + roll_ms(dice, calm::RETREAT_MS);
+                self.decided_way = -1;
+                self.sidestep_until = 0;
+            }
         }
+    }
+
+    /// Against a held blade, a chain no longer than `ai.blades.calm.chain_most`.
+    fn calm_chain(&mut self) {
+        let most = calm::CHAIN_MOST as u8;
+        self.chain_limit = match self.chain_limit {
+            0 => most,
+            limit => limit.min(most),
+        };
     }
 
     /// The special move whose keys it presses, if any.
@@ -1881,9 +1912,12 @@ impl Pace {
                 Reaction::StepAway => false,
                 Reaction::BackOff => true,
                 _ if guarded => true,
+                _ if sight.calm && centres <= calm::WALK_WITHIN => true,
                 _ => walks(centres, sight.ranged, receding_ms, within_reach(sight)),
             };
-        } else if keys.forward == 0 && now < self.walk_until {
+        } else if (keys.forward == 0 && now < self.walk_until)
+            || (sight.calm && sight.gap + TIP <= calm::WALK_WITHIN)
+        {
             keys.walk = true;
         }
 
@@ -2100,14 +2134,19 @@ impl Pace {
 
     /// With no step and no wait running, it may start to circle at a walk;
     /// otherwise it waits before asking again.
-    fn circle(&mut self, now: u64, dice: &mut Dice, clear: &dyn Fn(i8, i8) -> bool) {
+    fn circle(&mut self, now: u64, dice: &mut Dice, clear: &dyn Fn(i8, i8) -> bool, calm: bool) {
         let idle = now >= self.circle_pause_until
             && now >= self.circle_left_until
             && now >= self.circle_right_until;
         if !idle {
             return;
         }
-        if dice.one_in(circling::ODDS) {
+        let odds = if calm {
+            calm::CIRCLING_ODDS
+        } else {
+            circling::ODDS
+        };
+        if dice.one_in(odds) {
             self.step_aside(
                 now,
                 dice,
@@ -2125,6 +2164,21 @@ impl Pace {
     fn way(&self, sight: &Sight, now: u64) -> Way {
         let parrying = now < self.guard_until && RANK <= LIEUTENANT;
         let may_close = !parrying && sight.grounded;
+        // Against a held blade: while it rests it keeps out of reach, and
+        // once rested it closes in to attack.
+        if sight.calm && sight.gap > distance::INSIDE && sight.gap <= distance::FAR {
+            return if now < self.rest_until {
+                if sight.gap <= 0.0 {
+                    Way::Retreat
+                } else {
+                    Way::Hold
+                }
+            } else if sight.gap > 0.0 && may_close {
+                Way::Advance
+            } else {
+                Way::Hold
+            };
+        }
         let timid = self.aggression < distance::BACK_BELOW;
         let bold = self.aggression > distance::CLOSE_ABOVE && may_close;
         let gap = sight.gap;

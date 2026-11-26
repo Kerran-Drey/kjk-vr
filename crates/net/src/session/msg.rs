@@ -576,7 +576,9 @@ const LEFT_HAND: u16 = 1 << 11;
 /// The tracked blades (`Command::blades`), each its own bit.
 const BLADE: u16 = 1 << 12;
 const SECOND_BLADE: u16 = 1 << 13;
-const ALL: u16 = (SECOND_BLADE << 1) - 1;
+/// A gesture throw (`Command::throw`).
+const THROW: u16 = 1 << 14;
+const ALL: u16 = (THROW << 1) - 1;
 
 /// Appends `command` coded against `before`: a varint mask of the fields
 /// that changed (one byte while only the first seven do), then each.
@@ -597,6 +599,7 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         hand,
         left_hand,
         blades,
+        throw,
     } = *command;
     let mut body = Vec::new();
     let mut mask = 0;
@@ -645,6 +648,11 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
             mask |= bit;
             put_hand(&mut body, hand);
         }
+    }
+    if throw != before.throw {
+        mask |= THROW;
+        put_hand(&mut body, throw.map(|throw| throw.aim));
+        body.push(throw.map_or(0, |throw| throw.strength));
     }
     put_varint(out, u64::from(mask));
     out.extend(body);
@@ -768,6 +776,12 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
             blades[n] = read_hand(input, before.blades[n])?;
         }
     }
+    let mut throw = before.throw;
+    if mask & THROW != 0 {
+        let aim = read_hand(input, before.throw.map(|throw| throw.aim))?;
+        let strength = input.u8("throw")?;
+        throw = aim.map(|aim| sim::Throw { aim, strength });
+    }
     let [forward, right, up] = axes;
     Ok(Command {
         angles,
@@ -783,6 +797,7 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
         hand,
         left_hand,
         blades,
+        throw,
     })
 }
 
@@ -1137,6 +1152,18 @@ mod hand_tests {
             ..both
         };
         assert_eq!(round_trip(&both, &blading), blading);
+        let throwing = Command {
+            throw: Some(sim::Throw {
+                aim: sim::HandAim {
+                    from: [-3, 0, 7],
+                    angles: [1_000, -2_000],
+                },
+                strength: 200,
+            }),
+            ..blading
+        };
+        assert_eq!(round_trip(&blading, &throwing), throwing);
+        assert_eq!(round_trip(&throwing, &both), both);
         assert_eq!(round_trip(&blading, &held), held);
         // Unchanged, it costs nothing beyond the mask.
         let mut bytes = Vec::new();

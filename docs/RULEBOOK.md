@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `386315d9c09d779f`.
+Edition `a811f7fcf937e7de`.
 
 ## Contents
 
@@ -108,6 +108,7 @@ Edition `386315d9c09d779f`.
   - [Clashes](#sabers-clash)
   - [Striking a Thrown Lightsaber](#sabers-smash)
   - [Lag](#sabers-lag)
+  - [Blades in Tracked Hands](#sabers-tracked)
 - [Saber Moves](#saber-moves)
   - [Styles and Feats](#saber-moves-styles)
   - [Special Attack Costs](#saber-moves-costs)
@@ -3999,6 +4000,26 @@ A blade's hit on a player on another machine waits up to 0.1 seconds for that pl
 
 <sub>Source: ours. Code: `sim::combat::saber::grace::wait`.</sub>
 
+### <a id="sabers-tracked"></a>Blades in Tracked Hands
+
+In VR a lightsaber or melee weapon can be held in a tracked hand (the VR
+fork's 1:1 blades): the blade goes where the hand holds it, and it cuts
+only while it moves. It swings while its tip moves faster than
+80 units a second, and strokes closer together
+than 0.35 seconds are one swing.
+
+<a id="sabers-tracked-speed"></a>**Swing Speed** = **2 meters per second** (`80 units/s`) · `sabers.tracked.speed`
+
+A blade in a tracked hand swings, and cuts, while its tip moves faster than 80 units a second (some 2 m/s).
+
+<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::world::sabers::TRACKED_SPEED`.</sub>
+
+<a id="sabers-tracked-gap-ms"></a>**Stroke Gap** = **0.35 seconds** (`350 ms`) · `sabers.tracked.gap_ms`
+
+A new stroke of a blade in a tracked hand within 0.35 seconds of the last is the same swing.
+
+<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::world::sabers::TRACKED_GAP_MS`.</sub>
+
 ## <a id="saber-moves"></a>Saber Moves
 
 The player chooses a character's next move with [Attack], the movement keys
@@ -7236,6 +7257,62 @@ least **1 second** · most **2 seconds**
 After a creature has kept to a direction, it does not commit to the same direction again for 1 second to 2 seconds.
 
 <sub>Source: JA: a Jedi NPC's direction changes. Code: `sim::combat::pace::Pace::hold`.</sub>
+
+#### <a id="ai-blades-calm"></a>Against a Held Blade
+
+Against an enemy whose lightsaber is held in a tracked hand (the VR fork's
+1:1 blades), a creature fights at a calmer pace, so the player can watch its
+blade and block it. It walks rather than runs when it is within
+9.8 meters, and circles more often. When it is rested it
+closes in and attacks, swings at most 2 times in a
+row, at 0.75 of its usual pace, and then backs
+away for 0.7 seconds to 1.5 seconds
+and rests 1.5 times as long as usual before it
+comes in again.
+
+<a id="ai-blades-calm-walk-within"></a>**Calm Walk Distance** = **9.8 meters** (`384 units`) · `ai.blades.calm.walk_within`
+
+Against a held blade, a creature walks instead of running when it is within 9.8 meters of its enemy.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::combat::pace::Pace::finish`.</sub>
+
+<a id="ai-blades-calm-circling-odds"></a>**Calm Circling Chance** = **1** · `ai.blades.calm.circling_odds`
+
+Against a held blade, each time a creature tries there is a 1 in (1 + 1) chance that it starts to circle.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::combat::pace::Pace::circle`.</sub>
+
+<a id="ai-blades-calm-chain-most"></a>**Calm Chain** = **2** · `ai.blades.calm.chain_most`
+
+Against a held blade, a creature swings at most 2 times in a row.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::motion::Move::chain_done`.</sub>
+
+<a id="ai-blades-calm-swing-speed"></a>**Calm Swing Pace** = **0.75** · `ai.blades.calm.swing_speed`
+
+Against a held blade, a creature's attacks play at 0.75 of their usual pace.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::motion::saber`.</sub>
+
+<a id="ai-blades-calm-retreat-ms"></a>**Calm Retreat** = **0.7 seconds / 1.5 seconds** (`700 / 1500 ms`) · `ai.blades.calm.retreat_ms`
+
+least **0.7 seconds** · most **1.5 seconds**
+
+Against a held blade, a creature backs away for 0.7 seconds to 1.5 seconds after its attacks.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::combat::pace::Pace::note_rest`.</sub>
+
+<a id="ai-blades-calm-rest-scale"></a>**Calm Rest** = **1.5** · `ai.blades.calm.rest_scale`
+
+Against a held blade, a creature rests 1.5 times as long between its attacks.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::combat::pace::Pace::note_rest`.</sub>
+
+<a id="ai-blades-calm-rest-ms"></a>**Calm Least Rest** = **0.8 seconds** (`800 ms`) · `ai.blades.calm.rest_ms`
+
+Against a held blade, a creature rests at least 0.8 seconds between its attacks, under any saber rules.
+
+<sub>Source: the owner's call, 2026-11-26 (VR). Code: `sim::combat::pace::Pace::note_rest`.</sub>
 
 #### <a id="ai-blades-striking"></a>Melee Attacks
 

@@ -438,7 +438,7 @@ impl Move<'_, '_> {
                 let anim = if forward_gait(legs) {
                     legs
                 } else {
-                    Self::blade_stance(&arms.fighter.saber, pair)
+                    self.stance_of(&arms.fighter.saber, pair)
                 };
                 self.animator
                     .play(self.ps, Parts::UPPER, anim, play_flags::WHEN_FREE);
@@ -1480,7 +1480,9 @@ impl Move<'_, '_> {
     fn chain_done(&mut self, arms: &mut Arms, current: SaberMove, next: SaberMove) -> bool {
         let chain = i32::from(arms.fighter.saber.chain);
         let limit = arms.fighter.mind.pace.chain_limit;
-        if arms.rules.duel() && !arms.player && limit != 0 && chain >= i32::from(limit) {
+        // Against a held blade (`holds::CALM`) under any rules.
+        let calm = self.cmd.holds & crate::input::holds::CALM != 0;
+        if (arms.rules.duel() || calm) && !arms.player && limit != 0 && chain >= i32::from(limit) {
             return true;
         }
         match arms.fighter.saber.style {
@@ -1562,7 +1564,7 @@ impl Move<'_, '_> {
         }
 
         let pair = arms.kit.forced_style(arms.fighter.hand) == Some(Style::Dual);
-        let stance = Self::blade_stance(&arms.fighter.saber, pair);
+        let stance = self.stance_of(&arms.fighter.saber, pair);
         let legs = self.ps.legs.anim;
         if is_lit_stance(anim) || anim == BOTH_STAND1 {
             let still_legs = standing(legs)
@@ -1594,7 +1596,12 @@ impl Move<'_, '_> {
         };
 
         let duel = arms.rules.duel().then_some(&arms.fighter.saber.duel);
-        let speed = move_speed(duel, arms.kit, style, anim, next, self.time_ms);
+        let mut speed = move_speed(duel, arms.kit, style, anim, next, self.time_ms);
+        // A creature against a held blade swings slower (`ai.blades.calm`).
+        let calm = self.cmd.holds & crate::input::holds::CALM != 0 && !arms.player;
+        if calm && (next.attack() || next.start() || next.transition() || next.ret()) {
+            speed *= rules::ai::blades::calm::SWING_SPEED;
+        }
         self.animator.play_at(self.ps, parts, anim, set, speed);
         if parts != Parts::LOWER
             && matches!(self.ps.legs.anim, BOTH_ARIAL_LEFT | BOTH_ARIAL_RIGHT)

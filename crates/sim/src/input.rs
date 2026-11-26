@@ -61,6 +61,27 @@ pub struct Command {
     /// runs. A blade sent is placed there, not where the animation holds it,
     /// and cuts as fast as it moves (`world::sabers`). Live only, as `hand`.
     pub blades: [Option<HandAim>; 2],
+    /// A throw made by a tracked hand's swing (the VR fork's gesture
+    /// grenade): the grenade the attack button lets go leaves from its
+    /// point along its way, at its strength rather than the charge's
+    /// (`world::firing`). Live only, as `hand`.
+    pub throw: Option<Throw>,
+}
+
+/// A thrown grenade's start, way and strength (`Command::throw`): the
+/// hand's point and the swing's way as a `HandAim`, and the strength of the
+/// throw out of 255 (the charge's 0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Throw {
+    pub aim: HandAim,
+    pub strength: u8,
+}
+
+impl Throw {
+    /// Its strength as a charge's (0 to 1).
+    pub fn charge(&self) -> f32 {
+        f32::from(self.strength) / 255.0
+    }
 }
 
 /// A tracked aiming hand: its point off the crosshair point
@@ -197,6 +218,10 @@ pub mod holds {
     pub const AIM: u8 = 1 << 2;
     /// A blaster's feat attack.
     pub const FEAT: u8 = 1 << 3;
+    /// A creature fights an enemy whose blade is held in a tracked hand
+    /// (the VR fork's): its attacks play slower and chain less
+    /// (`ai.blades.calm`). A mind's, never a player's.
+    pub const CALM: u8 = 1 << 4;
 }
 
 /// How many seats there can be: every value of a `Seat`.
@@ -295,6 +320,7 @@ impl TickInput {
                 hand: _,
                 left_hand: _,
                 blades: _,
+                throw: _,
             } = *command;
             for angle in angles {
                 out.u16(angle as u16);
@@ -358,6 +384,7 @@ impl TickInput {
                 hand: None,
                 left_hand: None,
                 blades: [None; 2],
+                throw: None,
             };
             commands.insert(Seat(seat), command);
         }

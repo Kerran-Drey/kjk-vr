@@ -100,10 +100,10 @@ pub(super) const SABER: u32 = 1 << 30;
 const VIEW_REACH: f32 = 4096.0;
 /// A tracked blade swings while its tip moves faster than this (units a
 /// second: some 2 m/s).
-pub const TRACKED_SPEED: f32 = 80.0;
+pub const TRACKED_SPEED: f32 = rules::sabers::tracked::SPEED;
 /// A tracked blade's strokes are this far apart at least (ms): a new
 /// stroke within it is the same swing.
-pub const TRACKED_GAP_MS: u64 = 350;
+pub const TRACKED_GAP_MS: u64 = rules::sabers::tracked::GAP_MS;
 
 /// The tick's saber boxes (units), by holder: what bolts clip against
 /// (rulebook 5.6), for `fly`.

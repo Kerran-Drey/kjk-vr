@@ -51,6 +51,9 @@ pub struct VrSettings {
     pub crosshair_size: f32,
     pub portraits_shown: f32,
     pub blade_marks: f32,
+    pub swing_sound: f32,
+    pub saber_throw_speed: f32,
+    pub grenade_full_speed: f32,
     pub hit_rumble: f32,
     pub melee_turn: f32,
     pub one_to_one: f32,
@@ -90,6 +93,9 @@ impl Default for VrSettings {
             crosshair_size: 0.0,
             portraits_shown: 0.0,
             blade_marks: 0.0,
+            swing_sound: 0.0,
+            saber_throw_speed: 0.0,
+            grenade_full_speed: 0.0,
             hit_rumble: 0.0,
             melee_turn: 0.0,
             one_to_one: 0.0,
@@ -117,7 +123,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 34] = [
+const KEYS: [Key; 37] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -355,6 +361,27 @@ const KEYS: [Key; 34] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.blade_marks,
+    },
+    Key {
+        name: "swing_sound",
+        about: "How fast (m/s) a held lightsaber's tip must move for its swing to be heard; a new swing sound plays when the blade turns into a new stroke (0 = off).",
+        default: 2.0,
+        range: (0.0, 10.0),
+        field: |s| &mut s.swing_sound,
+    },
+    Key {
+        name: "saber_throw_speed",
+        about: "With a lightsaber, hold the right trigger, swing sideways at least this fast (m/s) and let go of the trigger to throw it (0 = off).",
+        default: 2.0,
+        range: (0.0, 10.0),
+        field: |s| &mut s.saber_throw_speed,
+    },
+    Key {
+        name: "grenade_full_speed",
+        about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as far as a full throw when your hand moves this fast (m/s) (0 = the old way: how long the trigger is held).",
+        default: 5.0,
+        range: (0.0, 20.0),
+        field: |s| &mut s.grenade_full_speed,
     },
 ];
 

@@ -3291,6 +3291,10 @@ impl LiveBlades {
 #[derive(Resource, Default)]
 pub struct DrawnBlades(pub Vec<Option<[Vec3; 2]>>);
 
+/// Present (the VR fork's), a blade whose hilt is hidden is not drawn.
+#[derive(Resource, Default)]
+pub struct BladesFollowHilts;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LiveBlade {
     /// Lit: it grows to full length, as JA's cgame grows it
@@ -3731,6 +3735,7 @@ fn draw_blades(
     cameras: Query<&GlobalTransform, With<FlyCamera>>,
     mut stores: crate::model_fx::SprayStores,
     (mut lights, mut facts): (ResMut<BladeLights>, ResMut<DumpFacts>),
+    (shown, follow): (Query<&InheritedVisibility>, Option<Res<BladesFollowHilts>>),
 ) {
     let Ok(camera) = cameras.single() else {
         return;
@@ -3757,6 +3762,11 @@ fn draw_blades(
         let Ok(hilt) = transforms.get(blade.hilt) else {
             continue;
         };
+        // Where blades follow their hilts (the VR fork's, whose hilts hide
+        // while a menu is up), a hidden hilt draws no blade.
+        if follow.is_some() && shown.get(blade.hilt).is_ok_and(|shown| !shown.get()) {
+            continue;
+        }
         let blade = &mut *blade;
         let origin = hilt.transform_point(blade.origin);
         let dir = hilt

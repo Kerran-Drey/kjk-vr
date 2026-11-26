@@ -221,9 +221,6 @@ struct Seen {
     next_event: u16,
     /// Its last perfect block (`Duel::perfect_at`).
     perfect_at: u64,
-    /// When its swing last began (`Swing::struck_ms`): a new one without an
-    /// attacking move is a stroke of a blade held in a tracked hand.
-    struck_ms: u64,
 }
 
 /// How a blade last met a wall: where in the last client frame (units),
@@ -595,7 +592,6 @@ fn changes(
         saber_move: f.saber.current_move,
         next_event: f.next_event,
         perfect_at: f.saber.duel.perfect_at,
-        struck_ms: f.swing.struck_ms,
     };
     let Some(before) = blades.seen.insert(entity.id, now) else {
         return;
@@ -635,10 +631,10 @@ fn changes(
     }
     let attack =
         now.saber_move.attack() && (!now.saber_move.kick() || now.saber_move == Move::HILT_BASH);
-    // A stroke of a blade held in a tracked hand (the VR fork's 1:1
-    // blades): a new swing begun by no attacking move.
-    let stroke = !now.saber_move.attack() && now.struck_ms > before.struck_ms && f.alive();
-    if (attack && now.saber_move != before.saber_move) || stroke {
+    // A blade held in a tracked hand (the VR fork's 1:1 blades) is heard
+    // as the controller swings it (`vr_view::gestures`), not by the sim's
+    // strokes.
+    if attack && now.saber_move != before.saber_move {
         let name = match (saber, row(entity)) {
             (Some(_), _) => Some(numbered("saber/saberhup", rng.roll_between(1, 8))),
             (None, Some((kotor, row))) => kotor.swing(row, Swing::Short, &mut rng),

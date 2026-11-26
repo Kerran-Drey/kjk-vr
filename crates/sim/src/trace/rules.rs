@@ -997,6 +997,7 @@ fn lock_codec(m: &mut Maker, r: &mut Record) {
 /// A foe made up for a think.
 fn sight(g: &mut Gen, now: u64) -> Sight {
     Sight {
+        calm: false,
         foe: SimId(g.below(3) + 1),
         gap: g.range(-20.0, 400.0),
         in_view: g.chance(0.8),

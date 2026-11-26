@@ -249,6 +249,7 @@ impl Script {
                     hand: None,
                     left_hand: None,
                     blades: [None; 2],
+                    throw: None,
                 };
             }
             from = to;

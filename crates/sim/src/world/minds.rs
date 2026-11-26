@@ -120,6 +120,9 @@ struct Seen {
     /// (standing on the ground, not down, held or in a saber lock): a mind
     /// with bare hands under the Advanced rules grabs it (`grapples`).
     hurt: bool,
+    /// Its blades are held in tracked hands (`Command::blades`, the VR
+    /// fork's): those fighting it pace themselves calmer (`ai.blades.calm`).
+    tracked: bool,
 }
 
 impl Seen {
@@ -345,6 +348,7 @@ pub(super) fn think(
                     && !fighting.0.saber.floored()
                     && fighting.0.grapple.is_none()
                     && fighting.0.saber.lock.is_none(),
+                tracked: fighting.0.last_command.blades.iter().any(Option::is_some),
                 still: crate::stealth::pace(player.0.velocity).0,
                 size: object
                     .and_then(|object| object.facts.as_ref())
@@ -2263,6 +2267,9 @@ fn fight(
     if keys.kick {
         command.holds |= crate::input::holds::KICK;
     }
+    if target.tracked {
+        command.holds |= crate::input::holds::CALM;
+    }
     // Below a target's perch it steps to the edge of the floor, whatever its
     // swing's keys say, and stands there and swings.
     if let Some(spot) = stand_at {
@@ -2314,6 +2321,7 @@ fn sight_of(ps: &MotionState, own: &Own, target: &Seen) -> pace::Sight {
     let receding = pace::moving_away(target.ps.velocity, me_to_it);
     let (target_ahead, ..) = math::angle_vectors(target.ps.view);
     pace::Sight {
+        calm: target.tracked,
         foe: target.id,
         gap,
         in_view,

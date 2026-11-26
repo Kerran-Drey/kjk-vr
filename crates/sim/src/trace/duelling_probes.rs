@@ -607,8 +607,9 @@ fn runs_after_a_backing_target() -> Result<String, String> {
 
 /// A melee target `apart` units away (centre to centre) that does not
 /// move, seen by a creature that holds its place.
-fn duel_sight(apart: f32) -> Sight {
+pub(super) fn duel_sight(apart: f32) -> Sight {
     Sight {
+        calm: false,
         foe: SimId(2),
         gap: apart - TIP,
         in_view: true,
