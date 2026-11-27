@@ -58,6 +58,10 @@ pub struct VrSettings {
     pub eye_offset: f32,
     pub two_hands: f32,
     pub two_hand_pivot: f32,
+    pub full_body: f32,
+    pub arm_scale: f32,
+    pub elbow_out: f32,
+    pub body_back: f32,
     pub own_hand: f32,
     pub hand_back: f32,
     pub hand_up: f32,
@@ -134,6 +138,10 @@ impl Default for VrSettings {
             eye_offset: 0.0,
             two_hands: 0.0,
             two_hand_pivot: 0.0,
+            full_body: 0.0,
+            arm_scale: 0.0,
+            elbow_out: 0.0,
+            body_back: 0.0,
             own_hand: 0.0,
             hand_back: 0.0,
             hand_up: 0.0,
@@ -191,7 +199,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 71] = [
+const KEYS: [Key; 75] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -593,28 +601,28 @@ const KEYS: [Key; 71] = [
     },
     Key {
         name: "own_hand",
-        about: "1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: the plain hand.",
+        about: "Without full_body, 1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: the plain hand.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.own_hand,
     },
     Key {
         name: "hand_back",
-        about: "Moves your character's own left hand back (metres; negative forward) on the controller.",
+        about: "Moves your hands (the body's, or the left one without it) back on the controllers (metres; negative forward).",
         default: 0.0,
         range: (-0.3, 0.3),
         field: |s| &mut s.hand_back,
     },
     Key {
         name: "hand_up",
-        about: "Moves your character's own left hand up (metres; negative down) on the controller.",
+        about: "Moves your hands up on the controllers (metres; negative down).",
         default: 0.0,
         range: (-0.3, 0.3),
         field: |s| &mut s.hand_up,
     },
     Key {
         name: "hand_roll",
-        about: "Turns your character's own left hand about the controller's pointing axis (degrees).",
+        about: "Turns your hands about the controllers' pointing axis (degrees; the right hand the mirror way).",
         default: 0.0,
         range: (-180.0, 180.0),
         field: |s| &mut s.hand_roll,
@@ -639,6 +647,34 @@ const KEYS: [Key; 71] = [
         default: 0.5,
         range: (0.0, 1.0),
         field: |s| &mut s.two_hand_pivot,
+    },
+    Key {
+        name: "full_body",
+        about: "1: in first person your character's body shows (its head hidden), its arms reaching for the controllers and its hands turning with them; 0: no body, the floating left hand.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.full_body,
+    },
+    Key {
+        name: "arm_scale",
+        about: "How far the body's hands go out from its shoulders for your hands' reach (1 = as far as your controllers; more for a character with longer arms than yours).",
+        default: 1.0,
+        range: (0.3, 3.0),
+        field: |s| &mut s.arm_scale,
+    },
+    Key {
+        name: "elbow_out",
+        about: "How far the body's elbows bend outward, away from its sides (0 = straight down and back; 1 = as much out as down).",
+        default: 0.5,
+        range: (0.0, 3.0),
+        field: |s| &mut s.elbow_out,
+    },
+    Key {
+        name: "body_back",
+        about: "How far behind your view the body stands (metres), so its collar and shoulders do not fill the view.",
+        default: 0.05,
+        range: (-0.5, 0.5),
+        field: |s| &mut s.body_back,
     },
     Key {
         name: "eye_offset",
@@ -701,7 +737,7 @@ const LAYOUT: &str = "# kjk VR settings (layout 2).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 13] = [
+const CHAPTERS: [(&str, &[&str]); 14] = [
     (
         "View and turning",
         &[
@@ -760,7 +796,11 @@ const CHAPTERS: [(&str, &[&str]); 13] = [
         ],
     ),
     (
-        "Left hand and two-handed grip",
+        "Body and arms",
+        &["full_body", "arm_scale", "elbow_out", "body_back"],
+    ),
+    (
+        "Hands and two-handed grip",
         &[
             "own_hand",
             "hand_back",

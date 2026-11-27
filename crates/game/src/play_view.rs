@@ -223,12 +223,25 @@ pub struct OwnHeld {
     pub who: Option<sim::SimId>,
     pub body: Option<Entity>,
     pub hands: [Option<crate::weapons::InHand>; 2],
+    /// Its body's model (the scene's index) and node entities, a KOTOR
+    /// body's: where `vr_view` finds its arms.
+    pub kotor: Option<(usize, Vec<Entity>)>,
 }
 
 fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
     let me = eyes.0;
     held.who = me;
-    held.body = me.and_then(|me| Some(view.cast.drawn_body(me)?.root));
+    let drawn = me.and_then(|me| view.cast.drawn_body(me));
+    held.body = drawn.as_ref().map(|drawn| drawn.root);
+    let kotor = drawn.and_then(|drawn| drawn.kotor);
+    if held
+        .kotor
+        .as_ref()
+        .map(|(model, nodes)| (*model, nodes.as_slice()))
+        != kotor
+    {
+        held.kotor = kotor.map(|(model, nodes)| (model, nodes.to_vec()));
+    }
     held.hands = me
         .and_then(|me| view.cast.wielded(me))
         .map_or([None; 2], crate::weapons::Wielded::in_hand);

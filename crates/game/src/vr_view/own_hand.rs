@@ -4,7 +4,8 @@
 //! with gloved armour) and changes as the outfit or the character does.
 //!
 //! The body (hidden in first person) is skinned to its bones; the hand is
-//! the part of its skin that leans to the `lhand_g` bone (or `lhand`) and
+//! the part of its skin that leans to the `lhand_g` bone (or `lhand`; found
+//! by the model's node names, `body::find_arms`: the drawn bones have none) and
 //! the bones under it (the fingers), parted from the rest as a severed limb is
 //! (`ragdoll::cut`, `severing`) and closed at the wrist. It is posed once,
 //! as the body's bones stand when it is cut, into the hand bone's frame,
@@ -47,20 +48,16 @@ pub(super) struct CutFrom {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn own_hand(
     mut commands: Commands,
-    (held, settings, claim, open, two_handed): (
+    (held, settings, claim, open, two_handed, arms): (
         Option<Res<OwnHeld>>,
         Res<super::VrSettings>,
         Res<vr::PointerClaim>,
         Option<Res<crate::ui_view::UiOpen>>,
         Res<super::hands::TwoHanded>,
+        Res<super::body::BodyArms>,
     ),
     aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
-    (children, names, parents, places): (
-        Query<&Children>,
-        Query<&Name>,
-        Query<&ChildOf>,
-        Query<&GlobalTransform>,
-    ),
+    (children, parents, places): (Query<&Children>, Query<&ChildOf>, Query<&GlobalTransform>),
     skins: Query<(
         &Mesh3d,
         &Skin,
@@ -93,8 +90,10 @@ pub(super) fn own_hand(
         .copied()
         .filter(|e| skins.contains(*e))
         .collect();
+    // The left hand bone, by the model's names (`body::find_arms`).
+    let lhand = arms.arms.map(|arms| arms[1].hand);
     let now = CutFrom {
-        body,
+        body: body.filter(|_| lhand.is_some()),
         meshes: skinned
             .iter()
             .filter_map(|e| skins.get(*e).ok())
@@ -108,12 +107,12 @@ pub(super) fn own_hand(
         }
         has.0 = false;
         let aim = aims.iter().next().map(|(aim, _)| aim);
-        if let (Some(body), Some(aim)) = (body, aim) {
+        if let (Some(body), Some(aim), Some(lhand)) = (body, aim, lhand) {
             let found = cut_hand(
-                body,
+                (body, lhand),
                 &under,
                 &skinned,
-                (&names, &parents, &places, &skins),
+                (&parents, &places, &skins),
                 (&mut meshes, &bindposes),
             );
             match found {
@@ -154,7 +153,7 @@ pub(super) fn own_hand(
         .is_some_and(|held| held.body.is_some() && held.hands[1].is_none());
     let tracked = aims.iter().next().is_some_and(|(_, tracked)| tracked.0);
     let gripping = two_handed.0 && two_handed.1.blade;
-    let shown = if empty && tracked && !menu && !gripping {
+    let shown = if empty && tracked && !menu && !gripping && !arms.shown {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -179,11 +178,10 @@ fn hand_place(settings: &super::VrSettings) -> Transform {
 /// frame (`own_hand`), each with its material and tag.
 #[allow(clippy::type_complexity)]
 fn cut_hand(
-    body: Entity,
+    (body, lhand): (Entity, Entity),
     under: &[Entity],
     skinned: &[Entity],
-    (names, parents, places, skins): (
-        &Query<&Name>,
+    (parents, places, skins): (
         &Query<&ChildOf>,
         &Query<&GlobalTransform>,
         &Query<(
@@ -201,17 +199,6 @@ fn cut_hand(
         Option<bevy::mesh::MeshTag>,
     )>,
 > {
-    let named = |entity: &Entity, name: &str| {
-        names
-            .get(*entity)
-            .is_ok_and(|named| named.as_str().eq_ignore_ascii_case(name))
-    };
-    // KOTOR's skin bone is `lhand_g` (`lhand` its hook under it); a model
-    // with only `lhand` has it.
-    let lhand = *under
-        .iter()
-        .find(|e| named(e, "lhand_g"))
-        .or_else(|| under.iter().find(|e| named(e, "lhand")))?;
     // The hand's bones: it and those under it (the fingers).
     let hand_bones: BTreeSet<Entity> = under
         .iter()

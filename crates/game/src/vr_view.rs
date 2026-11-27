@@ -63,6 +63,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+mod body;
 mod gestures;
 mod hands;
 mod own_hand;
@@ -96,6 +97,7 @@ impl Plugin for VrViewPlugin {
             .init_resource::<HudFlash>()
             .init_resource::<TriggerHeld>()
             .init_resource::<own_hand::HasOwnHand>()
+            .init_resource::<body::BodyArms>()
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -153,10 +155,12 @@ impl Plugin for VrViewPlugin {
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
                 (
+                    body::find_arms.before(hands::hold),
                     hands::hold,
                     hands::open_hand,
                     own_hand::own_hand,
                     hands::feedback,
+                    body::reach.after(hands::hold).after(own_hand::own_hand),
                 )
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
@@ -1851,6 +1855,8 @@ mod piece_tests {
         check(hands::open_hand);
         check(own_hand::own_hand);
         check(hands::feedback);
+        check(body::find_arms);
+        check(body::reach);
     }
 
     #[test]

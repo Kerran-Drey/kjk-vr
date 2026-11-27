@@ -130,10 +130,11 @@ pub(super) fn hold(
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
     ),
-    (aim, drawn, mut two_handed): (
+    (aim, drawn, mut two_handed, arms): (
         Option<Res<crate::play_view::Aim>>,
         Option<Res<crate::scene::DrawnBlades>>,
         ResMut<TwoHanded>,
+        Res<super::body::BodyArms>,
     ),
     poses: Query<
         (
@@ -215,8 +216,15 @@ pub(super) fn hold(
         }
         taken.body = now;
     }
+    // Shown, its head kept from the eye, its arms reaching for the
+    // controllers (`body`), or hidden.
     if let Some((body, _)) = taken.body {
-        show(body, &mut visibility, Visibility::Hidden);
+        let shown = if arms.shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        show(body, &mut visibility, shown);
     }
 
     // The weapons.
@@ -534,7 +542,11 @@ pub(super) fn open_hand(
     open: Option<Res<crate::ui_view::UiOpen>>,
     aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
     mut hands: Query<&mut Visibility, With<OpenHand>>,
-    (two_handed, own): (Res<TwoHanded>, Res<super::own_hand::HasOwnHand>),
+    (two_handed, own, arms): (
+        Res<TwoHanded>,
+        Res<super::own_hand::HasOwnHand>,
+        Res<super::body::BodyArms>,
+    ),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -571,7 +583,7 @@ pub(super) fn open_hand(
     // the hilt).
     let gripping = two_handed.0 && two_handed.1.blade;
     // The character's own hand drawn instead (`own_hand`).
-    let shown = if empty && tracked.0 && !menu && !gripping && !own.0 {
+    let shown = if empty && tracked.0 && !menu && !gripping && !own.0 && !arms.shown {
         Visibility::Inherited
     } else {
         Visibility::Hidden
