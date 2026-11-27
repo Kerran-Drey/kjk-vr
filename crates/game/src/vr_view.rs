@@ -65,6 +65,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod gestures;
 mod hands;
+mod powers;
 mod scheme;
 mod settings;
 mod swings;
@@ -86,12 +87,20 @@ impl Plugin for VrViewPlugin {
                     .after(crate::pad::sample)
                     .after(vr::Turned),
             )
-            .add_systems(Update, (dress_eyes, feed_panel))
+            .init_resource::<Theatre>()
+            .add_systems(Update, (dress_eyes, theatre.before(feed_panel), feed_panel))
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<crate::pad::ShownAs>()
             .init_resource::<HudFlash>()
             .init_resource::<TriggerHeld>()
+            .add_systems(
+                PreUpdate,
+                force_gestures
+                    .after(crate::bar_view::Used)
+                    .after(gestures)
+                    .run_if(resource_exists::<vr::VirtualPad>),
+            )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .add_systems(Update, tune_combat)
             .init_resource::<hands::TwoHanded>()
@@ -334,6 +343,9 @@ fn tune_combat(settings: Res<VrSettings>) {
         tracked_speed: settings.blade_cut_speed / asset_ja::UNIT,
         tracked_gap_ms: ms(settings.blade_stroke_gap),
         lock_odds: (settings.lock_chance * 20.0).round() as i32,
+        lock_push: settings.lock_push.round() as i32,
+        lock_foe_rate: settings.lock_foe_rate,
+        lock_delay_ms: ms(settings.lock_delay),
         calm: settings.calm_foes >= 0.5,
         walk_within: settings.foe_walk_distance / asset_ja::UNIT,
         circling_odds: settings.foe_circling.round() as i64,
@@ -345,6 +357,147 @@ fn tune_combat(settings: Res<VrSettings>) {
     };
     info!("vr: combat tuning {tuning:?}");
     sim::vr_tuning::set(Some(tuning));
+}
+
+/// How long a power the Force button casts is held down for a gesture
+/// (seconds): long enough for the sim to see it.
+const GESTURE_HOLD_S: f32 = 0.3;
+
+/// The Force gestures (`gesture_*` in `vr.ini`, `powers`): the left stick
+/// held in and the left hand moved `gesture_distance` forward, back, left,
+/// right, up or down (as the head faces) casts that way's power: the best
+/// of its family the character can use, or the very one named with `!`.
+/// Once a press; a power the Force button casts (a push, a grip) is held
+/// down a moment as the bar's would be, any other goes as the bar's cast,
+/// at the target for a hostile one.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn force_gestures(
+    (settings, ways, controls): (
+        Res<VrSettings>,
+        Res<settings::ForceGestures>,
+        Res<vr::VrControls>,
+    ),
+    (presented, own, swap, targeted): (
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::SceneSwap>>,
+        Option<Res<crate::target_view::Targeted>>,
+    ),
+    (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
+    lefts: Query<(&Transform, &vr::Tracked), With<vr::LeftAim>>,
+    eyes: Query<(&vr::XrCamera, &Transform)>,
+    (mut bar_use, outgoing, mut haptics): (
+        ResMut<crate::bar_view::BarUse>,
+        Option<ResMut<crate::loot::Outgoing>>,
+        ResMut<vr::VrHaptics>,
+    ),
+    time: Res<Time>,
+    (mut start, mut fired, mut holding): (
+        Local<Option<Vec3>>,
+        Local<bool>,
+        Local<Option<(u16, f32)>>,
+    ),
+) {
+    let dt = time.delta_secs();
+    if let Some((row, left)) = *holding {
+        bar_use.force = Some(row);
+        bar_use.buttons |= sim::buttons::FORCE_POWER;
+        *holding = (left > dt).then_some((row, left - dt));
+    }
+    let menu = claim.0 || open.is_some_and(|open| open.0);
+    let hand = lefts
+        .iter()
+        .next()
+        .filter(|(_, tracked)| tracked.0)
+        .map(|(place, _)| place.translation);
+    let held = settings.force_gestures >= 0.5
+        && !menu
+        && controls.held(vr::Control::LeftStickClick)
+        && hand.is_some();
+    if !held {
+        *start = None;
+        *fired = false;
+        return;
+    }
+    let Some(hand) = hand else { return };
+    let Some(from) = *start else {
+        *start = Some(hand);
+        return;
+    };
+    let moved = hand - from;
+    if *fired || moved.length() < settings.gesture_distance {
+        return;
+    }
+    *fired = true;
+    // The way, as the head faces (level).
+    let facing = eyes
+        .iter()
+        .min_by_key(|(eye, _)| eye.0)
+        .map(|(_, place)| place.rotation * Vec3::NEG_Z)
+        .map(|ahead| Vec3::new(ahead.x, 0.0, ahead.z).normalize_or(Vec3::NEG_Z))
+        .unwrap_or(Vec3::NEG_Z);
+    let side = facing.cross(Vec3::Y);
+    let (ahead, across, up) = (moved.dot(facing), moved.dot(side), moved.y);
+    let way = if up.abs() >= ahead.abs() && up.abs() >= across.abs() {
+        if up > 0.0 { 4 } else { 5 }
+    } else if ahead.abs() >= across.abs() {
+        if ahead > 0.0 { 0 } else { 1 }
+    } else if across < 0.0 {
+        2
+    } else {
+        3
+    };
+    let names = ["forward", "back", "left", "right", "up", "down"];
+    let Some(named) = powers::named(&ways.ways[way]) else {
+        info!(
+            "vr: a Force gesture {}: no power named ({:?})",
+            names[way], ways.ways[way]
+        );
+        return;
+    };
+    let (Some(presented), Some(own), Some(swap)) = (presented, own, swap) else {
+        return;
+    };
+    let snapshot = presented.0.current();
+    let foe = crate::bar_view::foe(targeted.as_deref(), snapshot);
+    let cast = crate::bar_view::with_bar(snapshot, own.0, &swap.level, |means, rules| {
+        named.rows.iter().find_map(|&row| {
+            let content = sim::combat::bar::Content::Power(row);
+            crate::bar_view::usable(content, means).then(|| {
+                let target = crate::bar_view::cast_target(rules, content, foe, means.me.0);
+                (row, means.choices.contains(&row), target)
+            })
+        })
+    })
+    .flatten();
+    let Some((row, by_button, target)) = cast else {
+        info!(
+            "vr: a Force gesture {}: none of {:?} usable",
+            names[way], named.rows
+        );
+        return;
+    };
+    if by_button {
+        *holding = Some((row, GESTURE_HOLD_S));
+        bar_use.force = Some(row);
+        bar_use.buttons |= sim::buttons::FORCE_POWER;
+    } else if let (Some(target), Some(mut outgoing)) = (target, outgoing) {
+        outgoing.0.push(sim::action::Action::Cast { row, target });
+    } else {
+        info!(
+            "vr: a Force gesture {}: power {row} has no target",
+            names[way]
+        );
+        return;
+    }
+    info!("vr: a Force gesture {} casts power {row}", names[way]);
+    if settings.hit_rumble > 0.0 {
+        haptics.0.push(vr::Pulse {
+            hand: 1,
+            amplitude: settings.hit_rumble,
+            seconds: 0.08,
+        });
+    }
 }
 
 /// Whether the right trigger is held as the play scheme read it this
@@ -382,8 +535,7 @@ fn gestures(
         Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
     >,
     grips: Query<(&GlobalTransform, &vr::Tracked), With<vr::RightGrip>>,
-    (mut actions, camera_aim, cues, grenade_hand, mut haptics): (
-        ResMut<Actions>,
+    (camera_aim, cues, grenade_hand, mut haptics): (
         Option<ResMut<crate::sim_host::CameraAim>>,
         Option<ResMut<crate::sound::Cues>>,
         Option<ResMut<crate::grenade_view::HeldInHand>>,
@@ -518,7 +670,7 @@ fn gestures(
     let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
     let swing = throw.step(trigger.0, velocity, dt);
     let saber = in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
-    let (saber_left, send_left) = &mut *left;
+    let send_left = &mut left.1;
     if let (Some(swing), Some((local, global))) = (swing, right) {
         // Into the world's axes: the play space's turn.
         let turn = global.rotation() * local.rotation.inverse();
@@ -548,7 +700,17 @@ fn gestures(
             && settings.one_to_one >= 0.5
             && gestures::throws_saber(swing.fastest, settings.saber_throw_speed)
         {
-            *saber_left = gestures::THROW_HOLD_S;
+            // Thrown as the sim's gesture throw (`Command::throw`, no
+            // grenade readied): any lightsaber, a staff with both blades.
+            let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
+            if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
+                let way = swing.fastest.normalize_or(Vec3::NEG_Z);
+                camera_aim.3 = Some(sim::Throw {
+                    aim: hands::hand_aim(global.translation(), way, crosshair),
+                    strength: u8::MAX,
+                });
+                *send_left = gestures::THROW_SEND_S;
+            }
             info!(
                 "vr: a lightsaber thrown by a swing of {:.1} m/s",
                 swing.fastest.length()
@@ -556,16 +718,166 @@ fn gestures(
         }
         return;
     }
-    if *saber_left > 0.0 {
-        actions.set_held(crate::settings::Action::DuelAltAttack, true);
-        *saber_left -= dt;
-    }
     if *send_left > 0.0 {
         *send_left -= dt;
         if *send_left <= 0.0
             && let Some(mut camera_aim) = camera_aim
         {
             camera_aim.3 = None;
+        }
+    }
+}
+
+/// The flat view on the panel, the world around black (`theatre`): what
+/// it shows now, and the image our camera draws it into.
+#[derive(Resource, Default)]
+struct Theatre {
+    on: bool,
+    image: Option<Handle<Image>>,
+}
+
+/// Our camera drawing the theatre's view into its image.
+#[derive(Component)]
+struct VrTheatreCamera;
+
+/// A movie, or (with `flat_scenes`) a conversation or cutscene that takes
+/// the camera from the character's eyes, shows flat on the panel as the
+/// window shows it, the world around black, as the main menu: our camera
+/// copies the movie's camera or the scene's into an image the panel shows
+/// whole, and the eyes see only the panel's layer meanwhile.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn theatre(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    (settings, anchor, taken, showing): (
+        Res<VrSettings>,
+        Res<vr::VrAnchor>,
+        Option<Res<crate::play_view::CameraTaken>>,
+        Option<Res<crate::movie_view::Showing>>,
+    ),
+    movies: Query<
+        (&Projection, &Transform, &RenderLayers),
+        (
+            With<crate::movie_view::MovieCamera>,
+            Without<VrTheatreCamera>,
+            Without<vr::XrCamera>,
+        ),
+    >,
+    scenes: Query<
+        (&Projection, &Transform, Option<&RenderLayers>),
+        (
+            With<Camera3d>,
+            Without<crate::lifecycle_view::OverlayCamera>,
+            Without<vr::XrCamera>,
+            Without<VrTheatreCamera>,
+        ),
+    >,
+    mut ours: Query<
+        (
+            &mut Camera,
+            &mut Projection,
+            &mut Transform,
+            &mut RenderLayers,
+        ),
+        (With<VrTheatreCamera>, Without<vr::XrCamera>),
+    >,
+    mut eyes: Query<&mut RenderLayers, (With<vr::XrCamera>, Without<VrTheatreCamera>)>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut theatre: ResMut<Theatre>,
+) {
+    let movie = showing.is_some_and(|showing| showing.0);
+    let scene = settings.flat_scenes >= 0.5
+        && anchor.present
+        && !anchor.first_person
+        && taken.is_some_and(|taken| taken.0);
+    let source = if movie {
+        movies
+            .iter()
+            .next()
+            .map(|(projection, place, layers)| (projection.clone(), *place, layers.clone()))
+    } else if scene {
+        scenes.iter().next().map(|(projection, place, layers)| {
+            (
+                projection.clone(),
+                *place,
+                layers.cloned().unwrap_or_else(|| RenderLayers::layer(0)),
+            )
+        })
+    } else {
+        None
+    };
+    let on = source.is_some();
+    if theatre.on != on {
+        info!("vr: flat on the panel: {on} (a movie: {movie})");
+        theatre.on = on;
+    }
+    // The eyes see the world, or only the panel.
+    let wanted = if on {
+        RenderLayers::layer(vr::PANEL_LAYER)
+    } else {
+        RenderLayers::from_layers(&[0, vr::PANEL_LAYER])
+    };
+    for mut layers in &mut eyes {
+        if *layers != wanted {
+            *layers = wanted.clone();
+        }
+    }
+    let size = windows
+        .single()
+        .ok()
+        .map(|window| UVec2::new(window.physical_width(), window.physical_height()))
+        .filter(|size| size.x > 0 && size.y > 0)
+        .unwrap_or(UVec2::new(1920, 1080));
+    // Our camera and its image, made once and kept the window's size.
+    match theatre.image.clone() {
+        Some(image) => {
+            if let Some(mut picture) = images.get_mut(&image)
+                && picture.size() != size
+            {
+                picture.resize(Extent3d {
+                    width: size.x,
+                    height: size.y,
+                    depth_or_array_layers: 1,
+                });
+            }
+        }
+        None => {
+            let image = images.add(Image::new_target_texture(
+                size.x,
+                size.y,
+                TextureFormat::Rgba8Unorm,
+                None,
+            ));
+            commands.spawn((
+                Camera3d::default(),
+                Camera {
+                    order: 13,
+                    is_active: false,
+                    clear_color: ClearColorConfig::Custom(Color::BLACK),
+                    ..default()
+                },
+                RenderTarget::Image(image.clone().into()),
+                Msaa::Off,
+                crate::scene::encoded_view(),
+                Projection::default(),
+                Transform::default(),
+                RenderLayers::none(),
+                crate::lifecycle_view::OverlayCamera,
+                VrTheatreCamera,
+            ));
+            theatre.image = Some(image);
+        }
+    }
+    for (mut camera, mut projection, mut place, mut layers) in &mut ours {
+        if camera.is_active != on {
+            camera.is_active = on;
+        }
+        if let Some((from, at, seen)) = &source {
+            *projection = from.clone();
+            *place = *at;
+            if *layers != *seen {
+                *layers = seen.clone();
+            }
         }
     }
 }
@@ -921,7 +1233,7 @@ fn feed_panel(
         Option<ResMut<crate::ui_view::Ui>>,
         Query<&Window, With<PrimaryWindow>>,
     ),
-    mut panel: ResMut<vr::VrPanel>,
+    (mut panel, theatre): (ResMut<vr::VrPanel>, Res<Theatre>),
     (held, time, mut portraits, mut flash, mut layer_alpha): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
@@ -1060,7 +1372,14 @@ fn feed_panel(
     // A menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
     // columns spread.
-    panel.pieces = if menu {
+    let flat = theatre.on.then(|| theatre.image.clone()).flatten();
+    panel.pieces = if let Some(flat) = &flat {
+        // Flat as the window shows it: the view under the screens.
+        std::iter::once(flat.clone())
+            .chain(images.iter().cloned())
+            .map(vr::Piece::whole)
+            .collect()
+    } else if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if wheeling {
         // The minimap cut out and put back `map_scale` times as large.
@@ -1115,8 +1434,8 @@ fn feed_panel(
     panel.mounts = mounts(&settings);
     panel.pointer_image = Some(composite.screens.clone());
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
-    panel.focus = menu;
-    panel.shown = !composite.held;
+    panel.focus = menu || flat.is_some();
+    panel.shown = !composite.held || flat.is_some();
     // A computer's screen stands before the player as a console, smaller
     // and leaning back (`terminal_*`), while the view stays its eyes'.
     let computer = ui_state
@@ -1151,8 +1470,13 @@ fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSett
 /// A conversation laid out in one column (`talk_column` wide), its line
 /// and replies left-aligned together (`ui::vm::DialogView::column`): a
 /// squarer box, its words lined up.
-fn talk_in_a_column(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSettings>) {
-    let wanted = Some(settings.talk_column.round() as i32);
+fn talk_in_a_column(
+    ui: Option<ResMut<crate::ui_view::Ui>>,
+    settings: Res<VrSettings>,
+    theatre: Res<Theatre>,
+) {
+    // Flat on the panel, the conversation is laid out as the window has it.
+    let wanted = (!theatre.on).then(|| settings.talk_column.round() as i32);
     if let Some(mut ui) = ui
         && let Some(dialog) = ui.vm.dialog.as_mut()
         && dialog.column != wanted
@@ -1296,7 +1620,16 @@ fn anchor_to_camera(
     let root = body.and_then(|body| Some((body, placed(body, &places, &parents)?)));
     let standing = who
         .and_then(|who| heights.as_deref()?.0.get(&who).copied())
-        .map(|height| height * EYE_SHARE + settings.eye_offset);
+        .map(|height| height * EYE_SHARE)
+        .map(|eyes| {
+            // A height of its own set: the view there.
+            if settings.eye_height > 0.0 {
+                settings.eye_height
+            } else {
+                eyes
+            }
+        })
+        .map(|eyes| eyes + settings.eye_offset);
     anchor.eye = match root {
         Some((body, root)) => {
             let off = upright(camera.translation - root, standing);
@@ -1436,8 +1769,10 @@ mod piece_tests {
         check(play_scheme);
         check(gestures);
         check(tune_combat);
+        check(force_gestures);
         check(dress_eyes);
         check(feed_panel);
+        check(theatre);
         check(bubbles_in_place);
         check(talk_in_a_column);
         check(point_and_click);

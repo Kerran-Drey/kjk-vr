@@ -198,10 +198,10 @@ fn calm_pacing() -> Result<String, String> {
     )
 }
 
-/// A foe's swing met by a held blade starts a lock (`vr_tuning`'s
-/// `lock_odds`, here 20 in 20), and the held blade's presses push it: the
-/// player, pressing, wins it.
-fn tracked_lock() -> Result<String, String> {
+/// A lock begun by a foe's swing meeting a held blade, the player pressing
+/// every `press_every` ticks (0: never): the ticks it began and ended at,
+/// and how the player's body came out of it.
+fn lock_fight(press_every: usize) -> Result<(usize, usize, String), String> {
     let before = crate::vr_tuning::get();
     crate::vr_tuning::set(Some(crate::vr_tuning::VrTuning {
         lock_odds: 20,
@@ -211,36 +211,51 @@ fn tracked_lock() -> Result<String, String> {
     let mut lines = Vec::new();
     // The foe attacks; the player presses throughout (no attack of its own
     // until locked: its blade is held).
-    for n in 0..300 {
+    for n in 0..1200 {
         let foe = if n % 5 == 0 { " b1=attack" } else { "" };
-        let press = if n % 2 == 0 { " b0=attack" } else { "" };
+        let press = if press_every > 0 && n % press_every == 0 {
+            " b0=attack"
+        } else {
+            ""
+        };
         lines.push(format!("tick 1{guard}{foe}{press}"));
     }
     let played = play(&duel(&lines.join("\n")));
     crate::vr_tuning::set(Some(before));
     let ticks = played?;
-    let locked = |n: u8| {
-        ticks.iter().position(|tick| {
-            tick.own(Seat(n))
-                .and_then(|entity| entity.fighter)
-                .is_some_and(|f| f.saber.lock.is_some())
-        })
+    let locked = |tick: &Snapshot| {
+        tick.own(Seat(0))
+            .and_then(|entity| entity.fighter)
+            .is_some_and(|f| f.saber.lock.is_some())
     };
-    let (mine, theirs) = (locked(0), locked(1));
-    let pushed = ticks.iter().any(|tick| {
-        tick.own(Seat(0))
-            .and_then(|entity| entity.fighter)
-            .and_then(|f| f.saber.lock)
-            .is_some_and(|lock| lock.hits > 0 || lock.advance)
-    });
-    let unlocked = ticks.last().is_some_and(|tick| {
-        tick.own(Seat(0))
-            .and_then(|entity| entity.fighter)
-            .is_some_and(|f| f.saber.lock.is_none())
-    });
+    let start = ticks.iter().position(locked).ok_or("no lock")?;
+    let end = start
+        + ticks[start..]
+            .iter()
+            .position(|tick| !locked(tick))
+            .ok_or("no end")?;
+    let outcome = ticks[end]
+        .own(Seat(0))
+        .and_then(|entity| entity.player)
+        .map(|ps| format!("{:?}", ps.torso.anim))
+        .unwrap_or_default();
+    Ok((start, end, outcome))
+}
+
+/// A lock with a held blade is the presses': pressing fast the player wins
+/// it, not pressing loses it, and it lasts long enough to press (over a
+/// second either way).
+fn tracked_lock() -> Result<String, String> {
+    let (start, end, pressing) = lock_fight(3)?;
+    let (idle_start, idle_end, idle) = lock_fight(0)?;
+    // The winner comes out in its break's attack, the loser floored.
+    let won = !pressing.contains("KNOCKDOWN") && !pressing.ends_with("_L");
+    let lost = idle.contains("KNOCKDOWN") || idle.ends_with("_L");
     check(
-        mine.is_some() && mine == theirs && pushed && unlocked,
-        format!("locked at {mine:?} / {theirs:?}, pushed {pushed}, over {unlocked}"),
+        won && lost && end - start > 40 && idle_end - idle_start > 40,
+        format!(
+            "pressing: ticks {start} to {end}, {pressing}; idle: ticks {idle_start} to {idle_end}, {idle}"
+        ),
     )
 }
 

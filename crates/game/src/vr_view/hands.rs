@@ -288,7 +288,11 @@ pub(super) fn hold(
             if two_handed.0 != was {
                 info!("vr: two hands on the weapon: {}", two_handed.0);
             }
+            // A lightsaber of one blade keeps to the right hand's turn
+            // alone; a staff's or a gun's points along both hands.
+            let single_saber = in_hand.blade_spec.is_some() && in_hand.second_spec.is_none();
             if two_handed.0
+                && !single_saber
                 && let Some(left) = left
             {
                 place = steadied(place, at, forward, left);

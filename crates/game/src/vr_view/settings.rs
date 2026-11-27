@@ -54,6 +54,13 @@ pub struct VrSettings {
     pub swing_sound: f32,
     pub eye_offset: f32,
     pub two_hands: f32,
+    pub force_gestures: f32,
+    pub gesture_distance: f32,
+    pub flat_scenes: f32,
+    pub lock_push: f32,
+    pub lock_foe_rate: f32,
+    pub lock_delay: f32,
+    pub eye_height: f32,
     pub lock_chance: f32,
     pub lock_pull: f32,
     pub terminal_scale: f32,
@@ -115,6 +122,13 @@ impl Default for VrSettings {
             swing_sound: 0.0,
             eye_offset: 0.0,
             two_hands: 0.0,
+            force_gestures: 0.0,
+            gesture_distance: 0.0,
+            flat_scenes: 0.0,
+            lock_push: 0.0,
+            lock_foe_rate: 0.0,
+            lock_delay: 0.0,
+            eye_height: 0.0,
             lock_chance: 0.0,
             lock_pull: 0.0,
             terminal_scale: 0.0,
@@ -161,7 +175,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 56] = [
+const KEYS: [Key; 63] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -520,6 +534,55 @@ const KEYS: [Key; 56] = [
         field: |s| &mut s.lock_pull,
     },
     Key {
+        name: "lock_push",
+        about: "In a lock, how far each press of the right trigger pushes it (frames of the lock's animation; a lock is some 36 frames end to end, begun halfway).",
+        default: 2.0,
+        range: (1.0, 50.0),
+        field: |s| &mut s.lock_push,
+    },
+    Key {
+        name: "lock_foe_rate",
+        about: "In a lock, how many times a second the foe pushes back.",
+        default: 4.0,
+        range: (0.0, 30.0),
+        field: |s| &mut s.lock_foe_rate,
+    },
+    Key {
+        name: "lock_delay",
+        about: "How long after a lock begins before presses count (seconds).",
+        default: 0.5,
+        range: (0.0, 5.0),
+        field: |s| &mut s.lock_delay,
+    },
+    Key {
+        name: "eye_height",
+        about: "How high your view stands over the character's soles in first person (metres); 0 = from the character's own height (see eye_offset).",
+        default: 0.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.eye_height,
+    },
+    Key {
+        name: "force_gestures",
+        about: "1: hold the left stick pressed in and move your left hand to cast a Force power (the gesture_* keys); 0: off.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.force_gestures,
+    },
+    Key {
+        name: "gesture_distance",
+        about: "How far (metres) the left hand must move, the left stick held in, to cast its gesture's power.",
+        default: 0.25,
+        range: (0.05, 1.0),
+        field: |s| &mut s.gesture_distance,
+    },
+    Key {
+        name: "flat_scenes",
+        about: "1: conversations and cutscenes show flat on the panel, the world around you black (as the main menu); 0: you stand in them.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.flat_scenes,
+    },
+    Key {
         name: "two_hands",
         about: "1: put the left hand on the weapon in your right hand and hold the left grip to hold it in both hands (it points along both); 0: off.",
         default: 1.0,
@@ -570,14 +633,73 @@ pub fn defaults_file() -> String {
 }
 
 /// Each key's name and its lines in the file (what it does, then the key at
-/// its default).
+/// its default); the gestures' last, the powers they may name before them.
 fn key_lines() -> Vec<(String, String)> {
-    KEYS.iter()
-        .map(|key| {
-            let line = format!("\n# {}\n{} = {}\n", key.about, key.name, key.default);
-            (key.name.to_string(), line)
-        })
-        .collect()
+    let numbers = KEYS.iter().map(|key| {
+        let line = format!("\n# {}\n{} = {}\n", key.about, key.name, key.default);
+        (key.name.to_string(), line)
+    });
+    let gestures = GESTURES.iter().enumerate().map(|(n, (name, default))| {
+        let mut line = String::new();
+        if n == 0 {
+            line.push_str(
+                "\n# Force gestures: hold the left stick pressed in and move your left hand\n\
+                 # forward, back, left, right, up or down to cast the power named below\n\
+                 # (the highest tier of it your character can use; end the name with ! to\n\
+                 # keep to that tier exactly, e.g. shock!; none for nothing). The powers,\n\
+                 # each family from its lowest tier up:\n",
+            );
+            for family in super::powers::listed() {
+                line.push_str(&format!("#   {family}\n"));
+            }
+        }
+        line.push_str(&format!(
+            "\n# The power a hand moved {} casts.\n{name} = {default}\n",
+            &name[8..]
+        ));
+        (name.to_string(), line)
+    });
+    numbers.chain(gestures).collect()
+}
+
+/// The gestures' keys, by way (`ForceGestures::ways`'s order), and the
+/// powers they name at first.
+pub const GESTURES: [(&str, &str); 6] = [
+    ("gesture_forward", "force push"),
+    ("gesture_back", "burst of speed"),
+    ("gesture_left", "stun"),
+    ("gesture_right", "force aura"),
+    ("gesture_up", "cure"),
+    ("gesture_down", "none"),
+];
+
+/// The powers the Force gestures name (`GESTURES`), as the file has them.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct ForceGestures {
+    pub ways: [String; 6],
+}
+
+impl Default for ForceGestures {
+    fn default() -> Self {
+        ForceGestures {
+            ways: GESTURES.map(|(_, default)| default.to_string()),
+        }
+    }
+}
+
+/// The gestures `text` names, over their defaults.
+pub fn read_gestures(text: &str) -> ForceGestures {
+    let mut gestures = ForceGestures::default();
+    for line in text.lines() {
+        let line = line.split(['#', ';']).next().unwrap_or("").trim();
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if let Some(at) = GESTURES.iter().position(|(key, _)| *key == name.trim()) {
+            gestures.ways[at] = value.trim().to_string();
+        }
+    }
+    gestures
 }
 
 /// The lines to add to `text` for the keys it does not name.
@@ -611,8 +733,9 @@ pub fn read(text: &str) -> (VrSettings, Vec<String>) {
             continue;
         };
         let (name, value) = (name.trim(), value.trim());
-        // The retired button keys (0020 to 0023).
-        if name.starts_with("bind_") {
+        // The retired button keys (0020 to 0023), and the gestures' words
+        // (`read_gestures`).
+        if name.starts_with("bind_") || GESTURES.iter().any(|(key, _)| *key == name) {
             continue;
         }
         match (
@@ -641,6 +764,7 @@ pub struct VrSettingsPlugin;
 impl Plugin for VrSettingsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrSettings>()
+            .init_resource::<ForceGestures>()
             .insert_resource(Watched {
                 path: PathBuf::from(FILE),
                 read_at: None,
@@ -652,7 +776,12 @@ impl Plugin for VrSettingsPlugin {
 }
 
 /// The file read again when it changed (written first when missing).
-fn watch(time: Res<Time>, mut watched: ResMut<Watched>, mut settings: ResMut<VrSettings>) {
+fn watch(
+    time: Res<Time>,
+    mut watched: ResMut<Watched>,
+    mut settings: ResMut<VrSettings>,
+    mut gestures: ResMut<ForceGestures>,
+) {
     watched.since += time.delta_secs();
     if watched.since < LOOK_EVERY {
         return;
@@ -696,6 +825,11 @@ fn watch(time: Res<Time>, mut watched: ResMut<Watched>, mut settings: ResMut<VrS
                 warn!(target: "vr", path = ?watched.path, %error, "settings: new keys not added")
             }
         }
+    }
+    let named = read_gestures(&text);
+    if *gestures != named {
+        info!(target: "vr", ways = ?named.ways, "force gestures read");
+        *gestures = named;
     }
     let (read, unread) = read(&text);
     for line in unread {

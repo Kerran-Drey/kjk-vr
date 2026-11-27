@@ -50,6 +50,10 @@ use crate::material::OdysseyMaterial;
 use crate::sim_host::{PresentedSnapshot, SceneSwap, Waited, shown_ms};
 use crate::sound::Beds;
 
+/// On the camera a movie is shown by (the VR fork's panel copies its view).
+#[derive(Component)]
+pub struct MovieCamera;
+
 /// Its own layer, over the screens'.
 const LAYER: usize = 11;
 /// The keys that skip a movie (and a mouse button's press).
@@ -628,6 +632,7 @@ fn stage(commands: &mut Commands, target: Option<&console::CaptureTarget>) -> En
         Transform::from_xyz(0.0, 0.0, 100.0),
         RenderLayers::layer(LAYER),
         OverlayCamera,
+        MovieCamera,
     ));
     if let Some(target) = target {
         camera.insert(target);

@@ -1243,6 +1243,14 @@ impl Step<'_> {
             && roll_between(self.rng, 1, 20) <= crate::vr_tuning::get().lock_odds
             && self.try_lock(a, d)
         {
+            // Begun halfway, so the presses decide it.
+            for man in [a, d] {
+                let anims = &self.level.anims;
+                if let Some(lock) = self.men[man].f.saber.lock.as_mut() {
+                    let info = anims.get(lock.anim);
+                    lock.frame = info.first_frame + info.frames / 2;
+                }
+            }
             let tick = self.tick;
             let (ida, idd) = (self.men[a].id, self.men[d].id);
             let (wa, wd) = (self.men[a].delivery(), self.men[d].delivery());
@@ -1516,7 +1524,11 @@ impl Step<'_> {
                 continue;
             }
             mine.advance = false;
-            let strength = self.men[me].offence() + contest::STRENGTH_BONUS;
+            let strength = if self.held_lock(me) {
+                crate::vr_tuning::get().lock_push
+            } else {
+                self.men[me].offence() + contest::STRENGTH_BONUS
+            };
             match lock::advance(anims, &mine, strength) {
                 None => {
                     self.men[me].f.saber.lock = Some(mine);
@@ -1554,17 +1566,47 @@ impl Step<'_> {
         }
     }
 
+    /// Whether `at`'s lock has a blade held in a tracked hand in it, its
+    /// own or its foe's (`sabers.tracked`'s locks, `vr_tuning`).
+    fn held_lock(&self, at: usize) -> bool {
+        let Some(mine) = self.men[at].f.saber.lock else {
+            return false;
+        };
+        self.men[at].tracked()
+            || self
+                .find(mine.enemy)
+                .is_some_and(|foe| self.men[foe].tracked())
+    }
+
     /// A locked fighter's presses: a new press banks hits (more with a
     /// strong arm), and once a JA frame a banked hit is taken up to push.
+    /// In a lock with a held blade (`held_lock`) each press banks one hit,
+    /// none counts for `lock_delay_ms` from its start, and a creature's
+    /// presses come at `lock_foe_rate` a second rather than its mind's.
     fn bank(&mut self, at: usize) {
+        let held_lock = self.held_lock(at);
+        let tuning = crate::vr_tuning::get();
+        let now = self.now;
         let man = &mut self.men[at];
         let Some(mut mine) = man.f.saber.lock else {
             return;
         };
-        let held = man.f.last_command.buttons & buttons::ATTACK != 0;
-        if held && !mine.pressed {
-            let strong = man.sheet.modifier(Ability::Strength) >= contest::STRONG_ARM;
-            let hits = lock::press_hits(man.style(), strong, self.rng);
+        let begun = man.f.saber.lock_until.saturating_sub(lock::LOCK_MS);
+        let held = if held_lock && !man.avatar {
+            // Pressed the first half of each press's time.
+            let period = (1000.0 / tuning.lock_foe_rate.max(0.01)) as u64;
+            tuning.lock_foe_rate > 0.0 && now.saturating_sub(begun) % period.max(1) < period / 2
+        } else {
+            man.f.last_command.buttons & buttons::ATTACK != 0
+        };
+        let waiting = held_lock && now < begun + tuning.lock_delay_ms;
+        if held && !mine.pressed && !waiting {
+            let hits = if held_lock {
+                1
+            } else {
+                let strong = man.sheet.modifier(Ability::Strength) >= contest::STRONG_ARM;
+                lock::press_hits(man.style(), strong, self.rng)
+            };
             mine.hits = mine.hits.saturating_add(hits);
         }
         mine.pressed = held;

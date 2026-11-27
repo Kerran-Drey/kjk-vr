@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `9dcf5294e7540dd0`.
+Edition `0097a1088d1f0d04`.
 
 ## Contents
 
@@ -121,6 +121,7 @@ Edition `9dcf5294e7540dd0`.
   - [Starting a Lock](#saber-locks-start)
   - [Pushing](#saber-locks-contest)
   - [Breaking a Lock](#saber-locks-end)
+  - [Locks with a Held Blade](#saber-locks-tracked)
 - [Thrown and Lost Lightsabers](#saber-throw)
   - [Throw Lightsaber](#saber-throw-out)
   - [Return](#saber-throw-back)
@@ -4882,6 +4883,32 @@ When a lock ends with no winner, both fighters are lifted off the ground at 3.8 
 When a creature is knocked down by losing a lock, the game rolls a number from 0 to 40%. The creature dies if the roll is higher than its remaining vitality points, counted as a percentage of its maximum vitality points.
 
 <sub>Source: JA. Code: `sim::combat::saber::lock::loss_kills`.</sub>
+
+### <a id="saber-locks-tracked"></a>Locks with a Held Blade
+
+In VR, when one side of a lock holds its blade in a tracked hand (the VR
+fork's 1:1 blades), the lock is decided by presses alone: no press counts
+for the first 0.5 seconds, then each press pushes the
+lock 2 frames frames, and a creature presses
+4 times a second.
+
+<a id="saber-locks-tracked-push"></a>**Held Lock Push** = **2 frames** · `saber_locks.tracked.push`
+
+In a lock with a held blade, each press pushes the lock 2 frames frames.
+
+<sub>Source: the owner's call, 2026-11-27 (VR); JA SP pushes a frame or so a press. Code: `sim::world::sabers`.</sub>
+
+<a id="saber-locks-tracked-foe-rate"></a>**Held Lock Foe Presses** = **4 a second** · `saber_locks.tracked.foe_rate`
+
+In a lock with a held blade, a creature presses 4 times a second.
+
+<sub>Source: the owner's call, 2026-11-27 (VR). Code: `sim::world::sabers`.</sub>
+
+<a id="saber-locks-tracked-delay-ms"></a>**Held Lock Delay** = **0.5 seconds** (`500 ms`) · `saber_locks.tracked.delay_ms`
+
+In a lock with a held blade, no press counts for its first 0.5 seconds (JA SP: SABER_LOCK_DELAYED_TIME).
+
+<sub>Source: JA SP: SABER_LOCK_TIME 10000, SABER_LOCK_DELAYED_TIME 9500. Code: `sim::world::sabers`.</sub>
 
 ## <a id="saber-throw"></a>Thrown and Lost Lightsabers
 

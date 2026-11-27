@@ -801,7 +801,13 @@ impl Move<'_, '_> {
             } else {
                 fighter.saber.style != Some(Style::Staff)
             };
-        let can = (alternate || power)
+        // A throw by a tracked hand's swing (`Command::throw` with no
+        // grenade readied, the VR fork's): any lightsaber, the staff too,
+        // thrown with all its blades lit.
+        let gesture = self.cmd.throw.is_some()
+            && blade.saber
+            && fighter.pack.readied != crate::combat::items::Readied::On;
+        let can = (alternate || power || gesture)
             && fighter.weapon_wait_ms < 1
             && fighter.saber.thrown.is_none()
             && fighter.force.gripped_by.is_none()
@@ -823,6 +829,9 @@ impl Move<'_, '_> {
             return false;
         }
         arms.fighter.fp -= known.cost;
+        if gesture {
+            arms.fighter.saber.second_off = false;
+        }
         arms.fighter.saber.thrown = Some(Thrown::leaving(known.level, self.time_ms));
         true
     }

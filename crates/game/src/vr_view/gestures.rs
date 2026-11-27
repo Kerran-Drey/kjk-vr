@@ -12,8 +12,8 @@
 //!   the sound.
 //! - A throw (`Throw`): the right trigger held, the right hand swung, and
 //!   the trigger let go. The swing is the fastest moment of the hand in the
-//!   `PEAK_S` before the trigger went up: a lightsaber is thrown (the
-//!   alternate attack held `THROW_HOLD_S`) when that swing went sideways at
+//!   `PEAK_S` before the trigger went up: a lightsaber is thrown (a staff
+//!   with both blades lit; `sim::Command::throw`) when that swing went sideways at
 //!   `saber_throw_speed` or more; a readied grenade flies the way the hand
 //!   moved as it let go (`RELEASE_S`), at most `MOST_LOFT_DEGREES` up, its
 //!   strength the swing's speed out of `grenade_full_speed`
@@ -42,9 +42,6 @@ const MOST_LOFT_DEGREES: f32 = 40.0;
 const GAP_S: f32 = 0.25;
 /// How long before the trigger is let go the swing counts (seconds).
 const PEAK_S: f32 = 0.3;
-/// How long the alternate attack is held for a thrown lightsaber (seconds):
-/// it comes back as the sim's shortest throw is over.
-pub(super) const THROW_HOLD_S: f32 = 0.2;
 /// How long a grenade's throw is sent after the trigger goes up (seconds),
 /// so the sim's tick that lets the grenade go sees it.
 pub(super) const THROW_SEND_S: f32 = 0.3;

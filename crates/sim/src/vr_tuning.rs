@@ -20,6 +20,12 @@ pub struct VrTuning {
     /// Out of 20, the chance that a tracked blade meeting a foe's swing
     /// starts a lock (`saber_locks.start.clash_odds`).
     pub lock_odds: i32,
+    /// A lock with a tracked blade in it: how far each press pushes
+    /// (frames of the lock's animation), how often the foe presses (a
+    /// second), and how long after it starts no press counts (ms).
+    pub lock_push: i32,
+    pub lock_foe_rate: f32,
+    pub lock_delay_ms: u64,
     /// Whether creatures pace themselves calmer against a held blade, and
     /// how (`ai.blades.calm`).
     pub calm: bool,
@@ -38,6 +44,9 @@ impl Default for VrTuning {
             tracked_speed: rules::sabers::tracked::SPEED,
             tracked_gap_ms: rules::sabers::tracked::GAP_MS,
             lock_odds: rules::saber_locks::start::CLASH_ODDS,
+            lock_push: rules::saber_locks::tracked::PUSH,
+            lock_foe_rate: rules::saber_locks::tracked::FOE_RATE,
+            lock_delay_ms: rules::saber_locks::tracked::DELAY_MS,
             calm: true,
             walk_within: calm::WALK_WITHIN,
             circling_odds: calm::CIRCLING_ODDS,
@@ -67,6 +76,8 @@ pub fn set(tuning: Option<VrTuning>) {
         tracked_speed: t.tracked_speed.max(1.0),
         chain_most: t.chain_most.clamp(1, 10),
         lock_odds: t.lock_odds.clamp(0, 20),
+        lock_push: t.lock_push.clamp(1, 50),
+        lock_foe_rate: t.lock_foe_rate.clamp(0.0, 30.0),
         circling_odds: t.circling_odds.clamp(0, 50),
         swing_speed: t.swing_speed.clamp(0.25, 1.0),
         retreat_ms: [

@@ -300,3 +300,42 @@ summary = "When a creature is knocked down by losing a lock, the game rolls a nu
 source = "JA"
 see = "sim::combat::saber::lock::loss_kills"
 applies = ["kind:creature"]
+
+[tracked]
+title = "Locks with a Held Blade"
+summary = """
+In VR, when one side of a lock holds its blade in a tracked hand (the VR
+fork's 1:1 blades), the lock is decided by presses alone: no press counts
+for the first {saber_locks.tracked.delay_ms:s}, then each press pushes the
+lock {saber_locks.tracked.push} frames, and a creature presses
+{saber_locks.tracked.foe_rate:bare} times a second.
+"""
+
+[tracked.push]
+name = "Held Lock Push"
+type = "i32"
+value = 2
+unit = "frames"
+range = [1, 50]
+summary = "In a lock with a held blade, each press pushes the lock {saber_locks.tracked.push} frames."
+source = "the owner's call, 2026-11-27 (VR); JA SP pushes a frame or so a press"
+see = "sim::world::sabers"
+
+[tracked.foe_rate]
+name = "Held Lock Foe Presses"
+value = 4.0
+unit = "a second"
+range = [0.0, 30.0]
+summary = "In a lock with a held blade, a creature presses {saber_locks.tracked.foe_rate:bare} times a second."
+source = "the owner's call, 2026-11-27 (VR)"
+see = "sim::world::sabers"
+
+[tracked.delay_ms]
+name = "Held Lock Delay"
+type = "u64"
+value = 500
+unit = "ms"
+range = [0, 10000]
+summary = "In a lock with a held blade, no press counts for its first {saber_locks.tracked.delay_ms:s} (JA SP: SABER_LOCK_DELAYED_TIME)."
+source = "JA SP: SABER_LOCK_TIME 10000, SABER_LOCK_DELAYED_TIME 9500"
+see = "sim::world::sabers"
