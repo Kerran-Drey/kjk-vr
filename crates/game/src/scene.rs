@@ -3763,10 +3763,9 @@ fn draw_blades(
             continue;
         };
         // Where blades follow their hilts (the VR fork's, whose hilts hide
-        // while a menu is up), a hidden hilt draws no blade.
-        if follow.is_some() && shown.get(blade.hilt).is_ok_and(|shown| !shown.get()) {
-            continue;
-        }
+        // while a menu is up or a grenade is readied), a hidden hilt's blade
+        // and trail are drawn empty.
+        let hidden_hilt = follow.is_some() && shown.get(blade.hilt).is_ok_and(|shown| !shown.get());
         let blade = &mut *blade;
         let origin = hilt.transform_point(blade.origin);
         let dir = hilt
@@ -3811,6 +3810,11 @@ fn draw_blades(
                 });
                 (length, trail)
             }
+        };
+        let (current, trail) = if hidden_hilt {
+            (0.0, trail.map(|_| (None, None)))
+        } else {
+            (current, trail)
         };
         if let Some((trail, core)) = trail {
             let empty = trail.is_none();

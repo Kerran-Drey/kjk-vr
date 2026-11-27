@@ -679,6 +679,11 @@ fn talk_options(
     *sent = Some((join, screen, generation));
 }
 
+/// Present (the VR fork's), a computer's conversation takes no camera:
+/// the player keeps looking through its own eyes (`play_view`).
+#[derive(Resource, Default)]
+pub struct ComputersKeepTheEyes;
+
 /// Whether `talk` is a computer's (its DLG's `ConversationType` 1): the
 /// computer screen shows it (`terminal`), this screen only its voice.
 pub(crate) fn computer(swap: &SceneSwap, talk: &Conversation) -> bool {

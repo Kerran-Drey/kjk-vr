@@ -1600,7 +1600,7 @@ impl Move<'_, '_> {
         // A creature against a held blade swings slower (`ai.blades.calm`).
         let calm = self.cmd.holds & crate::input::holds::CALM != 0 && !arms.player;
         if calm && (next.attack() || next.start() || next.transition() || next.ret()) {
-            speed *= rules::ai::blades::calm::SWING_SPEED;
+            speed *= crate::vr_tuning::get().swing_speed;
         }
         self.animator.play_at(self.ps, parts, anim, set, speed);
         if parts != Parts::LOWER

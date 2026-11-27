@@ -1547,7 +1547,9 @@ fn command_for(
     // or its mind's (a script's attack while it steers).
     let tracked = |command: &Command| command.blades.iter().any(Option::is_some);
     let held = avatar.and_then(|avatar| inputs.get(avatar.0));
-    if tracked(&command) || held.is_some_and(tracked) {
+    // In a lock its presses push the lock (`world::sabers::bank`).
+    let locked = fighter.saber.lock.is_some();
+    if (tracked(&command) || held.is_some_and(tracked)) && !locked {
         command.buttons &= !crate::input::buttons::ATTACK;
     }
     command

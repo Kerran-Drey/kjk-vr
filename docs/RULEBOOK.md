@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `a811f7fcf937e7de`.
+Edition `9dcf5294e7540dd0`.
 
 ## Contents
 
@@ -4012,13 +4012,13 @@ than 0.35 seconds are one swing.
 
 A blade in a tracked hand swings, and cuts, while its tip moves faster than 80 units a second (some 2 m/s).
 
-<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::world::sabers::TRACKED_SPEED`.</sub>
+<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::vr_tuning::VrTuning`.</sub>
 
 <a id="sabers-tracked-gap-ms"></a>**Stroke Gap** = **0.35 seconds** (`350 ms`) · `sabers.tracked.gap_ms`
 
 A new stroke of a blade in a tracked hand within 0.35 seconds of the last is the same swing.
 
-<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::world::sabers::TRACKED_GAP_MS`.</sub>
+<sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::vr_tuning::VrTuning`.</sub>
 
 ## <a id="saber-moves"></a>Saber Moves
 

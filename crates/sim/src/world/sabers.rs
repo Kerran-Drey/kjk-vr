@@ -37,8 +37,8 @@
 //! **Tracked blades** (the VR fork's 1:1 blades, `Command::blades`): a
 //! player whose command carries its blades has them placed there, not
 //! where its animation holds them (step 2); it swings when a blade's tip
-//! moves faster than `TRACKED_SPEED`, each stroke a swing of its own
-//! (`TRACKED_GAP_MS` apart at least; step 3), whatever its moves; its
+//! moves faster than `sabers.tracked.speed`, each stroke a swing of its own
+//! (`sabers.tracked.gap_ms` apart at least, both as `vr_tuning` sets them; step 3), whatever its moves; its
 //! sweeps cut by contact (step 4): no block by state turns them, and a
 //! foe's blade turns them only where it meets them, always. Its own body
 //! blocks nothing by state either (`blocks`): only its blade, where it is,
@@ -98,12 +98,6 @@ pub(super) const SABER: u32 = 1 << 30;
 /// How far a thrown saber's steering looks along its owner's view (units):
 /// beyond any level's reach.
 const VIEW_REACH: f32 = 4096.0;
-/// A tracked blade swings while its tip moves faster than this (units a
-/// second: some 2 m/s).
-pub const TRACKED_SPEED: f32 = rules::sabers::tracked::SPEED;
-/// A tracked blade's strokes are this far apart at least (ms): a new
-/// stroke within it is the same swing.
-pub const TRACKED_GAP_MS: u64 = rules::sabers::tracked::GAP_MS;
 
 /// The tick's saber boxes (units), by holder: what bolts clip against
 /// (rulebook 5.6), for `fly`.
@@ -628,8 +622,9 @@ impl Step<'_> {
             // A tracked blade: a new stroke when its tip moves fast again,
             // its moves aside.
             if man.tracked() {
-                let fast = man.tip_speed(&self.placed[at], self.msec) > TRACKED_SPEED;
-                let gap = self.now.saturating_sub(man.f.swing.struck_ms) >= TRACKED_GAP_MS;
+                let tuning = crate::vr_tuning::get();
+                let fast = man.tip_speed(&self.placed[at], self.msec) > tuning.tracked_speed;
+                let gap = self.now.saturating_sub(man.f.swing.struck_ms) >= tuning.tracked_gap_ms;
                 if fast && gap {
                     if authority {
                         due.extend(owed(man, self.now, true));
@@ -883,7 +878,9 @@ impl Step<'_> {
                 let torso = man.ps.torso;
                 let tracked = man.tracked();
                 let swinging = if tracked {
-                    (man.tip_speed(&self.placed[a], self.msec) > TRACKED_SPEED).then_some((0, true))
+                    (man.tip_speed(&self.placed[a], self.msec)
+                        > crate::vr_tuning::get().tracked_speed)
+                        .then_some((0, true))
                 } else {
                     sweeping(anims, &man.ps, &man.f)
                 };
@@ -1233,9 +1230,26 @@ impl Step<'_> {
     }
 
     /// A tracked blade met another (`a`'s sweep met `d`'s blade at
-    /// `point`): the blow turned, both recording the parry; no lock and no
-    /// clash tree, whose bounces are the animation's.
+    /// `point`): the blow turned, both recording the parry; no clash tree,
+    /// whose bounces are the animation's. A foe's swing met (the other side
+    /// attacking with an animated blade) starts a lock sometimes
+    /// (`vr_tuning`'s `lock_odds` in 20), which its presses then push as
+    /// any lock's (`bank`).
     fn parry(&mut self, a: usize, d: usize, point: Vec3) {
+        let swinging = |man: &Man| !man.tracked() && man.f.saber.current_move.attack();
+        let free = self.men[a].f.saber.lock.is_none() && self.men[d].f.saber.lock.is_none();
+        if free
+            && (swinging(&self.men[a]) || swinging(&self.men[d]))
+            && roll_between(self.rng, 1, 20) <= crate::vr_tuning::get().lock_odds
+            && self.try_lock(a, d)
+        {
+            let tick = self.tick;
+            let (ida, idd) = (self.men[a].id, self.men[d].id);
+            let (wa, wd) = (self.men[a].delivery(), self.men[d].delivery());
+            self.men[a].record(idd, Outcome::Parried, tick, wd, point);
+            self.men[d].record(ida, Outcome::Parried, tick, wa, point);
+            return;
+        }
         let tick = self.tick;
         let (ida, idd) = (self.men[a].id, self.men[d].id);
         let (wa, wd) = (self.men[a].delivery(), self.men[d].delivery());

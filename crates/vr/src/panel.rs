@@ -208,6 +208,19 @@ pub struct VrPanel {
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
     pub mounts: [Transform; 4],
+    /// Set, the panel stands as a console instead (a computer's screen):
+    /// how far before the head and how wide (metres), how far lower, and
+    /// its angle to the floor (degrees: 90 upright, less leaning back).
+    pub console: Option<Console>,
+}
+
+/// The panel placed as a console (`VrPanel::console`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Console {
+    pub distance: f32,
+    pub width: f32,
+    pub down: f32,
+    pub angle: f32,
 }
 
 /// Where the right controller's ray meets the panel: the point in the
@@ -668,9 +681,19 @@ fn place(
     } else {
         16.0 / 9.0
     };
-    let (distance, width) = (tuning.panel_distance, tuning.panel_width);
-    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW, -distance))
-        .with_rotation(turn)
+    let (distance, width, down, lean) = match wanted.console {
+        Some(console) => (
+            console.distance,
+            console.width,
+            console.down,
+            (console.angle - 90.0).to_radians(),
+        ),
+        None => (tuning.panel_distance, tuning.panel_width, 0.0, 0.0),
+    };
+    // Leaning back about its middle's level line: its top away, its face
+    // up toward the eyes.
+    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW - down, -distance))
+        .with_rotation(turn * Quat::from_rotation_x(lean))
         .with_scale(Vec3::new(width, width / aspect, 1.0));
     visibility.set_if_neq(if wanted.shown && !panel.quads.is_empty() {
         Visibility::Inherited

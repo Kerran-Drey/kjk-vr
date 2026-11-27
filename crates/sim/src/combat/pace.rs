@@ -23,7 +23,6 @@ use crate::snapshot::SimId;
 use crate::wire::{DecodeError, Reader, Writer};
 use rules::ai::blades;
 use rules::ai::blades::aggression;
-use rules::ai::blades::calm;
 use rules::ai::blades::circling;
 use rules::ai::blades::distance;
 use rules::ai::blades::events;
@@ -1260,9 +1259,10 @@ impl Pace {
             let rest = rest_ms(sight.tier, dice);
             self.rest_until = now + rest;
             if sight.calm {
-                let calm_rest = (rest as f32 * calm::REST_SCALE) as u64;
-                self.rest_until = now + calm_rest.max(calm::REST_MS);
-                self.decided_until = now + roll_ms(dice, calm::RETREAT_MS);
+                let tuning = crate::vr_tuning::get();
+                let calm_rest = (rest as f32 * tuning.rest_scale) as u64;
+                self.rest_until = now + calm_rest.max(tuning.rest_ms);
+                self.decided_until = now + roll_ms(dice, tuning.retreat_ms);
                 self.decided_way = -1;
                 self.sidestep_until = 0;
             }
@@ -1271,7 +1271,7 @@ impl Pace {
 
     /// Against a held blade, a chain no longer than `ai.blades.calm.chain_most`.
     fn calm_chain(&mut self) {
-        let most = calm::CHAIN_MOST as u8;
+        let most = crate::vr_tuning::get().chain_most as u8;
         self.chain_limit = match self.chain_limit {
             0 => most,
             limit => limit.min(most),
@@ -1912,11 +1912,11 @@ impl Pace {
                 Reaction::StepAway => false,
                 Reaction::BackOff => true,
                 _ if guarded => true,
-                _ if sight.calm && centres <= calm::WALK_WITHIN => true,
+                _ if sight.calm && centres <= crate::vr_tuning::get().walk_within => true,
                 _ => walks(centres, sight.ranged, receding_ms, within_reach(sight)),
             };
         } else if (keys.forward == 0 && now < self.walk_until)
-            || (sight.calm && sight.gap + TIP <= calm::WALK_WITHIN)
+            || (sight.calm && sight.gap + TIP <= crate::vr_tuning::get().walk_within)
         {
             keys.walk = true;
         }
@@ -2142,7 +2142,7 @@ impl Pace {
             return;
         }
         let odds = if calm {
-            calm::CIRCLING_ODDS
+            crate::vr_tuning::get().circling_odds
         } else {
             circling::ODDS
         };

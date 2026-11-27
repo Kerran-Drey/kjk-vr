@@ -45,6 +45,26 @@ use crate::weapons::InHand;
 /// A drawn blade at least this long (metres) is measured.
 const MEASURE_FROM_M: f32 = 0.3;
 
+/// The left grip pressed within this far (metres) of the right hand's
+/// weapon takes it in both hands: of its line from a little behind the
+/// grip (`GRAB_BACK_M`) to `GRAB_REACH_M` ahead along its barrel or blade.
+const GRAB_M: f32 = 0.15;
+const GRAB_BACK_M: f32 = 0.2;
+const GRAB_REACH_M: f32 = 0.7;
+/// The hands nearer than this (metres) steady no way.
+const STEADY_FROM_M: f32 = 0.05;
+
+/// In a lock the blades meet this share of the way from the hand to the
+/// foe's chest, this far over its middle (metres).
+const LOCK_SHARE: f32 = 0.5;
+const LOCK_CHEST_M: f32 = 0.45;
+
+/// Whether the left hand holds the right hand's weapon too (`hold`): it
+/// points along the line through both hands, and the grips show no action
+/// bar or minimap meanwhile.
+#[derive(Resource, Default)]
+pub(crate) struct TwoHanded(pub bool);
+
 /// What we took over: the body we hid and whose it is, and each weapon we
 /// hang from a controller.
 #[derive(Default)]
@@ -87,10 +107,17 @@ pub(super) struct Logged(f32);
 pub(super) fn hold(
     held: Option<Res<OwnHeld>>,
     settings: Res<VrSettings>,
-    (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
-    (aim, drawn): (
+    (claim, open, controls, presented, own): (
+        Res<vr::PointerClaim>,
+        Option<Res<crate::ui_view::UiOpen>>,
+        Res<vr::VrControls>,
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+    ),
+    (aim, drawn, mut two_handed): (
         Option<Res<crate::play_view::Aim>>,
         Option<Res<crate::scene::DrawnBlades>>,
+        ResMut<TwoHanded>,
     ),
     poses: Query<
         (
@@ -150,6 +177,18 @@ pub(super) fn hold(
         }
     }
     let menu = claim.0 || open.is_some_and(|open| open.0);
+    // In a lock, where the two blades grind (Bevy's space): between the
+    // hand and the foe's chest.
+    let lock_at = presented
+        .as_deref()
+        .zip(own.as_deref())
+        .and_then(|(presented, own)| {
+            let snapshot = presented.0.current();
+            let lock = snapshot.body(own.0)?.fighter.as_ref()?.saber.lock?;
+            let foe = snapshot.get(lock.enemy)?;
+            let chest = Vec3::from_array(foe.position) + Vec3::Z * LOCK_CHEST_M;
+            Some(crate::scene::game_to_bevy() * chest)
+        });
 
     // The body.
     let now = body.map(|body| (body, who));
@@ -220,9 +259,52 @@ pub(super) fn hold(
             blade: measured.0.get(&in_hand.root).copied().or(in_hand.blade),
             ..*in_hand
         };
-        let Some(place) = place_in_hand(&holding, hand, &settings, scale) else {
+        let Some(mut place) = place_in_hand(&holding, hand, &settings, scale) else {
             continue;
         };
+        // The right hand's weapon, the left hand on it too: along both.
+        if n == 0 {
+            let forward_in = in_hand
+                .gun
+                .map_or_else(|| blade_way(&holding), |gun| gun.barrel);
+            let forward = place.transform_vector3(forward_in).normalize_or_zero();
+            let at: Vec3 = grip_at.translation.into();
+            let left: Option<Vec3> = hands[1].grip.map(|grip| grip.translation.into());
+            let free = held_hands[1].is_none() && !menu && settings.two_hands >= 0.5;
+            let was = two_handed.0;
+            if !free || !controls.held(vr::Control::LeftGrip) {
+                two_handed.0 = false;
+            } else if controls.pressed(vr::Control::LeftGrip)
+                && left.is_some_and(|left| {
+                    from_line(
+                        left,
+                        at - forward * GRAB_BACK_M,
+                        at + forward * GRAB_REACH_M,
+                    ) < GRAB_M
+                })
+            {
+                two_handed.0 = true;
+            }
+            if two_handed.0 != was {
+                info!("vr: two hands on the weapon: {}", two_handed.0);
+            }
+            if two_handed.0
+                && let Some(left) = left
+            {
+                place = steadied(place, at, forward, left);
+            }
+            // In a lock the blade is held on the foe's (`lock_pull` of the
+            // way from where the hand points).
+            if let Some(chest) = lock_at.filter(|_| in_hand.gun.is_none())
+                && settings.lock_pull > 0.0
+            {
+                let forward = place.transform_vector3(forward_in).normalize_or_zero();
+                let grind = at.lerp(chest, LOCK_SHARE);
+                let toward = (grind - at).normalize_or_zero();
+                let pulled = forward.slerp(toward, settings.lock_pull.min(1.0));
+                place = steadied(place, at, forward, at + pulled);
+            }
+        }
         taken.weapons.insert(
             in_hand.root,
             Held {
@@ -505,6 +587,14 @@ fn place_in_hand(
     // way from the grip.
     let melee = in_hand.gun.is_none() && in_hand.blade.is_none();
     let about_up = if melee { settings.melee_turn } else { 0.0 };
+    // Turned round, its blade is tipped the other way about the hand's
+    // side, so it leans forward from the hand by `saber_angle` as a
+    // lightsaber's does (70: 20 degrees ahead of straight up), not back.
+    let tip = if about_up.to_radians().cos() < 0.0 {
+        180.0 - tip
+    } else {
+        tip
+    };
     let turn = aim_turn
         * Quat::from_rotation_y(about_up.to_radians())
         * Quat::from_rotation_x(tip.to_radians());
@@ -513,6 +603,32 @@ fn place_in_hand(
             * Affine3A::from_scale(scale)
             * Affine3A::from_translation(-in_hand.middle),
     )
+}
+
+/// How far `point` is from the line from `from` to `to`.
+fn from_line(point: Vec3, from: Vec3, to: Vec3) -> f32 {
+    let along = to - from;
+    let t = ((point - from).dot(along) / along.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
+    point.distance(from + along * t)
+}
+
+/// A weapon placed at `place`, held at `at` pointing `forward`, turned
+/// about `at` to point along the line through `at` and the other hand at
+/// `left` (whichever way along it is nearer its own).
+fn steadied(place: Affine3A, at: Vec3, forward: Vec3, left: Vec3) -> Affine3A {
+    let apart = left - at;
+    if apart.length() < STEADY_FROM_M || forward == Vec3::ZERO {
+        return place;
+    }
+    let mut way = apart.normalize();
+    if way.dot(forward) < 0.0 {
+        way = -way;
+    }
+    let turn = Quat::from_rotation_arc(forward, way);
+    Affine3A::from_translation(at)
+        * Affine3A::from_quat(turn)
+        * Affine3A::from_translation(-at)
+        * place
 }
 
 /// Which way a held weapon's blade runs in its own space: its hilt's first
@@ -582,6 +698,33 @@ pub(super) fn hand_aim(at: Vec3, toward: Vec3, crosshair: [f32; 3]) -> sim::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_hands_point_the_weapon_along_both() {
+        // A rifle held at the right grip pointing ahead (-Z), the left hand
+        // up and to the left ahead of it: it points at the left hand.
+        let at = Vec3::new(0.2, 1.2, 0.0);
+        let place = Affine3A::from_translation(at);
+        let left = at + Vec3::new(-0.2, 0.2, -0.4);
+        let turned = steadied(place, at, Vec3::NEG_Z, left);
+        let barrel = turned.transform_vector3(Vec3::NEG_Z);
+        assert!(
+            (barrel - (left - at).normalize()).length() < 1e-4,
+            "{barrel:?}"
+        );
+        assert!(
+            (Vec3::from(turned.translation) - at).length() < 1e-5,
+            "held where it was"
+        );
+        // A lightsaber, the left hand under the right: still up from it.
+        let under = at + Vec3::new(0.0, -0.15, 0.02);
+        let blade = steadied(place, at, Vec3::Y, under).transform_vector3(Vec3::Y);
+        assert!(blade.y > 0.9, "{blade:?}");
+        // Near the weapon's line grabs; far from it does not.
+        let (from, to) = (at, at + Vec3::NEG_Z * 0.7);
+        assert!(from_line(at + Vec3::new(0.1, 0.0, -0.3), from, to) < GRAB_M);
+        assert!(from_line(at + Vec3::new(0.4, 0.0, -0.3), from, to) > GRAB_M);
+    }
 
     #[test]
     fn a_body_left_for_another_stays_hidden_unless_the_eyes_move_on() {

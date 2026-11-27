@@ -41,6 +41,7 @@ pub mod moves;
 pub mod notice;
 pub mod pack;
 pub mod pazaak;
+pub mod vr_tuning;
 /// The bumps pending on the branch, per format (`build.rs`).
 mod pending {
     include!(concat!(env!("OUT_DIR"), "/pending.rs"));

@@ -37,7 +37,7 @@ pub use controls::{
     SnapHold, Tracked, VirtualPad, VrBindings, VrControls, VrHaptics, VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;
-pub use panel::{Mount, PANEL_LAYER, Piece, VrPanel, VrPointer};
+pub use panel::{Console, Mount, PANEL_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
@@ -61,11 +61,18 @@ pub struct VrAnchor {
     pub rotation: Quat,
     pub present: bool,
     pub first_person: bool,
+    /// The character's look is held (a menu, a computer's screen): a look
+    /// that does not follow the head then is no fault to heal (`HEAL_S`).
+    pub held: bool,
 }
 
 /// A camera moving farther than this (metres) in one frame cut: the play
 /// space re-aligns. A run is some 6 m/s, under 0.1 m a frame.
 pub const CUT_METRES: f32 = 1.5;
+
+/// A camera jump not through the character's eyes that turns it less than
+/// this (radians, some 45 degrees) is no cut (`turn`).
+const CUT_TURN: f32 = 0.8;
 
 /// Whether the camera cut between two frames' eyes (`None` with no camera):
 /// it showed, or jumped past `CUT_METRES`.
@@ -192,6 +199,13 @@ pub fn pitch_down(rotation: Quat) -> f32 {
 /// camera is still catching up with the turns already handed over.
 const SETTLED: f32 = 0.25;
 
+/// The head held still and the character's look still this far from it
+/// (radians, some 25 degrees) for `HEAL_S` (seconds), the look is not
+/// following the head (a load left the turns unheard): the play space
+/// aligns again, so the way the character faces is the way the view faces.
+const HEAL_APART: f32 = 0.44;
+const HEAL_S: f32 = 1.5;
+
 /// Under this far apart (radians, some 2 degrees) the look is left be.
 const APART: f32 = 0.035;
 
@@ -287,10 +301,20 @@ fn turn(
     mut still: Local<f32>,
     mut last_facing: Local<Option<f32>>,
     tuning: Res<VrTuning>,
-    mut was_first: Local<Option<bool>>,
+    (mut was_first, mut astray): (Local<Option<bool>>, Local<f32>),
 ) {
     let eye = anchor.present.then_some(anchor.eye);
-    if cut(*last_eye, eye) {
+    // Not through the character's eyes, a jump of the camera that hardly
+    // turns it (the chase camera pulled in by a wall and let out) moves the
+    // view with it but keeps its facing: aligning the head to the camera
+    // again would turn the view by however far the head looks aside.
+    let facing_now = eye.and(camera_yaw(anchor.rotation));
+    let barely_turned = match (facing_now, *last_facing) {
+        (Some(now), Some(was)) => wrapped(now - was).abs() < CUT_TURN,
+        _ => false,
+    };
+    let chasing = anchor.present && !anchor.first_person && *was_first == Some(false);
+    if cut(*last_eye, eye) && !(chasing && barely_turned && space.aligned) {
         space.aligned = false;
     }
     // Into or out of the character's eyes (a conversation's end, F1) is a
@@ -377,6 +401,21 @@ fn turn(
         head_rotation,
         facing,
     ) {
+        let apart = wrapped(space.yaw + head - facing);
+        *astray = if *still > SETTLED && apart.abs() > HEAL_APART && !anchor.held {
+            *astray + time.delta_secs()
+        } else {
+            0.0
+        };
+        if *astray > HEAL_S {
+            *astray = 0.0;
+            space.aligned = false;
+            warn!(
+                target: "vr",
+                apart = apart.to_degrees(),
+                "the character's look did not follow the head: aligning again"
+            );
+        }
         turned.0 += keep_up(
             wrapped(space.yaw + head),
             facing,
@@ -462,6 +501,7 @@ mod tests {
             rotation: Quat::IDENTITY,
             present: true,
             first_person: true,
+            held: false,
         };
         let place = origin(
             &anchor,
@@ -482,6 +522,7 @@ mod tests {
             rotation: Quat::IDENTITY,
             present: true,
             first_person: true,
+            held: false,
         };
         // Sat down and stepped half a metre right of where VR began.
         let space = PlaySpace {

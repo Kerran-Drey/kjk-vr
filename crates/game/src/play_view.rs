@@ -1507,7 +1507,17 @@ fn draw(
         Option<ResMut<crate::dialogue_view::Watching>>,
     ),
     mut cameras: Query<(Entity, &mut Projection), SceneCamera>,
-    (mut facts, dump_due, mut cues, mut cuts, mut hooks, mut body_clips, mut steps, doors): (
+    (
+        mut facts,
+        dump_due,
+        mut cues,
+        mut cuts,
+        mut hooks,
+        mut body_clips,
+        mut steps,
+        doors,
+        eyes_kept,
+    ): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
         ResMut<Cues>,
@@ -1516,6 +1526,7 @@ fn draw(
         Option<ResMut<crate::own_fx::BodyClips>>,
         ResMut<crate::ambience::ClipSteps>,
         Res<crate::sim_host::PresentedDoors>,
+        Option<Res<crate::dialogue_view::ComputersKeepTheEyes>>,
     ),
     mut commands: Commands,
 ) {
@@ -1920,7 +1931,11 @@ fn draw(
         });
         [pitch + p, yaw + y]
     });
-    let talk = (!view.fixed)
+    // Where computers keep the eyes (the VR fork's), a computer's
+    // conversation films nothing: the player looks on through its eyes.
+    let computer_kept = eyes_kept.is_some()
+        && talk_shown(view, seat.0).is_some_and(|talk| crate::dialogue_view::computer(&swap, talk));
+    let talk = (!view.fixed && !computer_kept)
         .then(|| {
             talk_camera(
                 view,

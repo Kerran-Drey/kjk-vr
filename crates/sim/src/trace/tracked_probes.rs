@@ -198,6 +198,52 @@ fn calm_pacing() -> Result<String, String> {
     )
 }
 
+/// A foe's swing met by a held blade starts a lock (`vr_tuning`'s
+/// `lock_odds`, here 20 in 20), and the held blade's presses push it: the
+/// player, pressing, wins it.
+fn tracked_lock() -> Result<String, String> {
+    let before = crate::vr_tuning::get();
+    crate::vr_tuning::set(Some(crate::vr_tuning::VrTuning {
+        lock_odds: 20,
+        ..before
+    }));
+    let guard = " x0=0 z0=-30";
+    let mut lines = Vec::new();
+    // The foe attacks; the player presses throughout (no attack of its own
+    // until locked: its blade is held).
+    for n in 0..300 {
+        let foe = if n % 5 == 0 { " b1=attack" } else { "" };
+        let press = if n % 2 == 0 { " b0=attack" } else { "" };
+        lines.push(format!("tick 1{guard}{foe}{press}"));
+    }
+    let played = play(&duel(&lines.join("\n")));
+    crate::vr_tuning::set(Some(before));
+    let ticks = played?;
+    let locked = |n: u8| {
+        ticks.iter().position(|tick| {
+            tick.own(Seat(n))
+                .and_then(|entity| entity.fighter)
+                .is_some_and(|f| f.saber.lock.is_some())
+        })
+    };
+    let (mine, theirs) = (locked(0), locked(1));
+    let pushed = ticks.iter().any(|tick| {
+        tick.own(Seat(0))
+            .and_then(|entity| entity.fighter)
+            .and_then(|f| f.saber.lock)
+            .is_some_and(|lock| lock.hits > 0 || lock.advance)
+    });
+    let unlocked = ticks.last().is_some_and(|tick| {
+        tick.own(Seat(0))
+            .and_then(|entity| entity.fighter)
+            .is_some_and(|f| f.saber.lock.is_none())
+    });
+    check(
+        mine.is_some() && mine == theirs && pushed && unlocked,
+        format!("locked at {mine:?} / {theirs:?}, pushed {pushed}, over {unlocked}"),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
@@ -207,6 +253,7 @@ pub fn probes() -> Checks {
         ("tracked_no_animated_attack", no_animated_attack()),
         ("tracked_stands_plain", tracked_stands_plain()),
         ("tracked_calm_pacing", calm_pacing()),
+        ("tracked_lock", tracked_lock()),
     ]
 }
 

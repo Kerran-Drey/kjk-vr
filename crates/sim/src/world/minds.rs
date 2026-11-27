@@ -348,7 +348,8 @@ pub(super) fn think(
                     && !fighting.0.saber.floored()
                     && fighting.0.grapple.is_none()
                     && fighting.0.saber.lock.is_none(),
-                tracked: fighting.0.last_command.blades.iter().any(Option::is_some),
+                tracked: fighting.0.last_command.blades.iter().any(Option::is_some)
+                    && crate::vr_tuning::get().calm,
                 still: crate::stealth::pace(player.0.velocity).0,
                 size: object
                     .and_then(|object| object.facts.as_ref())
