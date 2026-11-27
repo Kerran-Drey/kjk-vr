@@ -60,6 +60,9 @@ const STEADY_FROM_M: f32 = 0.05;
 /// with no blade of the foe's drawn, at its chest.
 const LOCK_CHEST_M: f32 = 0.45;
 const LOCK_ALONG: (f32, f32) = (0.3, 0.8);
+/// How far a melee weapon is turned in the hand about its up (degrees):
+/// its model's blade faces back otherwise.
+const MELEE_TURN: f32 = 180.0;
 /// A foe's blade drawn farther than this from its chest (metres) is not
 /// the one in the lock.
 const LOCK_BLADE_M: f32 = 1.5;
@@ -304,16 +307,24 @@ pub(super) fn hold(
             if two_handed.0 != was {
                 info!("vr: two hands on the weapon: {}", two_handed.0);
             }
-            // A lightsaber of one blade turns as the right hand does, about
-            // the left hand where it took the hilt; a staff's or a gun's
-            // points along both hands.
+            // A lightsaber of one blade points as the right hand does, the
+            // two hands held fast on its hilt as they took it: a hand
+            // sliding along the hilt moves nothing, and across it the hilt
+            // sits `two_hand_pivot` of the way to where the left hand has
+            // it (1: turning about the left hand, 0: the right hand's
+            // alone). A staff's or a gun's points along both hands.
             let single_saber = in_hand.blade_spec.is_some() && in_hand.second_spec.is_none();
             if two_handed.0
                 && let Some(left) = left
             {
                 place = if single_saber {
-                    let held_at = at + forward * two_handed.1.along;
-                    Affine3A::from_translation(left - held_at) * place
+                    Affine3A::from_translation(locked_shift(
+                        at,
+                        forward,
+                        two_handed.1.along,
+                        left,
+                        settings.two_hand_pivot,
+                    )) * place
                 } else {
                     steadied(place, at, forward, left)
                 };
@@ -635,10 +646,10 @@ fn place_in_hand(
         }
     };
     // A melee weapon (no lightsaber's blade, no gun) turned about the
-    // hand's up as `melee_turn` asks: its model's longest way can run either
+    // hand's up by `MELEE_TURN`: its model's longest way can run either
     // way from the grip.
     let melee = in_hand.gun.is_none() && in_hand.blade.is_none();
-    let about_up = if melee { settings.melee_turn } else { 0.0 };
+    let about_up = if melee { MELEE_TURN } else { 0.0 };
     // Turned round, its blade is tipped the other way about the hand's
     // side, so it leans forward from the hand by `saber_angle` as a
     // lightsaber's does (70: 20 degrees ahead of straight up), not back.
@@ -662,6 +673,15 @@ fn from_line(point: Vec3, from: Vec3, to: Vec3) -> f32 {
     let along = to - from;
     let t = ((point - from).dot(along) / along.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
     point.distance(from + along * t)
+}
+
+/// How far a single saber's hilt moves with both hands on it: the left
+/// hand took it `along` metres ahead of the right grip `at` (on the blade's
+/// `forward`), and is at `left` now. Its sliding along the hilt is dropped,
+/// and across it the hilt goes `pivot` of the way to it.
+fn locked_shift(at: Vec3, forward: Vec3, along: f32, left: Vec3, pivot: f32) -> Vec3 {
+    let off = left - (at + forward * along);
+    (off - forward * off.dot(forward)) * pivot.clamp(0.0, 1.0)
 }
 
 /// A weapon placed at `place`, held at `at` pointing `forward`, turned
@@ -764,6 +784,23 @@ pub(super) fn hand_aim(at: Vec3, toward: Vec3, crosshair: [f32; 3]) -> sim::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_hilt_ignores_the_left_hand_sliding_along_it() {
+        let forward = Vec3::NEG_Z;
+        // Taken 0.2 m ahead; the left hand slid 0.1 m further along.
+        let slid = locked_shift(Vec3::ZERO, forward, 0.2, Vec3::new(0.0, 0.0, -0.3), 1.0);
+        assert!(slid.length() < 1e-6, "{slid:?}");
+        // Moved 0.1 m across: all of it about the left hand, half between.
+        let across = Vec3::new(0.1, 0.0, -0.2);
+        assert!(
+            (locked_shift(Vec3::ZERO, forward, 0.2, across, 1.0) - Vec3::X * 0.1).length() < 1e-6
+        );
+        assert!(
+            (locked_shift(Vec3::ZERO, forward, 0.2, across, 0.5) - Vec3::X * 0.05).length() < 1e-6
+        );
+        assert!(locked_shift(Vec3::ZERO, forward, 0.2, across, 0.0).length() < 1e-6);
+    }
 
     #[test]
     fn two_hands_point_the_weapon_along_both() {

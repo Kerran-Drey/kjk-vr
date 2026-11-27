@@ -57,6 +57,7 @@ pub struct VrSettings {
     pub melee_sound_gap: f32,
     pub eye_offset: f32,
     pub two_hands: f32,
+    pub two_hand_pivot: f32,
     pub own_hand: f32,
     pub hand_back: f32,
     pub hand_up: f32,
@@ -71,7 +72,7 @@ pub struct VrSettings {
     pub eye_height: f32,
     pub lock_chance: f32,
     pub lock_pull: f32,
-    pub terminal_scale: f32,
+    pub terminal_width: f32,
     pub terminal_angle: f32,
     pub terminal_distance: f32,
     pub terminal_down: f32,
@@ -89,7 +90,6 @@ pub struct VrSettings {
     pub saber_throw_speed: f32,
     pub grenade_full_speed: f32,
     pub hit_rumble: f32,
-    pub melee_turn: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
@@ -133,6 +133,7 @@ impl Default for VrSettings {
             melee_sound_gap: 0.0,
             eye_offset: 0.0,
             two_hands: 0.0,
+            two_hand_pivot: 0.0,
             own_hand: 0.0,
             hand_back: 0.0,
             hand_up: 0.0,
@@ -147,7 +148,7 @@ impl Default for VrSettings {
             eye_height: 0.0,
             lock_chance: 0.0,
             lock_pull: 0.0,
-            terminal_scale: 0.0,
+            terminal_width: 0.0,
             terminal_angle: 0.0,
             terminal_distance: 0.0,
             terminal_down: 0.0,
@@ -165,7 +166,6 @@ impl Default for VrSettings {
             saber_throw_speed: 0.0,
             grenade_full_speed: 0.0,
             hit_rumble: 0.0,
-            melee_turn: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
@@ -410,13 +410,6 @@ const KEYS: [Key; 71] = [
         field: |s| &mut s.one_to_one,
     },
     Key {
-        name: "melee_turn",
-        about: "How far a melee weapon (a sword, a vibroblade) is turned in your hand about its up (degrees), should its blade face the wrong way.",
-        default: 180.0,
-        range: (-360.0, 360.0),
-        field: |s| &mut s.melee_turn,
-    },
-    Key {
         name: "hit_rumble",
         about: "How strongly the right controller rumbles when your blade's blow lands (0 to 1; a parry a little less; 0 = off).",
         default: 0.6,
@@ -508,11 +501,11 @@ const KEYS: [Key; 71] = [
         field: |s| &mut s.foe_rest_min,
     },
     Key {
-        name: "terminal_scale",
-        about: "A computer's screen (slicing, a terminal) is this share of the panel's size, standing before you as a console.",
-        default: 0.4,
-        range: (0.1, 2.0),
-        field: |s| &mut s.terminal_scale,
+        name: "terminal_width",
+        about: "How wide (metres) a computer's screen (slicing, a terminal) stands before you as a console; it stays where it came up until it closes.",
+        default: 0.6,
+        range: (0.1, 3.0),
+        field: |s| &mut s.terminal_width,
     },
     Key {
         name: "terminal_angle",
@@ -641,6 +634,13 @@ const KEYS: [Key; 71] = [
         field: |s| &mut s.two_hands,
     },
     Key {
+        name: "two_hand_pivot",
+        about: "A one-bladed lightsaber in both hands points as your right hand does, both hands held fast on the hilt (sliding along it moves nothing). Moving the hands apart across the hilt, it follows the left hand this much (1 = it turns about the left hand, 0 = the right hand alone, 0.5 = between them).",
+        default: 0.5,
+        range: (0.0, 1.0),
+        field: |s| &mut s.two_hand_pivot,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -691,47 +691,204 @@ const KEYS: [Key; 71] = [
     },
 ];
 
+/// Keys of older builds, skipped without a word: `melee_turn` (its 180
+/// degrees now fixed), `terminal_scale` (now `terminal_width`).
+const RETIRED: [&str; 2] = ["melee_turn", "terminal_scale"];
+
+/// The file's first line: a file without it is from before the chapters,
+/// and is laid out again (its values kept, the old one kept beside it).
+const LAYOUT: &str = "# kjk VR settings (layout 2).";
+
+/// The file's chapters, in order, and their keys (every one of `KEYS` in
+/// one chapter; the gestures' words end the last).
+const CHAPTERS: [(&str, &[&str]); 13] = [
+    (
+        "View and turning",
+        &[
+            "eye_height",
+            "eye_offset",
+            "smooth_turn",
+            "snap_degrees",
+            "flat_scenes",
+        ],
+    ),
+    ("Menu panel", &["panel_distance", "panel_width"]),
+    (
+        "Computer screens (slicing, terminals)",
+        &[
+            "terminal_width",
+            "terminal_distance",
+            "terminal_down",
+            "terminal_angle",
+        ],
+    ),
+    (
+        "HUD on the panel",
+        &[
+            "hud_scale",
+            "hud_edge",
+            "hud_shift",
+            "bark_height",
+            "crosshair_distance",
+            "crosshair_size",
+            "portraits_shown",
+            "portraits_scale",
+            "bar_shown",
+            "map_scale",
+        ],
+    ),
+    (
+        "Forearm HUD",
+        &[
+            "wrist_hud",
+            "wrist_back",
+            "wrist_up",
+            "wrist_tilt",
+            "vitals_roll",
+            "vitals_turn",
+            "vitals_length",
+        ],
+    ),
+    (
+        "Conversations (with flat_scenes = 0)",
+        &[
+            "talk_column",
+            "talk_scale",
+            "talk_right",
+            "talk_down",
+            "talk_alpha",
+        ],
+    ),
+    (
+        "Left hand and two-handed grip",
+        &[
+            "own_hand",
+            "hand_back",
+            "hand_up",
+            "hand_roll",
+            "hand_scale",
+            "two_hands",
+            "two_hand_pivot",
+        ],
+    ),
+    (
+        "Weapons in hand",
+        &[
+            "saber_angle",
+            "gun_pitch",
+            "aim_laser",
+            "saber_throw_speed",
+            "grenade_full_speed",
+        ],
+    ),
+    (
+        "Blade fighting",
+        &[
+            "one_to_one",
+            "swing_speed",
+            "blade_cut_speed",
+            "blade_stroke_gap",
+            "blade_marks",
+            "hit_rumble",
+        ],
+    ),
+    (
+        "Swing sounds",
+        &[
+            "swing_sound",
+            "swing_sound_distance",
+            "saber_sound_gap",
+            "melee_sound_gap",
+        ],
+    ),
+    (
+        "Saber locks",
+        &[
+            "lock_chance",
+            "lock_pull",
+            "lock_push",
+            "lock_foe_rate",
+            "lock_delay",
+        ],
+    ),
+    (
+        "Calm foes",
+        &[
+            "calm_foes",
+            "foe_walk_distance",
+            "foe_circling",
+            "foe_chain",
+            "foe_swing_speed",
+            "foe_retreat_min",
+            "foe_retreat_max",
+            "foe_rest_scale",
+            "foe_rest_min",
+        ],
+    ),
+    ("Force gestures", &["force_gestures", "gesture_distance"]),
+];
+
 /// The file as written when missing: every setting at its default, with
 /// what it does.
 pub fn defaults_file() -> String {
-    let mut text = String::from(
-        "# kjk VR settings. Saved changes apply at once, while the game runs.\n\
-         # Delete a line to go back to its default; delete the file to get it back whole.\n",
+    laid_out(&VrSettings::default(), &ForceGestures::default())
+}
+
+/// The whole file in chapters, holding `settings` and `gestures`.
+pub fn laid_out(settings: &VrSettings, gestures: &ForceGestures) -> String {
+    let mut text = format!(
+        "{LAYOUT}\n\
+         # Saved changes apply at once, while the game runs.\n\
+         # Delete a line to go back to its default; delete the file to get it back whole.\n"
     );
-    for (_, line) in key_lines() {
+    for (_, line) in key_lines(settings, gestures) {
         text.push_str(&line);
     }
     text
 }
 
-/// Each key's name and its lines in the file (what it does, then the key at
-/// its default); the gestures' last, the powers they may name before them.
-fn key_lines() -> Vec<(String, String)> {
-    let numbers = KEYS.iter().map(|key| {
-        let line = format!("\n# {}\n{} = {}\n", key.about, key.name, key.default);
-        (key.name.to_string(), line)
-    });
-    let gestures = GESTURES.iter().enumerate().map(|(n, (name, default))| {
+/// Each key's name and its lines in the file (a chapter's heading before
+/// its first, what it does, then the key and its value), in chapter order;
+/// the gestures' last, the powers they may name before them.
+fn key_lines(settings: &VrSettings, gestures: &ForceGestures) -> Vec<(String, String)> {
+    let mut settings = *settings;
+    let mut lines = Vec::new();
+    for (title, names) in CHAPTERS {
+        for (n, name) in names.iter().enumerate() {
+            let Some(key) = KEYS.iter().find(|key| key.name == *name) else {
+                continue;
+            };
+            let mut line = String::new();
+            if n == 0 {
+                line.push_str(&format!("\n\n[{title}]\n"));
+            }
+            let value = *(key.field)(&mut settings);
+            line.push_str(&format!("\n# {}\n{} = {value}\n", key.about, key.name));
+            lines.push((key.name.to_string(), line));
+        }
+    }
+    for (n, (name, _)) in GESTURES.iter().enumerate() {
         let mut line = String::new();
         if n == 0 {
             line.push_str(
-                "\n# Force gestures: hold the left stick pressed in and move your left hand\n\
-                 # forward, back, left, right, up or down to cast the power named below\n\
-                 # (the highest tier of it your character can use; end the name with ! to\n\
-                 # keep to that tier exactly, e.g. shock!; none for nothing). The powers,\n\
-                 # each family from its lowest tier up:\n",
+                "\n# Which power each gesture casts: hold the left stick pressed in and move\n\
+                 # your left hand forward, back, left, right, up or down (the highest tier of\n\
+                 # the power your character can use; end the name with ! to keep to that tier\n\
+                 # exactly, e.g. shock!; none for nothing). The powers, each family from its\n\
+                 # lowest tier up:\n",
             );
             for family in super::powers::listed() {
                 line.push_str(&format!("#   {family}\n"));
             }
         }
         line.push_str(&format!(
-            "\n# The power a hand moved {} casts.\n{name} = {default}\n",
-            &name[8..]
+            "\n# The power a hand moved {} casts.\n{name} = {}\n",
+            &name[8..],
+            gestures.ways[n]
         ));
-        (name.to_string(), line)
-    });
-    numbers.chain(gestures).collect()
+        lines.push((name.to_string(), line));
+    }
+    lines
 }
 
 /// The gestures' keys, by way (`ForceGestures::ways`'s order), and the
@@ -783,7 +940,7 @@ pub fn missing(text: &str) -> String {
             Some(line.split_once('=')?.0.trim())
         })
         .collect();
-    key_lines()
+    key_lines(&VrSettings::default(), &ForceGestures::default())
         .into_iter()
         .filter(|(name, _)| !named.contains(&name.as_str()))
         .map(|(_, line)| line)
@@ -807,7 +964,10 @@ pub fn read(text: &str) -> (VrSettings, Vec<String>) {
         let (name, value) = (name.trim(), value.trim());
         // The retired button keys (0020 to 0023), and the gestures' words
         // (`read_gestures`).
-        if name.starts_with("bind_") || GESTURES.iter().any(|(key, _)| *key == name) {
+        if name.starts_with("bind_")
+            || RETIRED.contains(&name)
+            || GESTURES.iter().any(|(key, _)| *key == name)
+        {
             continue;
         }
         match (
@@ -884,6 +1044,25 @@ fn watch(
     let Ok(text) = std::fs::read_to_string(&watched.path) else {
         return;
     };
+    // A file from before the chapters, laid out again with its values (the
+    // old one kept beside it).
+    let text = if text.starts_with(LAYOUT) {
+        text
+    } else {
+        let again = laid_out(&read(&text).0, &read_gestures(&text));
+        let old = watched.path.with_extension("ini.old");
+        let written =
+            std::fs::write(&old, &text).and_then(|()| std::fs::write(&watched.path, &again));
+        match written {
+            Ok(()) => {
+                info!(target: "vr", path = ?watched.path, ?old, "settings laid out in chapters")
+            }
+            Err(error) => {
+                warn!(target: "vr", path = ?watched.path, %error, "settings not laid out again")
+            }
+        }
+        again
+    };
     // The keys an older file does not name, added with their defaults.
     let added = missing(&text);
     if !added.is_empty() {
@@ -941,8 +1120,36 @@ mod tests {
     }
 
     #[test]
+    fn every_key_is_in_one_chapter() {
+        for key in &KEYS {
+            let n = CHAPTERS
+                .iter()
+                .flat_map(|(_, names)| names.iter())
+                .filter(|name| **name == key.name)
+                .count();
+            assert_eq!(n, 1, "{}", key.name);
+        }
+        let named = CHAPTERS.iter().map(|(_, names)| names.len()).sum::<usize>();
+        assert_eq!(named, KEYS.len());
+    }
+
+    #[test]
+    fn an_older_file_laid_out_again_keeps_its_values() {
+        let older = "panel_distance = 1.7\nmelee_turn = 90\ngesture_up = shock!\n";
+        let again = laid_out(&read(older).0, &read_gestures(older));
+        assert!(again.starts_with(LAYOUT));
+        assert!(again.contains("\n[Menu panel]\n"), "{again}");
+        assert_eq!(read(&again).0.panel_distance, 1.7);
+        assert_eq!(read_gestures(&again).ways[4], "shock!");
+        assert!(!again.contains("melee_turn"));
+        assert!(read(&again).1.is_empty());
+        assert!(missing(&again).is_empty());
+    }
+
+    #[test]
     fn the_retired_button_keys_are_skipped_quietly() {
-        let (settings, unread) = read("bind_a = jump\nbind_b = fly\n");
+        let (settings, unread) =
+            read("bind_a = jump\nbind_b = fly\nmelee_turn = 3\nterminal_scale = 1\n");
         assert_eq!(settings, VrSettings::default());
         assert!(unread.is_empty(), "{unread:?}");
     }

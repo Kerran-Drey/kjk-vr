@@ -331,6 +331,8 @@ struct Panel {
     toward: f32,
     focused: bool,
     placed: bool,
+    /// Where a console stood as it came up: it stays there until it goes.
+    console_at: Option<Transform>,
 }
 
 pub(crate) struct PanelPlugin;
@@ -553,6 +555,7 @@ fn make(
         toward: placed.0,
         focused: false,
         placed: placed.1,
+        console_at: None,
     });
 }
 
@@ -705,16 +708,32 @@ fn place(
     };
     // Leaning back about its middle's level line: its top away, its face
     // up toward the eyes.
-    *place = Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW - down, -distance))
-        .with_rotation(turn * Quat::from_rotation_x(lean))
-        .with_scale(Vec3::new(width, width / aspect, 1.0));
+    let here =
+        Transform::from_translation(between + turn * Vec3::new(0.0, -BELOW - down, -distance))
+            .with_rotation(turn * Quat::from_rotation_x(lean))
+            .with_scale(Vec3::new(width, width / aspect, 1.0));
+    // A console stays where it came up, whatever the head does, until it
+    // goes (its size kept up to date).
+    *place = match wanted.console {
+        Some(_) => {
+            let at = *panel.console_at.get_or_insert(here);
+            at.with_scale(here.scale)
+        }
+        None => {
+            panel.console_at = None;
+            here
+        }
+    };
     visibility.set_if_neq(if wanted.shown && !panel.quads.is_empty() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     });
+    // An opaque piece needs no backing: drawn over everything (`OnTop`)
+    // and after the opaque pieces, the backing would darken it.
+    let opaque = wanted.pieces.iter().any(|piece| piece.opaque);
     if let Ok(mut backing) = backings.get_mut(panel.backing) {
-        backing.set_if_neq(if wanted.focus {
+        backing.set_if_neq(if wanted.focus && !opaque {
             Visibility::Inherited
         } else {
             Visibility::Hidden

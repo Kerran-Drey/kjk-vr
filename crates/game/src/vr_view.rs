@@ -1295,7 +1295,7 @@ fn feed_panel(
         Option<ResMut<crate::ui_view::Ui>>,
         Query<&Window, With<PrimaryWindow>>,
     ),
-    (mut panel, theatre): (ResMut<vr::VrPanel>, Res<Theatre>),
+    (mut panel, theatre, two_handed): (ResMut<vr::VrPanel>, Res<Theatre>, Res<hands::TwoHanded>),
     (held, time, mut portraits, mut flash, mut layer_alpha): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
@@ -1489,7 +1489,12 @@ fn feed_panel(
         }
         pieces.extend(hung_pieces(
             &images,
-            (vitality, force, crosshair.filter(|_| armed)),
+            // Both hands on a weapon: the forearm's bars hide.
+            (
+                vitality.filter(|_| !two_handed.0),
+                force.filter(|_| !two_handed.0),
+                crosshair.filter(|_| armed),
+            ),
             aspect,
             &settings,
         ));
@@ -1507,7 +1512,7 @@ fn feed_panel(
         .is_some_and(|ui| ui.vm.computer.is_some());
     let console = computer.then(|| vr::Console {
         distance: settings.terminal_distance,
-        width: settings.panel_width * settings.terminal_scale,
+        width: settings.terminal_width,
         down: settings.terminal_down,
         angle: settings.terminal_angle,
     });
