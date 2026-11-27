@@ -1,10 +1,11 @@
 //! What the hands' motion does beyond cutting (the VR fork's):
 //!
 //! - A held lightsaber's or melee weapon's swing is heard (`Whoosh`): a
-//!   swing sound starts as the blade's tip passes `swing_sound` (m/s), and a
-//!   new one only when the tip turns into a new stroke (by `PIVOT_DEGREES`
-//!   or more, then on that way at speed for `STROKE_M`) or after it slows
-//!   down and speeds up again; never closer together than `GAP_S`.
+//!   swing is the blade's tip past `swing_sound` (m/s) one way for
+//!   `swing_sound_distance` (metres); the next begins as the tip turns
+//!   (`PIVOT_DEGREES`) or after it slows. Each sound plays to its end, and
+//!   a swing made meanwhile is skipped; the faster the swing, the shorter
+//!   the sound it plays (`by_speed`).
 //!   In combat or out of it, as the controller moves, not as the sim's
 //!   strokes are counted (which only counts them near someone). Jedi
 //!   Academy VR (JKXR) does the same from the controller's speed: a swing
@@ -29,17 +30,19 @@ const SMOOTH_S: f32 = 0.03;
 /// motion is a new swing.
 const CALM_SHARE: f32 = 0.5;
 /// A turn of the tip's way this large (degrees), then kept to within
-/// `KEPT_DEGREES` at speed for `STROKE_M` (metres), is a new stroke: a
-/// flick or a wobble is not.
-const PIVOT_DEGREES: f32 = 100.0;
+/// `KEPT_DEGREES` at speed for the stroke distance (`swing_sound_distance`),
+/// is a new swing: a flick or a wobble is not.
+const PIVOT_DEGREES: f32 = 75.0;
 const KEPT_DEGREES: f32 = 60.0;
-const STROKE_M: f32 = 0.25;
+/// A swing this many times the least speed heard, or faster, plays the
+/// shortest sound; `NEIGHBOURS` sounds either side of the one its speed
+/// picks may play instead, so the same one does not play every time.
+const FAST_SHARE: f32 = 3.0;
+const NEIGHBOURS: f32 = 1.5;
 /// The hand's way as it lets go: its motion over this long (seconds).
 const RELEASE_S: f32 = 0.08;
 /// A grenade's throw goes at most this far up from level (degrees).
 const MOST_LOFT_DEGREES: f32 = 40.0;
-/// The least time between two swing sounds (seconds).
-const GAP_S: f32 = 0.25;
 /// How long before the trigger is let go the swing counts (seconds).
 const PEAK_S: f32 = 0.3;
 /// How long a grenade's throw is sent after the trigger goes up (seconds),
@@ -75,71 +78,88 @@ impl Motion {
     }
 }
 
-/// A blade's swing sound, by its tip's velocity.
-#[derive(Debug)]
+/// A blade's swing sounds, by its tip's velocity: when a swing is heard,
+/// and how fast it went (`Whoosh::step`). A swing is the tip at speed one
+/// way (within `KEPT_DEGREES`) for the stroke distance; a turn of
+/// `PIVOT_DEGREES` or more, or a fresh start after slowing, begins the
+/// next. A sound plays to its end: a swing made while one plays is
+/// skipped, not heard late (`busy`).
+#[derive(Debug, Default)]
 pub(super) struct Whoosh {
-    /// The way of the stroke heard, while it goes on.
+    /// The way of the last swing, heard or skipped, while the tip moves.
     stroke: Option<Vec3>,
-    /// A turn into what may be a new stroke: its way, and how far the tip
-    /// has gone that way (metres).
-    turning: Option<(Vec3, f32)>,
-    since: f32,
-}
-
-impl Default for Whoosh {
-    fn default() -> Self {
-        Whoosh {
-            stroke: None,
-            turning: None,
-            since: GAP_S,
-        }
-    }
+    /// What may be the next swing: its way, how far the tip has gone that
+    /// way at speed (metres), and its fastest (m/s).
+    turning: Option<(Vec3, f32, f32)>,
+    /// How long the sound playing has left (seconds).
+    pub busy: f32,
 }
 
 impl Whoosh {
-    /// Whether a swing sound starts now, the tip moving at `velocity`
-    /// (none: no blade, or it is not lit) with sounds from `start` (m/s).
-    pub(super) fn step(&mut self, velocity: Option<Vec3>, start: f32, dt: f32) -> bool {
-        self.since += dt;
+    /// With the tip at `velocity` (none: no blade, or it is not lit), a
+    /// swing at least `start` m/s over `distance` metres: a swing heard
+    /// now, at its fastest speed. The caller sets `busy` to its sound's
+    /// length.
+    pub(super) fn step(
+        &mut self,
+        velocity: Option<Vec3>,
+        start: f32,
+        distance: f32,
+        dt: f32,
+    ) -> Option<f32> {
+        self.busy = (self.busy - dt).max(0.0);
         let Some(velocity) = velocity.filter(|_| start > 0.0) else {
             self.stroke = None;
             self.turning = None;
-            return false;
+            return None;
         };
         let speed = velocity.length();
         let way = velocity / speed.max(f32::EPSILON);
         if speed < start * CALM_SHARE {
             self.stroke = None;
             self.turning = None;
-            return false;
+            return None;
         }
-        let new = match (self.stroke, self.turning) {
-            (None, _) => speed >= start,
-            (Some(_), Some((turned, gone))) => {
-                if speed >= start && turned.angle_between(way).to_degrees() <= KEPT_DEGREES {
-                    let gone = gone + speed * dt;
-                    self.turning = Some((turned, gone));
-                    gone >= STROKE_M
-                } else {
-                    self.turning = None;
-                    false
-                }
+        // A new swing may begin: from rest, or turned from the last.
+        if self.turning.is_none() && speed >= start {
+            let turned = self
+                .stroke
+                .is_none_or(|heard| heard.angle_between(way).to_degrees() >= PIVOT_DEGREES);
+            if turned {
+                self.turning = Some((way, 0.0, 0.0));
             }
-            (Some(heard), None) => {
-                if speed >= start && heard.angle_between(way).to_degrees() >= PIVOT_DEGREES {
-                    self.turning = Some((way, speed * dt));
-                }
-                false
-            }
-        };
-        if new && self.since >= GAP_S {
-            self.stroke = Some(way);
+        }
+        let (turned, gone, fastest) = self.turning?;
+        if speed < start || turned.angle_between(way).to_degrees() > KEPT_DEGREES {
             self.turning = None;
-            self.since = 0.0;
-            return true;
+            return None;
         }
-        false
+        let (gone, fastest) = (gone + speed * dt, fastest.max(speed));
+        if gone < distance {
+            self.turning = Some((turned, gone, fastest));
+            return None;
+        }
+        // A swing: heard, unless a sound still plays.
+        self.stroke = Some(way);
+        self.turning = None;
+        (self.busy <= 0.0).then_some(fastest)
     }
+}
+
+/// Which of `lengths` (each sound's seconds, any order) a swing at `speed`
+/// plays, `start` the least speed heard: the faster, the shorter, as a
+/// quick strike is over sooner; `roll` (0 to 1) picks between neighbours.
+pub(super) fn by_speed(lengths: &[f32], speed: f32, start: f32, roll: f32) -> Option<usize> {
+    if lengths.is_empty() {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..lengths.len()).collect();
+    order.sort_by(|a, b| lengths[*a].total_cmp(&lengths[*b]));
+    // `FAST_SHARE` times the least speed or more: the shortest.
+    let fast = ((speed - start) / (start * (FAST_SHARE - 1.0)).max(0.01)).clamp(0.0, 1.0);
+    let last = (order.len() - 1) as f32;
+    let at = (1.0 - fast) * last + (roll - 0.5) * NEIGHBOURS;
+    Some(order[at.round().clamp(0.0, last) as usize])
 }
 
 /// A swing as the trigger was let go: its fastest moment's velocity, and
@@ -247,49 +267,66 @@ mod tests {
 
     fn run(whoosh: &mut Whoosh, velocity: Vec3, frames: usize) -> usize {
         (0..frames)
-            .filter(|_| whoosh.step(Some(velocity), 2.0, DT))
+            .filter(|_| {
+                let heard = whoosh.step(Some(velocity), 2.0, 0.4, DT).is_some();
+                if heard {
+                    whoosh.busy = 0.5;
+                }
+                heard
+            })
             .count()
     }
 
     #[test]
-    fn one_sound_a_stroke() {
+    fn one_sound_a_swing() {
         let mut whoosh = Whoosh::default();
         assert_eq!(
-            run(&mut whoosh, Vec3::X * 4.0, 60),
+            run(&mut whoosh, Vec3::X * 4.0, 90),
             1,
-            "a long stroke is one sound"
+            "a long swing is one sound"
         );
-        // Turning back for long is a new stroke.
+        // Turning back for long is a new swing, once the sound is over.
         assert_eq!(run(&mut whoosh, Vec3::NEG_X * 4.0, 30), 1);
         // A slow drift is silent; speeding up again the same way is new.
-        assert_eq!(run(&mut whoosh, Vec3::NEG_X * 0.5, 30), 0);
+        assert_eq!(run(&mut whoosh, Vec3::NEG_X * 0.5, 60), 0);
         assert_eq!(run(&mut whoosh, Vec3::NEG_X * 4.0, 30), 1);
         // Too slow is never heard.
         let mut quiet = Whoosh::default();
         assert_eq!(run(&mut quiet, Vec3::Y * 1.5, 60), 0);
+        // Too short a motion is no swing.
+        let mut short = Whoosh::default();
+        assert_eq!(run(&mut short, Vec3::Y * 4.0, 8), 0, "0.36 m");
     }
 
     #[test]
-    fn a_wobble_is_one_swing() {
+    fn a_wobble_is_no_swing() {
         let mut whoosh = Whoosh::default();
         let heard = (0..90)
             .filter(|frame| {
-                let way = if frame % 4 < 2 { Vec3::X } else { Vec3::NEG_X };
-                whoosh.step(Some(way * 4.0), 2.0, DT)
+                let way = if frame % 8 < 4 { Vec3::X } else { Vec3::NEG_X };
+                whoosh.step(Some(way * 4.0), 2.0, 0.4, DT).is_some()
             })
             .count();
-        assert_eq!(heard, 1);
+        assert_eq!(heard, 0);
     }
 
     #[test]
-    fn a_flick_back_is_no_new_stroke_a_long_one_is() {
+    fn a_swing_while_a_sound_plays_is_skipped() {
+        // Across (heard, its sound 0.5 s), up quickly (skipped: the sound
+        // plays on), then down (heard: the sound is over).
         let mut whoosh = Whoosh::default();
-        assert_eq!(run(&mut whoosh, Vec3::X * 4.0, 30), 1);
-        // Back for 0.09 m: a flick.
-        assert_eq!(run(&mut whoosh, Vec3::NEG_X * 4.0, 2), 0);
-        assert_eq!(run(&mut whoosh, Vec3::X * 4.0, 30), 0);
-        // Back for 0.4 m: a stroke.
-        assert_eq!(run(&mut whoosh, Vec3::NEG_X * 4.0, 9), 1);
+        assert_eq!(run(&mut whoosh, Vec3::X * 4.0, 12), 1);
+        assert_eq!(run(&mut whoosh, Vec3::Y * 6.0, 40), 0);
+        assert_eq!(run(&mut whoosh, Vec3::NEG_Y * 6.0, 30), 1);
+    }
+
+    #[test]
+    fn faster_swings_play_shorter_sounds() {
+        let lengths = [0.9, 0.4, 0.6];
+        assert_eq!(by_speed(&lengths, 8.0, 2.0, 0.5), Some(1), "fast: shortest");
+        assert_eq!(by_speed(&lengths, 2.0, 2.0, 0.5), Some(0), "slow: longest");
+        assert_eq!(by_speed(&lengths, 4.0, 2.0, 0.5), Some(2));
+        assert_eq!(by_speed(&[], 4.0, 2.0, 0.5), None);
     }
 
     #[test]

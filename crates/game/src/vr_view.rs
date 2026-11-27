@@ -500,6 +500,9 @@ fn force_gestures(
     }
 }
 
+/// A swing sound's length before the bank has said it (seconds).
+const UNKNOWN_SWING_S: f32 = 0.6;
+
 /// Whether the right trigger is held as the play scheme read it this
 /// frame (its attack, whether or not a 1:1 blade passes it on).
 #[derive(Resource, Default)]
@@ -535,11 +538,12 @@ fn gestures(
         Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
     >,
     grips: Query<(&GlobalTransform, &vr::Tracked), With<vr::RightGrip>>,
-    (camera_aim, cues, grenade_hand, mut haptics): (
+    (camera_aim, cues, grenade_hand, mut haptics, lengths): (
         Option<ResMut<crate::sim_host::CameraAim>>,
         Option<ResMut<crate::sound::Cues>>,
         Option<ResMut<crate::grenade_view::HeldInHand>>,
         ResMut<vr::VrHaptics>,
+        Option<ResMut<crate::sound::ClipLengths>>,
     ),
     time: Res<Time>,
     (mut motion, mut tips, mut whooshes): (
@@ -632,32 +636,56 @@ fn gestures(
             .filter(|_| sound.is_some())
             .map(|(local, _)| local.translation + local.rotation * blade_way);
         let velocity = tips[n].step(tip, dt);
-        if whooshes[n].step(velocity, settings.swing_sound, dt)
-            && let (Some((_, global)), Some(sound)) = (places[n], sound)
-        {
-            heard.push((global.translation(), sound));
+        let swung = whooshes[n].step(
+            velocity,
+            settings.swing_sound,
+            settings.swing_sound_distance,
+            dt,
+        );
+        if let (Some(speed), Some((_, global)), Some(sound)) = (swung, places[n], sound) {
+            heard.push((n, global.translation(), sound, speed));
         }
     }
-    if let (Some(mut cues), Some(snapshot), Some(who)) = (cues, snapshot, who) {
+    if let (Some(mut cues), Some(snapshot), Some(who), Some(mut lengths)) =
+        (cues, snapshot, who, lengths)
+    {
         let to_game = crate::scene::game_to_bevy().inverse();
-        for (at, sound) in heard {
-            *rolled = rolled.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            let mut rng = crate::view_rng::ja_seed(who.0, *rolled);
-            let name = match sound {
-                None => Some(format!(
-                    "sound/weapons/saber/saberhup{}.wav",
-                    (*rolled >> 16) % 8 + 1
-                )),
-                Some(row) => kotor.as_deref().and_then(|kotor| {
-                    kotor.swing(row, crate::weapon_sounds::Swing::Long, &mut rng)
-                }),
+        for (n, at, sound, speed) in heard {
+            // The sounds this blade swings with: a saber's eight, a melee
+            // weapon's short and long ones.
+            let pool: Vec<String> = match sound {
+                None => (1..=8)
+                    .map(|n| format!("sound/weapons/saber/saberhup{n}.wav"))
+                    .collect(),
+                Some(row) => kotor
+                    .as_deref()
+                    .map_or_else(Vec::new, |kotor| kotor.swings(row)),
             };
-            let Some(name) = name else { continue };
+            let seconds: Vec<f32> = pool
+                .iter()
+                .map(|name| match lengths.known.get(name) {
+                    Some(seconds) => *seconds,
+                    None => {
+                        lengths.wanted.insert(name.clone());
+                        UNKNOWN_SWING_S
+                    }
+                })
+                .collect();
+            *rolled = rolled.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let roll = ((*rolled >> 16) % 1000) as f32 / 1000.0;
+            let Some(at_pool) = gestures::by_speed(&seconds, speed, settings.swing_sound, roll)
+            else {
+                continue;
+            };
+            // Played whole: nothing else in its slot cuts it, and no swing
+            // sounds over it (`Whoosh::busy`).
+            whooshes[n].busy = seconds[at_pool];
             cues.0.push(crate::sound::Cue {
                 entity: Some(who),
-                channel: audio::Channel::Weapon,
+                channel: audio::Channel::Auto,
+                follows: true,
                 ..crate::sound::Cue::at(
-                    name,
+                    pool[at_pool].clone(),
                     to_game * at / asset_ja::UNIT,
                     snapshot.time_ms as f32,
                 )

@@ -309,6 +309,19 @@ impl WeaponSounds {
         self.pick(row, column, 3, rng)
     }
 
+    /// Every swing row `row` has, short and long, as the bank names them.
+    pub fn swings(&self, row: usize) -> Vec<String> {
+        let Some(columns) = self.rows.get(row) else {
+            return Vec::new();
+        };
+        ["swingshort", "swinglong"]
+            .iter()
+            .flat_map(|stem| (0..3).map(move |n| format!("{stem}{n}")))
+            .filter_map(|column| columns.get(&column))
+            .map(|resref| format!("k1/{resref}"))
+            .collect()
+    }
+
     /// Row `row` meeting a surface of `surfacemat.2da` row `material`.
     pub fn wall(&self, row: usize, material: u16, rng: &mut Rng) -> Option<String> {
         let code = self.surfaces.get(usize::from(material)).cloned().flatten();

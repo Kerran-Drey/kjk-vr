@@ -230,6 +230,34 @@ pub struct Now(pub Vec<String>);
 #[derive(Resource, Default)]
 pub struct Sounding(pub BTreeSet<String>);
 
+/// How long sounds last (seconds), by bank name: a view puts the names it
+/// wants in `wanted`, and those the bank has come into `known` (the VR
+/// fork's swing sounds, chosen by length).
+#[derive(Resource, Default)]
+pub struct ClipLengths {
+    pub wanted: BTreeSet<String>,
+    pub known: BTreeMap<String, f32>,
+}
+
+/// The lengths wanted that the bank has (`ClipLengths`).
+fn lengths(mixing: Res<Mixing>, mut lengths: ResMut<ClipLengths>) {
+    if lengths.wanted.is_empty() {
+        return;
+    }
+    let wanted = std::mem::take(&mut lengths.wanted);
+    for name in wanted {
+        match mixing.bank.clips.get(&name) {
+            Some(clip) => {
+                lengths.known.insert(name, clip.seconds() as f32);
+            }
+            // Not in the bank yet: asked again later.
+            None => {
+                lengths.wanted.insert(name);
+            }
+        }
+    }
+}
+
 /// Characters' slots to silence now, before this frame's cues (a voiced
 /// line cut short).
 #[derive(Resource, Default)]
@@ -414,8 +442,9 @@ impl Plugin for SoundPlugin {
             .init_resource::<Hush>()
             .init_resource::<Now>()
             .init_resource::<Volumes>()
+            .init_resource::<ClipLengths>()
             // After the views have asked, in `PostUpdate`.
-            .add_systems(Last, (clock, mix).run_if(resource_exists::<Mixing>));
+            .add_systems(Last, (clock, mix, lengths).run_if(resource_exists::<Mixing>));
         install_menu(app.world_mut());
     }
 }

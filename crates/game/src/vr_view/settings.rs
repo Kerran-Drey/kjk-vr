@@ -52,6 +52,7 @@ pub struct VrSettings {
     pub portraits_shown: f32,
     pub blade_marks: f32,
     pub swing_sound: f32,
+    pub swing_sound_distance: f32,
     pub eye_offset: f32,
     pub two_hands: f32,
     pub force_gestures: f32,
@@ -120,6 +121,7 @@ impl Default for VrSettings {
             portraits_shown: 0.0,
             blade_marks: 0.0,
             swing_sound: 0.0,
+            swing_sound_distance: 0.0,
             eye_offset: 0.0,
             two_hands: 0.0,
             force_gestures: 0.0,
@@ -175,7 +177,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 63] = [
+const KEYS: [Key; 64] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -598,10 +600,17 @@ const KEYS: [Key; 63] = [
     },
     Key {
         name: "swing_sound",
-        about: "How fast (m/s) a held lightsaber's tip must move for its swing to be heard; a new swing sound plays when the blade turns into a new stroke (0 = off).",
+        about: "How fast (m/s) a held lightsaber's or melee weapon's tip must move for its swing to be heard (0 = off). Each swing sound plays in full: a swing made meanwhile is skipped. The faster the swing, the shorter the sound picked.",
         default: 2.0,
         range: (0.0, 10.0),
         field: |s| &mut s.swing_sound,
+    },
+    Key {
+        name: "swing_sound_distance",
+        about: "How far (metres) a blade's tip must travel one way at swing_sound speed to be heard as a swing.",
+        default: 0.4,
+        range: (0.05, 3.0),
+        field: |s| &mut s.swing_sound_distance,
     },
     Key {
         name: "saber_throw_speed",
