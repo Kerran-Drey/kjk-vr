@@ -139,6 +139,9 @@ pub struct Piece {
     pub alpha: f32,
     /// Where it hangs (the panel unless the game hangs it elsewhere).
     pub mount: Mount,
+    /// Shown whole whatever its alpha (a camera's view of the world, whose
+    /// alpha is not coverage), under every piece that is not.
+    pub opaque: bool,
 }
 
 impl Piece {
@@ -150,6 +153,7 @@ impl Piece {
             size: Vec2::ONE,
             alpha: 1.0,
             mount: Mount::Panel,
+            opaque: false,
         }
     }
 
@@ -188,6 +192,7 @@ impl Piece {
             size: uv.size(),
             alpha: 1.0,
             mount: Mount::Panel,
+            opaque: false,
         }
     }
 }
@@ -428,7 +433,11 @@ fn make(
             .quads
             .iter()
             .zip(&wanted.pieces)
-            .all(|(quad, piece)| quad.piece.image == piece.image && quad.piece.mount == piece.mount)
+            .all(|(quad, piece)| {
+                quad.piece.image == piece.image
+                    && quad.piece.mount == piece.mount
+                    && quad.piece.opaque == piece.opaque
+            })
     {
         let changed: Vec<(usize, Piece)> = current
             .quads
@@ -507,7 +516,11 @@ fn make(
                 base_color: tint(piece.alpha),
                 base_color_texture: Some(piece.image.clone()),
                 unlit: true,
-                alpha_mode: AlphaMode::Premultiplied,
+                alpha_mode: if piece.opaque {
+                    AlphaMode::Opaque
+                } else {
+                    AlphaMode::Premultiplied
+                },
                 cull_mode: None,
                 ..default()
             }));

@@ -875,6 +875,17 @@ impl Prompts<'_> {
     /// key, a mouse button as `M1` (`M4` the side's first): short enough
     /// to fit a slot's top on one line. An action with no key has no words.
     pub(crate) fn label(&self, action: Action) -> ui::vm::KeyLabel {
+        // Other controls' own (a headset's): theirs, or none.
+        if let Some(shown) = self
+            .shown_as
+            .as_ref()
+            .and_then(|shown| shown.0.get(&action))
+        {
+            return shown.clone().unwrap_or(ui::vm::KeyLabel {
+                words: Vec::new(),
+                badge: None,
+            });
+        }
         let device = self
             .actions
             .as_ref()

@@ -38,7 +38,7 @@ const KEPT_DEGREES: f32 = 60.0;
 /// shortest sound; `NEIGHBOURS` sounds either side of the one its speed
 /// picks may play instead, so the same one does not play every time.
 const FAST_SHARE: f32 = 3.0;
-const NEIGHBOURS: f32 = 1.5;
+const NEIGHBOURS: f32 = 3.0;
 /// The hand's way as it lets go: its motion over this long (seconds).
 const RELEASE_S: f32 = 0.08;
 /// A grenade's throw goes at most this far up from level (degrees).

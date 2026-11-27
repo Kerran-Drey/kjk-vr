@@ -394,7 +394,7 @@ fn next_slot(
 }
 
 /// The HUD's bar labels for the active slots: the left one "LT", the right
-/// one "A", the others none.
+/// one "A", the others none; the feat slot "R" (its attack), no chord.
 pub(super) fn slot_labels(slots: [Option<usize>; 2]) -> crate::pad::ShownAs {
     let label = |words: &str| ui::vm::KeyLabel {
         words: words.as_bytes().to_vec(),
@@ -413,6 +413,10 @@ pub(super) fn slot_labels(slots: [Option<usize>; 2]) -> crate::pad::ShownAs {
                 };
                 (*action, shown)
             })
+            .chain([
+                (Action::DuelAltAttack, Some(label("R"))),
+                (Action::NextFeat, None),
+            ])
             .collect(),
     )
 }

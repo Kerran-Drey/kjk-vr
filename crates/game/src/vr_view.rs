@@ -679,7 +679,14 @@ fn gestures(
             };
             // Played whole: nothing else in its slot cuts it, and no swing
             // sounds over it (`Whoosh::busy`).
-            whooshes[n].busy = seconds[at_pool];
+            // A melee weapon's sounds are short: a rest after each
+            // (`melee_sound_gap`) keeps it from sounding every flick.
+            let gap = if sound.is_some() {
+                settings.melee_sound_gap
+            } else {
+                settings.saber_sound_gap
+            };
+            whooshes[n].busy = seconds[at_pool] + gap;
             cues.0.push(crate::sound::Cue {
                 entity: Some(who),
                 channel: audio::Channel::Auto,
@@ -762,6 +769,9 @@ fn gestures(
 struct Theatre {
     on: bool,
     image: Option<Handle<Image>>,
+    /// The eyes' clear colour while they see the world, kept while they
+    /// clear to black.
+    kept: Option<ClearColorConfig>,
 }
 
 /// Our camera drawing the theatre's view into its image.
@@ -809,7 +819,10 @@ fn theatre(
         ),
         (With<VrTheatreCamera>, Without<vr::XrCamera>),
     >,
-    mut eyes: Query<&mut RenderLayers, (With<vr::XrCamera>, Without<VrTheatreCamera>)>,
+    mut eyes: Query<
+        (&mut RenderLayers, &mut Camera),
+        (With<vr::XrCamera>, Without<VrTheatreCamera>),
+    >,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut theatre: ResMut<Theatre>,
 ) {
@@ -845,10 +858,23 @@ fn theatre(
     } else {
         RenderLayers::from_layers(&[0, vr::PANEL_LAYER])
     };
-    for mut layers in &mut eyes {
+    for (mut layers, mut camera) in &mut eyes {
         if *layers != wanted {
             *layers = wanted.clone();
         }
+        // Black round the panel, whatever the scene's sky or fog.
+        if on {
+            if !matches!(camera.clear_color, ClearColorConfig::Custom(color) if color == Color::BLACK)
+            {
+                theatre.kept.get_or_insert(camera.clear_color);
+                camera.clear_color = ClearColorConfig::Custom(Color::BLACK);
+            }
+        } else if let Some(kept) = theatre.kept {
+            camera.clear_color = kept;
+        }
+    }
+    if !on {
+        theatre.kept = None;
     }
     let size = windows
         .single()
@@ -1221,6 +1247,7 @@ fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> V
                 size: *size,
                 alpha,
                 mount: vr::Mount::Panel,
+                opaque: false,
             })
         })
         .collect()
@@ -1403,10 +1430,12 @@ fn feed_panel(
     let flat = theatre.on.then(|| theatre.image.clone()).flatten();
     panel.pieces = if let Some(flat) = &flat {
         // Flat as the window shows it: the view under the screens.
-        std::iter::once(flat.clone())
-            .chain(images.iter().cloned())
-            .map(vr::Piece::whole)
-            .collect()
+        std::iter::once(vr::Piece {
+            opaque: true,
+            ..vr::Piece::whole(flat.clone())
+        })
+        .chain(images.iter().cloned().map(vr::Piece::whole))
+        .collect()
     } else if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if wheeling {

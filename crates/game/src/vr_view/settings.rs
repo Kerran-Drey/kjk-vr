@@ -53,6 +53,8 @@ pub struct VrSettings {
     pub blade_marks: f32,
     pub swing_sound: f32,
     pub swing_sound_distance: f32,
+    pub saber_sound_gap: f32,
+    pub melee_sound_gap: f32,
     pub eye_offset: f32,
     pub two_hands: f32,
     pub force_gestures: f32,
@@ -122,6 +124,8 @@ impl Default for VrSettings {
             blade_marks: 0.0,
             swing_sound: 0.0,
             swing_sound_distance: 0.0,
+            saber_sound_gap: 0.0,
+            melee_sound_gap: 0.0,
             eye_offset: 0.0,
             two_hands: 0.0,
             force_gestures: 0.0,
@@ -177,7 +181,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 64] = [
+const KEYS: [Key; 66] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -611,6 +615,20 @@ const KEYS: [Key; 64] = [
         default: 0.4,
         range: (0.05, 3.0),
         field: |s| &mut s.swing_sound_distance,
+    },
+    Key {
+        name: "saber_sound_gap",
+        about: "After a lightsaber's swing sound has played, how long (seconds) before another swing is heard.",
+        default: 0.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.saber_sound_gap,
+    },
+    Key {
+        name: "melee_sound_gap",
+        about: "After a melee weapon's swing sound has played, how long (seconds) before another swing is heard (its sounds are short).",
+        default: 0.35,
+        range: (0.0, 3.0),
+        field: |s| &mut s.melee_sound_gap,
     },
     Key {
         name: "saber_throw_speed",
