@@ -65,6 +65,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod gestures;
 mod hands;
+mod own_hand;
 mod powers;
 mod scheme;
 mod settings;
@@ -94,6 +95,7 @@ impl Plugin for VrViewPlugin {
             .init_resource::<crate::pad::ShownAs>()
             .init_resource::<HudFlash>()
             .init_resource::<TriggerHeld>()
+            .init_resource::<own_hand::HasOwnHand>()
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -150,7 +152,12 @@ impl Plugin for VrViewPlugin {
                 PostUpdate,
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
-                (hands::hold, hands::open_hand, hands::feedback)
+                (
+                    hands::hold,
+                    hands::open_hand,
+                    own_hand::own_hand,
+                    hands::feedback,
+                )
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
                     .before(TransformSystems::Propagate)
@@ -1837,6 +1844,7 @@ mod piece_tests {
         check(anchor_to_camera);
         check(hands::hold);
         check(hands::open_hand);
+        check(own_hand::own_hand);
         check(hands::feedback);
     }
 

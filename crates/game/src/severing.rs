@@ -298,7 +298,7 @@ fn bevy_mesh(piece: &SkinnedMesh, colours: Option<[[f32; 4]; 2]>) -> Mesh {
 }
 
 /// A skinned Bevy mesh as a cut piece; `None` if it is not one.
-fn piece(mesh: &Mesh) -> Option<SkinnedMesh> {
+pub(crate) fn piece(mesh: &Mesh) -> Option<SkinnedMesh> {
     let floats3 = |attribute| match mesh.attribute(attribute)? {
         VertexAttributeValues::Float32x3(values) => Some(values.clone()),
         _ => None,

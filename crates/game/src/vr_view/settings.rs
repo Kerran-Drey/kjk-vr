@@ -57,6 +57,11 @@ pub struct VrSettings {
     pub melee_sound_gap: f32,
     pub eye_offset: f32,
     pub two_hands: f32,
+    pub own_hand: f32,
+    pub hand_back: f32,
+    pub hand_up: f32,
+    pub hand_roll: f32,
+    pub hand_scale: f32,
     pub force_gestures: f32,
     pub gesture_distance: f32,
     pub flat_scenes: f32,
@@ -128,6 +133,11 @@ impl Default for VrSettings {
             melee_sound_gap: 0.0,
             eye_offset: 0.0,
             two_hands: 0.0,
+            own_hand: 0.0,
+            hand_back: 0.0,
+            hand_up: 0.0,
+            hand_roll: 0.0,
+            hand_scale: 0.0,
             force_gestures: 0.0,
             gesture_distance: 0.0,
             flat_scenes: 0.0,
@@ -181,7 +191,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 66] = [
+const KEYS: [Key; 71] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -587,6 +597,41 @@ const KEYS: [Key; 66] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.flat_scenes,
+    },
+    Key {
+        name: "own_hand",
+        about: "1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: the plain hand.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.own_hand,
+    },
+    Key {
+        name: "hand_back",
+        about: "Moves your character's own left hand back (metres; negative forward) on the controller.",
+        default: 0.0,
+        range: (-0.3, 0.3),
+        field: |s| &mut s.hand_back,
+    },
+    Key {
+        name: "hand_up",
+        about: "Moves your character's own left hand up (metres; negative down) on the controller.",
+        default: 0.0,
+        range: (-0.3, 0.3),
+        field: |s| &mut s.hand_up,
+    },
+    Key {
+        name: "hand_roll",
+        about: "Turns your character's own left hand about the controller's pointing axis (degrees).",
+        default: 0.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.hand_roll,
+    },
+    Key {
+        name: "hand_scale",
+        about: "Scales your character's own left hand.",
+        default: 1.0,
+        range: (0.5, 2.0),
+        field: |s| &mut s.hand_scale,
     },
     Key {
         name: "two_hands",

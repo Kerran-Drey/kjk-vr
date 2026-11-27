@@ -523,7 +523,7 @@ pub(super) fn open_hand(
     open: Option<Res<crate::ui_view::UiOpen>>,
     aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
     mut hands: Query<&mut Visibility, With<OpenHand>>,
-    two_handed: Res<TwoHanded>,
+    (two_handed, own): (Res<TwoHanded>, Res<super::own_hand::HasOwnHand>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -559,7 +559,8 @@ pub(super) fn open_hand(
     // Both hands on a blade's hilt: the hand hides (it would stand through
     // the hilt).
     let gripping = two_handed.0 && two_handed.1.blade;
-    let shown = if empty && tracked.0 && !menu && !gripping {
+    // The character's own hand drawn instead (`own_hand`).
+    let shown = if empty && tracked.0 && !menu && !gripping && !own.0 {
         Visibility::Inherited
     } else {
         Visibility::Hidden
