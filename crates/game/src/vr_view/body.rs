@@ -3,19 +3,36 @@
 //!
 //! The body was hidden while the player looked through its eyes; now it
 //! shows as flat first person draws it, its head kept from the eye
-//! (`first_person::UNSEEN`), stood `body_back` behind where it stands so
-//! the collar does not fill the view. After the game posed it (`Drawn`),
-//! each arm is turned to reach its controller: the shoulder stays where
-//! the pose has it, the wrist goes to where the controller holds the hand
-//! (`WRIST_M` behind its aim's point, `arm_scale` of the way out from the
-//! shoulder), and the elbow bends down, back and out (`elbow_out`) as a
-//! two-bone limb does (`solve`). The hand turns as the controller does,
-//! by how the model's hand bone stands in a hand held so at rest
-//! (`hand_offset`: the fingers along the forearm, the palm inward). The
-//! pose is the game's again next frame; nothing here reaches the sim.
+//! (`first_person::UNSEEN`). After the game posed it (`Drawn`), each
+//! frame (`reach`):
+//! - it is drawn `body_scale` times as large about its soles, its
+//!   shoulders `shoulder_width` times as far apart;
+//! - it is moved, as drawn only, so its shoulders stand under the headset
+//!   (`body_back` behind it), at most `body_follow` from where the game
+//!   has it: leaning or stepping in the room, it stays with you;
+//! - its upper torso turns toward where the head looks, at most
+//!   `torso_twist` degrees;
+//! - each arm is turned to reach its controller: the shoulder where the
+//!   pose has it, the wrist where the controller holds the hand
+//!   (`WRIST_M` behind its aim's point, `arm_scale` of the way out from
+//!   the shoulder), the elbow bent as a two-bone limb does (`solve`)
+//!   toward down, back and out (`elbow_out`) and, `elbow_follow` of the
+//!   way, toward where the controller's angle puts the forearm (so a
+//!   raised, turned hand lifts the elbow);
+//! - the hand turns as the controller does, by how the model's hand bone
+//!   stands in a hand held so at rest (`hand_offset`), `forearm_twist` of
+//!   its turn about the forearm taken by the forearm, so the wrist's skin
+//!   does not wring.
+//!
+//! Knocked down, downed or dead, held in a grapple's finisher or thrown by
+//! a push, the body is the game's again, blended over `BLEND_S`, and comes
+//! back to the hands as it gets up. What we changed is put back each frame
+//! before we change it again (`Changed`), so a pose the game did not write
+//! again is not changed twice; nothing here reaches the sim.
 //!
 //! KOTOR's arm bones are `lbicep_g`, `lforearm_g`, `lhand_g` (and `r…`),
-//! found by the model's node names (the drawn nodes carry none).
+//! its upper torso `torsoupr_g`, found by the model's node names (the
+//! drawn nodes carry none).
 
 use std::collections::HashMap;
 
@@ -38,12 +55,24 @@ pub(crate) struct Arm {
 }
 
 /// The own body's arms (right, left), when the player looks through its
-/// eyes and its model has them; and whether the body shows (`full_body`).
+/// eyes and its model has them, and its upper torso; and whether the body
+/// shows (`full_body`).
 #[derive(Resource, Default)]
 pub(crate) struct BodyArms {
     pub arms: Option<[Arm; 2]>,
+    pub torso: Option<Entity>,
     pub shown: bool,
 }
+
+/// A model's arms and upper torso by their node indices.
+#[derive(Clone, Copy)]
+pub(super) struct BodyIr {
+    arms: [ArmIr; 2],
+    torso: Option<usize>,
+}
+
+/// The upper torso's names: the skin's bone, else the torso's.
+const TORSO: [&str; 3] = ["torsoupr_g", "torso_g", "torso"];
 
 /// An arm's bones by their node indices, and its hand's offset.
 #[derive(Clone, Copy)]
@@ -73,15 +102,22 @@ pub(super) fn find_arms(
     scene: Option<Res<crate::scene::SceneContent>>,
     settings: Res<super::VrSettings>,
     mut arms: ResMut<BodyArms>,
-    mut by_model: Local<HashMap<usize, Option<[ArmIr; 2]>>>,
+    mut by_model: Local<HashMap<usize, Option<BodyIr>>>,
 ) {
     let found = held
         .as_deref()
         .and_then(|held| held.kotor.as_ref())
         .and_then(|(model, nodes)| {
             let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
-            let both = *by_model.entry(*model).or_insert_with(|| arms_of(ir));
-            let both = both?;
+            let found = *by_model.entry(*model).or_insert_with(|| {
+                Some(BodyIr {
+                    arms: arms_of(ir)?,
+                    torso: TORSO.iter().find_map(|name| ir.node_index(name)),
+                })
+            });
+            let found = found?;
+            let both = found.arms;
+            let torso = found.torso.and_then(|at| nodes.get(at).copied());
             let arm = |side: &ArmIr| {
                 let [bicep, forearm, hand] = side.nodes.map(|at| nodes.get(at).copied());
                 Some(Arm {
@@ -91,8 +127,15 @@ pub(super) fn find_arms(
                     offset: side.offset,
                 })
             };
-            Some([arm(&both[0])?, arm(&both[1])?])
+            Some(([arm(&both[0])?, arm(&both[1])?], torso))
         });
+    let (found, torso) = (
+        found.map(|(arms, _)| arms),
+        found.and_then(|(_, torso)| torso),
+    );
+    if arms.torso != torso {
+        arms.torso = torso;
+    }
     if arms.arms != found {
         match &found {
             Some(_) => info!("vr: the own body's arms found"),
@@ -177,99 +220,265 @@ fn solve(shoulder: Vec3, upper: f32, lower: f32, target: Vec3, pole: Vec3) -> Op
     Some((shoulder + way * a + bend * h, shoulder + way * d))
 }
 
-/// Where the body was stood back last (its root, its place as written, how
-/// far it was moved in its parent's space): moved back once more only if
-/// the game placed it again.
-#[derive(Default)]
-pub(super) struct StoodBack(Option<(Entity, Transform, Vec3)>);
+/// How long the arms take to go to the game's pose and back (seconds).
+const BLEND_S: f32 = 0.3;
+/// A push's throw keeps the body the game's this long (sim ms).
+const THROWN_MS: u64 = 2500;
+/// How much of the elbow's pull goes back, against down and out.
+const ELBOW_BACK: f32 = 0.5;
 
-/// The arms turned to the controllers, the body stood back (`full_body`).
-#[allow(clippy::type_complexity)]
+/// The bones we changed last frame: each one's place before we changed it
+/// and as we left it. One the game did not place again is put back first.
+#[derive(Default)]
+pub(super) struct Changed(Vec<(Entity, Transform, Transform)>);
+
+impl Changed {
+    /// Each bone the game left as we left it, as it was before.
+    fn put_back(&mut self, transforms: &mut Query<&mut Transform>) {
+        for (bone, before, left) in self.0.drain(..) {
+            if let Ok(mut now) = transforms.get_mut(bone)
+                && *now == left
+            {
+                *now = before;
+            }
+        }
+    }
+
+    /// `bone`'s place before we change it this frame.
+    fn note(&mut self, bone: Entity, transforms: &Query<&mut Transform>) {
+        if !self.0.iter().any(|(at, ..)| *at == bone)
+            && let Ok(place) = transforms.get(bone)
+        {
+            self.0.push((bone, *place, *place));
+        }
+    }
+
+    /// Each changed bone's place as we left it.
+    fn left(&mut self, transforms: &Query<&mut Transform>) {
+        for (bone, _, left) in &mut self.0 {
+            if let Ok(place) = transforms.get(*bone) {
+                *left = *place;
+            }
+        }
+    }
+}
+
+/// Whether the game has the own body to itself now: knocked down, downed
+/// or dead, in a grapple's finisher, thrown by a push.
+fn the_games(
+    presented: Option<&crate::sim_host::PresentedSnapshot>,
+    who: Option<sim::SimId>,
+) -> bool {
+    let (Some(presented), Some(who)) = (presented, who) else {
+        return false;
+    };
+    let snapshot = presented.0.current();
+    let Some(fighter) = snapshot.get(who).and_then(|body| body.fighter.as_ref()) else {
+        return false;
+    };
+    fighter.life != sim::combat::fighter::Life::Alive
+        || fighter.grapple.is_some()
+        || fighter.saber.hand == sim::combat::saber::Hand::Knockdown
+        || (fighter.blasted_ms > 0 && snapshot.time_ms < fighter.blasted_ms + THROWN_MS)
+}
+
+/// The body scaled, moved under the head, its torso turned, its arms
+/// reaching for the controllers (`full_body`).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn reach(
     held: Option<Res<OwnHeld>>,
-    (arms, settings): (Res<BodyArms>, Res<super::VrSettings>),
+    (arms, settings, presented, time): (
+        Res<BodyArms>,
+        Res<super::VrSettings>,
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Res<Time>,
+    ),
     aims: Query<
         (Entity, &vr::Tracked, Has<vr::LeftAim>),
         Or<(With<vr::LeftAim>, With<vr::RightAim>)>,
     >,
+    eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    mut stood: Local<StoodBack>,
+    (mut changed, mut blend): (Local<Changed>, Local<f32>),
 ) {
+    changed.put_back(&mut transforms);
+    let who = held.as_deref().and_then(|held| held.who);
     let body = held.as_deref().and_then(|held| held.body);
-    // The game's own place again, where we moved it and it did not.
-    if let Some((root, written, moved)) = stood.0.take()
-        && let Ok(mut place) = transforms.get_mut(root)
-        && *place == written
-    {
-        place.translation -= moved;
-    }
     let (Some(body), Some(both), true) = (body, arms.arms, arms.shown) else {
+        *blend = 0.0;
         return;
     };
-    // The body's right, from its shoulders.
-    let (Some(right_shoulder), Some(left_shoulder)) = (
-        world_of(both[0].bicep, &transforms, &parents),
-        world_of(both[1].bicep, &transforms, &parents),
-    ) else {
-        return;
+    let wanted = if the_games(presented.as_deref(), who) {
+        0.0
+    } else {
+        1.0
     };
-    let right = Vec3::from(right_shoulder.translation - left_shoulder.translation);
-    let right = Vec3::new(right.x, 0.0, right.z).normalize_or_zero();
-    if right == Vec3::ZERO {
-        return;
-    }
+    let step = time.delta_secs() / BLEND_S;
+    *blend = if wanted > *blend {
+        (*blend + step).min(wanted)
+    } else {
+        (*blend - step).max(wanted)
+    };
+    let w = *blend;
+    let world =
+        |entity: Entity, transforms: &Query<&mut Transform>| world_of(entity, transforms, &parents);
+    let at = |entity: Entity, transforms: &Query<&mut Transform>| {
+        world(entity, transforms).map(|place| Vec3::from(place.translation))
+    };
     let up = Vec3::Y;
+    // The body's right, from its shoulders, level.
+    let right_of = |transforms: &Query<&mut Transform>| {
+        let right = at(both[0].bicep, transforms)? - at(both[1].bicep, transforms)?;
+        Vec3::new(right.x, 0.0, right.z).try_normalize()
+    };
+    // Its size.
+    changed.note(body, &transforms);
+    if let Ok(mut root) = transforms.get_mut(body) {
+        root.scale *= settings.body_scale;
+    }
+    // Under the head, as the head stands (the eyes' middle).
+    let head: Vec<_> = eyes
+        .iter()
+        .filter_map(|eye| world(eye, &transforms))
+        .collect();
+    let head_at = (!head.is_empty()).then(|| {
+        head.iter()
+            .map(|eye| Vec3::from(eye.translation))
+            .sum::<Vec3>()
+            / head.len() as f32
+    });
+    let head_yaw = head
+        .first()
+        .and_then(|eye| vr::yaw_of(eye.to_scale_rotation_translation().1 * Vec3::NEG_Z));
+    let Some(right) = right_of(&transforms) else {
+        changed.left(&transforms);
+        return;
+    };
     let back = right.cross(up);
-    // Stood back along the body's back (in its parent's space).
-    if settings.body_back != 0.0
-        && let Some(parent) = parents.get(body).ok().map(ChildOf::parent)
-        && let Some(over) = world_of(parent, &transforms, &parents)
+    let shoulders = at(both[0].bicep, &transforms)
+        .zip(at(both[1].bicep, &transforms))
+        .map(|(a, b)| (a + b) / 2.0);
+    if let (Some(head_at), Some(shoulders), Some(parent)) = (
+        head_at,
+        shoulders,
+        parents.get(body).ok().map(ChildOf::parent),
+    ) && let Some(over) = world(parent, &transforms)
     {
-        let moved = over.inverse().transform_vector3(back * settings.body_back);
-        if let Ok(mut place) = transforms.get_mut(body) {
-            place.translation += moved;
-            stood.0 = Some((body, *place, moved));
+        let wanted = head_at + back * settings.body_back - shoulders;
+        let wanted = Vec3::new(wanted.x, 0.0, wanted.z)
+            .clamp_length_max(settings.body_follow + settings.body_back.abs());
+        let moved = over.inverse().transform_vector3(wanted * w);
+        if let Ok(mut root) = transforms.get_mut(body) {
+            root.translation += moved;
         }
     }
+    // The upper torso toward the head's look.
+    if let (Some(torso), Some(head_yaw), Some(body_yaw)) =
+        (arms.torso, head_yaw, vr::yaw_of(up.cross(right)))
+        && settings.torso_twist > 0.0
+        && let Some(parent) = parents.get(torso).ok().map(ChildOf::parent)
+        && let (Some(over), Some(place)) = (world(parent, &transforms), world(torso, &transforms))
+    {
+        let limit = settings.torso_twist.to_radians();
+        let twist = wrapped(head_yaw - body_yaw).clamp(-limit, limit) * w;
+        let turned = Quat::from_rotation_y(twist) * place.to_scale_rotation_translation().1;
+        changed.note(torso, &transforms);
+        if let Ok(mut local) = transforms.get_mut(torso) {
+            local.rotation =
+                (over.to_scale_rotation_translation().1.inverse() * turned).normalize();
+        }
+    }
+    // The shoulders as far apart as asked.
+    if (settings.shoulder_width - 1.0).abs() > 1e-3
+        && let (Some(r), Some(l)) = (
+            at(both[0].bicep, &transforms),
+            at(both[1].bicep, &transforms),
+        )
+    {
+        let middle = (r + l) / 2.0;
+        for (arm, shoulder) in [(both[0], r), (both[1], l)] {
+            let Some(over) = parents
+                .get(arm.bicep)
+                .ok()
+                .and_then(|parent| world(parent.parent(), &transforms))
+            else {
+                continue;
+            };
+            let wanted = middle + (shoulder - middle) * settings.shoulder_width;
+            changed.note(arm.bicep, &transforms);
+            if let Ok(mut local) = transforms.get_mut(arm.bicep) {
+                local.translation = over.inverse().transform_point3(wanted);
+            }
+        }
+    }
+    let right = right_of(&transforms).unwrap_or(right);
+    let back = right.cross(up);
+    // The arms.
     for (aim, tracked, left) in &aims {
-        if !tracked.0 {
+        if !tracked.0 || w <= 0.0 {
             continue;
         }
-        let side = usize::from(left);
-        let Some(aim) = world_of(aim, &transforms, &parents) else {
+        let arm = both[usize::from(left)];
+        let Some(aim) = world(aim, &transforms) else {
             continue;
         };
-        let (_, aim_turn, _) = aim.to_scale_rotation_translation();
+        let (_, aim_turn, aim_at) = aim.to_scale_rotation_translation();
         let mirror = if left { 1.0 } else { -1.0 };
-        let wrist = aim.transform_point3(Vec3::new(
-            0.0,
-            settings.hand_up,
-            WRIST_M + settings.hand_back,
-        ));
         let turn = aim_turn * Quat::from_rotation_z(mirror * settings.hand_roll.to_radians());
-        let outward = right * if left { -1.0 } else { 1.0 };
-        let pole = -up + outward * settings.elbow_out + back * 0.5;
-        reach_arm(
-            &both[side],
+        let wrist =
+            aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back);
+        let outward = right * -mirror;
+        let posed = -up + outward * settings.elbow_out + back * ELBOW_BACK;
+        let bones = [arm.bicep, arm.forearm, arm.hand];
+        let before: Vec<Quat> = bones
+            .iter()
+            .filter_map(|bone| transforms.get(*bone).ok().map(|place| place.rotation))
+            .collect();
+        for bone in bones {
+            changed.note(bone, &transforms);
+        }
+        let hold = Hold {
             wrist,
             turn,
-            pole,
-            settings.arm_scale,
-            (&mut transforms, &parents),
-        );
+            posed,
+            follow: settings.elbow_follow,
+            scale: settings.arm_scale,
+            twist: settings.forearm_twist,
+        };
+        if reach_arm(&arm, &hold, (&mut transforms, &parents)).is_none() || before.len() != 3 {
+            continue;
+        }
+        // Part of the way, blending in or out.
+        if w < 1.0 {
+            for (bone, was) in bones.into_iter().zip(before) {
+                if let Ok(mut local) = transforms.get_mut(bone) {
+                    local.rotation = was.slerp(local.rotation, w);
+                }
+            }
+        }
     }
+    changed.left(&transforms);
 }
 
-/// `arm` turned so its wrist reaches `wrist` (`scale` of the way from the
-/// shoulder), its elbow bent toward `pole`, its hand turned to `turn` (the
-/// held hand's frame, `Arm::offset`).
-fn reach_arm(
-    arm: &Arm,
+/// Where a hand is held: its wrist and its turn (the held hand's frame),
+/// the elbow's pull from the pose (`posed`: down, back, out) and how far it
+/// follows the controller's angle instead (`follow`), the reach's `scale`
+/// from the shoulder, and the share of the hand's turn about the forearm
+/// the forearm takes (`twist`).
+struct Hold {
     wrist: Vec3,
     turn: Quat,
-    pole: Vec3,
+    posed: Vec3,
+    follow: f32,
     scale: f32,
+    twist: f32,
+}
+
+/// `arm` turned to `hold`.
+fn reach_arm(
+    arm: &Arm,
+    hold: &Hold,
     (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>),
 ) -> Option<()> {
     let at = |bone: Entity, transforms: &Query<&mut Transform>| world_of(bone, transforms, parents);
@@ -280,34 +489,60 @@ fn reach_arm(
     let shoulder = Vec3::from(at(arm.bicep, transforms)?.translation);
     let elbow_was = Vec3::from(at(arm.forearm, transforms)?.translation);
     let wrist_was = Vec3::from(at(arm.hand, transforms)?.translation);
-    let target = shoulder + (wrist - shoulder) * scale.max(0.1);
-    let (elbow, wrist) = solve(
-        shoulder,
-        shoulder.distance(elbow_was),
-        elbow_was.distance(wrist_was),
-        target,
-        pole,
-    )?;
+    let (upper, lower) = (shoulder.distance(elbow_was), elbow_was.distance(wrist_was));
+    let target = shoulder + (hold.wrist - shoulder) * hold.scale.max(0.1);
+    // The elbow pulled down, back and out, and toward where the forearm
+    // runs from the held hand (the held frame's +Z, back from the fingers).
+    let forearm_guess = target + hold.turn * Vec3::Z * lower;
+    let follow = hold.follow.clamp(0.0, 1.0);
+    let pole = hold.posed.normalize_or_zero() * (1.0 - follow)
+        + (forearm_guess - shoulder).normalize_or_zero() * follow;
+    let (elbow, wrist) = solve(shoulder, upper, lower, target, pole)?;
     // Each bone turned so the next joint goes where it should, from where
-    // the bones above now have it; the hand as the controller holds it.
-    for (bone, from, was, now) in [
-        (arm.bicep, shoulder, elbow_was, elbow),
-        (arm.forearm, elbow, Vec3::ZERO, wrist),
+    // the bones above now have it.
+    for (bone, from, next, now) in [
+        (arm.bicep, shoulder, arm.forearm, elbow),
+        (arm.forearm, elbow, arm.hand, wrist),
     ] {
         let over = over_of(bone, transforms)?;
         let place = at(bone, transforms)?;
-        let was = if bone == arm.forearm {
-            Vec3::from(at(arm.hand, transforms)?.translation)
-        } else {
-            was
-        };
+        let was = Vec3::from(at(next, transforms)?.translation);
         let wanted = turn_toward(turn_of(&place), was - from, now - from);
         transforms.get_mut(bone).ok()?.rotation = (turn_of(&over).inverse() * wanted).normalize();
     }
+    // The hand as the controller holds it, the forearm taking a share of
+    // its turn about the forearm.
+    let hand = (hold.turn * arm.offset).normalize();
+    let forearm = turn_of(&at(arm.forearm, transforms)?);
+    if let Some(axis) = (wrist - elbow).try_normalize()
+        && hold.twist > 0.0
+    {
+        let twist = twist_about(forearm.inverse() * hand, forearm.inverse() * axis);
+        let shared = Quat::IDENTITY.slerp(twist, hold.twist.clamp(0.0, 1.0));
+        let over = over_of(arm.forearm, transforms)?;
+        transforms.get_mut(arm.forearm).ok()?.rotation =
+            (turn_of(&over).inverse() * forearm * shared).normalize();
+    }
     let over = over_of(arm.hand, transforms)?;
-    transforms.get_mut(arm.hand).ok()?.rotation =
-        (turn_of(&over).inverse() * turn * arm.offset).normalize();
+    transforms.get_mut(arm.hand).ok()?.rotation = (turn_of(&over).inverse() * hand).normalize();
     Some(())
+}
+
+/// The part of `turn` about `axis` (both in one space; the swing-twist
+/// split's twist).
+fn twist_about(turn: Quat, axis: Vec3) -> Quat {
+    let along = axis * Vec3::new(turn.x, turn.y, turn.z).dot(axis);
+    let twist = Quat::from_xyzw(along.x, along.y, along.z, turn.w);
+    if twist.length_squared() < 1e-12 {
+        Quat::IDENTITY
+    } else {
+        twist.normalize()
+    }
+}
+
+/// `angle` (radians) brought into -π..π.
+fn wrapped(angle: f32) -> f32 {
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 /// `turn` turned on so its way `was` points along `now`.
@@ -337,6 +572,16 @@ fn world_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_twist_about_an_axis_is_split_out() {
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let twist = Quat::from_axis_angle(axis, 0.8);
+        let swing = Quat::from_axis_angle(Vec3::X, 0.4);
+        let found = twist_about(swing * twist, axis);
+        assert!(found.angle_between(twist) < 1e-4, "{found:?}");
+        assert!(twist_about(swing, axis).angle_between(Quat::IDENTITY) < 1e-4);
+    }
 
     #[test]
     fn a_limb_keeps_its_lengths_and_bends_toward_the_pole() {
@@ -412,15 +657,15 @@ mod tests {
         world
             .run_system_once(
                 move |mut transforms: Query<&mut Transform>, parents: Query<&ChildOf>| {
-                    reach_arm(
-                        &arm,
+                    let hold = Hold {
                         wrist,
                         turn,
-                        Vec3::NEG_Y,
-                        1.0,
-                        (&mut transforms, &parents),
-                    )
-                    .unwrap();
+                        posed: Vec3::NEG_Y,
+                        follow: 0.0,
+                        scale: 1.0,
+                        twist: 0.5,
+                    };
+                    reach_arm(&arm, &hold, (&mut transforms, &parents)).unwrap();
                     let hand_at = world_of(hand, &transforms, &parents).unwrap();
                     assert!(
                         Vec3::from(hand_at.translation).distance(wrist) < 1e-3,

@@ -1691,18 +1691,20 @@ fn anchor_to_camera(
         .and_then(|held| held.body)
         .filter(|_| anchor.first_person);
     let root = body.and_then(|body| Some((body, placed(body, &places, &parents)?)));
+    // The character's own standing eye height (it crouches below a share
+    // of it), and where the view stands instead: a height of its own set,
+    // and the offset.
     let standing = who
         .and_then(|who| heights.as_deref()?.0.get(&who).copied())
         .map(|height| height * EYE_SHARE)
-        .map(|eyes| {
-            // A height of its own set: the view there.
-            if settings.eye_height > 0.0 {
+        .map(|own| {
+            let wanted = if settings.eye_height > 0.0 {
                 settings.eye_height
             } else {
-                eyes
-            }
-        })
-        .map(|eyes| eyes + settings.eye_offset);
+                own
+            };
+            (own, (wanted + settings.eye_offset).max(0.1))
+        });
     anchor.eye = match root {
         Some((body, root)) => {
             let off = upright(camera.translation - root, standing);
@@ -1723,16 +1725,19 @@ fn anchor_to_camera(
 }
 
 /// The eye's place off the body's root (Bevy's space, metres), kept at the
-/// `standing` eye height and near over the root unless the body crouches.
-fn upright(off: Vec3, standing: Option<f32>) -> Vec3 {
-    let Some(standing) = standing else {
+/// standing eye height asked for and near over the root; `standing` is the
+/// character's own standing eye height and the one asked for. Below
+/// `CROUCH_SHARE` of its own the body crouches (or rolls, or lies): the
+/// view goes down with its eye, in proportion to the height asked for.
+fn upright(off: Vec3, standing: Option<(f32, f32)>) -> Vec3 {
+    let Some((own, wanted)) = standing else {
         return off;
     };
     let across = Vec3::new(off.x, 0.0, off.z).clamp_length_max(ACROSS_M);
-    let up = if off.y < standing * CROUCH_SHARE {
-        off.y
+    let up = if off.y < own * CROUCH_SHARE {
+        off.y * wanted / own.max(0.1)
     } else {
-        standing
+        wanted
     };
     Vec3::new(across.x, up, across.z)
 }
@@ -1752,6 +1757,17 @@ fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>)
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn the_eye_height_asked_for_holds_and_crouches_in_proportion() {
+        // Own standing eye 1.6 m; 0.5 m higher asked for.
+        let standing = Some((1.6, 2.1));
+        let stood = upright(Vec3::new(0.0, 1.62, 0.0), standing);
+        assert!((stood.y - 2.1).abs() < 1e-5, "{stood:?}");
+        // Crouched to 1.0 m: the view goes down in proportion.
+        let crouched = upright(Vec3::new(0.0, 1.0, 0.0), standing);
+        assert!((crouched.y - 1.0 * 2.1 / 1.6).abs() < 1e-4, "{crouched:?}");
+    }
 
     #[test]
     fn a_and_b_play_the_pad_only_while_pointing() {

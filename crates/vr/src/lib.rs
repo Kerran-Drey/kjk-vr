@@ -122,6 +122,10 @@ pub struct VrTuning {
     pub panel_width: f32,
     pub snap_degrees: f32,
     pub smooth_degrees: f32,
+    /// How large the world shows around the player (1 = life size; 1.2 =
+    /// a fifth larger, the player as if smaller): the play space is drawn
+    /// at 1 / this (`origin`).
+    pub world_scale: f32,
 }
 
 impl Default for VrTuning {
@@ -131,6 +135,7 @@ impl Default for VrTuning {
             panel_width: 1.5,
             snap_degrees: SNAP_DEGREES,
             smooth_degrees: SMOOTH_DEGREES,
+            world_scale: 1.0,
         }
     }
 }
@@ -457,18 +462,25 @@ fn cinematic_step(yaw: f32, facing: Option<f32>, last: Option<f32>, snap: f32) -
     (followed, Vec2::new(snap, 0.0))
 }
 
-/// The play space's place: at the anchor's eye, turned by its facing.
-pub fn origin(anchor: &VrAnchor, space: &PlaySpace) -> Transform {
+/// The play space's place: the head where it stood when it aligned at the
+/// anchor's eye, turned by its facing, drawn at 1 / `world_scale` (the
+/// head's steps, the eyes' parting and the hands' reach as much smaller,
+/// so the world shows as much larger).
+pub fn origin(anchor: &VrAnchor, space: &PlaySpace, world_scale: f32) -> Transform {
     let rotation = Quat::from_rotation_y(space.yaw);
-    Transform::from_translation(anchor.eye - rotation * space.head).with_rotation(rotation)
+    let scale = 1.0 / world_scale.max(0.1);
+    Transform::from_translation(anchor.eye - rotation * space.head * scale)
+        .with_rotation(rotation)
+        .with_scale(Vec3::splat(scale))
 }
 
 fn follow_anchor(
     anchor: Res<VrAnchor>,
     space: Res<PlaySpace>,
+    tuning: Res<VrTuning>,
     mut roots: Query<&mut Transform, With<XrTrackingRoot>>,
 ) {
-    let place = origin(&anchor, &space);
+    let place = origin(&anchor, &space, tuning.world_scale);
     for mut root in &mut roots {
         *root = place;
     }
@@ -510,6 +522,7 @@ mod tests {
                 head: Vec3::ZERO,
                 aligned: true,
             },
+            1.0,
         );
         assert_eq!(place.translation, anchor.eye);
         assert!((place.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
@@ -530,9 +543,32 @@ mod tests {
             head: Vec3::new(0.5, -0.4, 0.0),
             aligned: true,
         };
-        let place = origin(&anchor, &space);
+        let place = origin(&anchor, &space, 1.0);
         let head_in_world = place.transform_point(space.head);
         assert!(head_in_world.abs_diff_eq(anchor.eye, 1e-5));
+    }
+
+    #[test]
+    fn a_larger_world_keeps_the_head_at_the_eye_and_shrinks_the_space() {
+        let anchor = VrAnchor {
+            eye: Vec3::new(1.0, 1.6, 2.0),
+            rotation: Quat::IDENTITY,
+            present: true,
+            first_person: true,
+            held: false,
+        };
+        let space = PlaySpace {
+            yaw: 0.4,
+            head: Vec3::new(0.3, 1.7, -0.2),
+            aligned: true,
+        };
+        let place = origin(&anchor, &space, 1.25);
+        assert!(
+            place
+                .transform_point(space.head)
+                .abs_diff_eq(anchor.eye, 1e-5)
+        );
+        assert!((place.scale - Vec3::splat(0.8)).length() < 1e-6);
     }
 
     #[test]

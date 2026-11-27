@@ -62,6 +62,13 @@ pub struct VrSettings {
     pub arm_scale: f32,
     pub elbow_out: f32,
     pub body_back: f32,
+    pub world_scale: f32,
+    pub torso_twist: f32,
+    pub body_follow: f32,
+    pub body_scale: f32,
+    pub shoulder_width: f32,
+    pub forearm_twist: f32,
+    pub elbow_follow: f32,
     pub own_hand: f32,
     pub hand_back: f32,
     pub hand_up: f32,
@@ -142,6 +149,13 @@ impl Default for VrSettings {
             arm_scale: 0.0,
             elbow_out: 0.0,
             body_back: 0.0,
+            world_scale: 0.0,
+            torso_twist: 0.0,
+            body_follow: 0.0,
+            body_scale: 0.0,
+            shoulder_width: 0.0,
+            forearm_twist: 0.0,
+            elbow_follow: 0.0,
             own_hand: 0.0,
             hand_back: 0.0,
             hand_up: 0.0,
@@ -199,7 +213,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 75] = [
+const KEYS: [Key; 82] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -677,6 +691,55 @@ const KEYS: [Key; 75] = [
         field: |s| &mut s.body_back,
     },
     Key {
+        name: "elbow_follow",
+        about: "How much the body's elbows follow the controllers' angle (0 = they hang down and out by elbow_out; 1 = they go where the controller's angle puts the forearm, rising as you raise and turn a hand).",
+        default: 0.6,
+        range: (0.0, 1.0),
+        field: |s| &mut s.elbow_follow,
+    },
+    Key {
+        name: "forearm_twist",
+        about: "How much of a hand's turn about the forearm the forearm takes (0 = the wrist alone, which can wring its skin; 1 = the forearm all of it).",
+        default: 0.5,
+        range: (0.0, 1.0),
+        field: |s| &mut s.forearm_twist,
+    },
+    Key {
+        name: "shoulder_width",
+        about: "How far apart the body's shoulders are, times the character's own, to match yours.",
+        default: 1.0,
+        range: (0.5, 2.0),
+        field: |s| &mut s.shoulder_width,
+    },
+    Key {
+        name: "body_scale",
+        about: "How large your character's body is drawn (1 = its own size); with eye_height, arm_scale and shoulder_width, to fit the body to yours.",
+        default: 1.0,
+        range: (0.5, 2.0),
+        field: |s| &mut s.body_scale,
+    },
+    Key {
+        name: "body_follow",
+        about: "How far (metres) the body moves to stay under your head as you lean or step in your room (0 = it stays where the game has it).",
+        default: 0.3,
+        range: (0.0, 1.5),
+        field: |s| &mut s.body_follow,
+    },
+    Key {
+        name: "torso_twist",
+        about: "How far (degrees) the body's upper torso turns toward where you look before the character turns (0 = never).",
+        default: 45.0,
+        range: (0.0, 90.0),
+        field: |s| &mut s.torso_twist,
+    },
+    Key {
+        name: "world_scale",
+        about: "How large the world shows around you (1 = life size; 1.2 = a fifth larger, you as if smaller; 0.8 = smaller, you as if larger).",
+        default: 1.0,
+        range: (0.5, 2.0),
+        field: |s| &mut s.world_scale,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -743,6 +806,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         &[
             "eye_height",
             "eye_offset",
+            "world_scale",
             "smooth_turn",
             "snap_degrees",
             "flat_scenes",
@@ -797,7 +861,18 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
     ),
     (
         "Body and arms",
-        &["full_body", "arm_scale", "elbow_out", "body_back"],
+        &[
+            "full_body",
+            "body_scale",
+            "shoulder_width",
+            "arm_scale",
+            "elbow_out",
+            "elbow_follow",
+            "forearm_twist",
+            "body_back",
+            "body_follow",
+            "torso_twist",
+        ],
     ),
     (
         "Hands and two-handed grip",
@@ -1142,6 +1217,7 @@ fn tune(settings: Res<VrSettings>, mut tuning: ResMut<vr::VrTuning>) {
         panel_width: settings.panel_width,
         snap_degrees: settings.snap_degrees,
         smooth_degrees: settings.smooth_turn,
+        world_scale: settings.world_scale,
     };
     if *tuning != wanted {
         *tuning = wanted;
