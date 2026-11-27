@@ -183,6 +183,11 @@ pub fn run(options: RunOptions) -> AppExit {
         app.add_plugins(crate::vr_view::VrViewPlugin);
     }
     laps.lap("engine (window, render device)");
+    // After Bevy's render plugin, which makes the render device that loads
+    // ReShade's Vulkan layer.
+    app.add_plugins(crate::reshade::ReshadePlugin {
+        window: !options.headless,
+    });
     app.add_plugins((
         ScenePlugin,
         crate::executors::ExecutorsPlugin,
@@ -302,6 +307,7 @@ pub fn run(options: RunOptions) -> AppExit {
             (
                 crate::save_view::SaveViewPlugin,
                 crate::report::ReportPlugin,
+                crate::photo_mode::PhotoModePlugin,
             ),
         ));
         if black {

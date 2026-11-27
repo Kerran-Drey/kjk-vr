@@ -77,6 +77,30 @@ const RECORD_EVERY: u64 = 100;
 /// `sensitivity` 5).
 pub(crate) const MOUSE_DEGREES: f32 = 0.11;
 
+/// Whether the mouse holds the cursor of one of `cursors` (the main
+/// window's).
+pub(crate) fn grabbed<'a>(cursors: impl IntoIterator<Item = &'a CursorOptions>) -> bool {
+    cursors
+        .into_iter()
+        .any(|cursor| cursor.grab_mode != CursorGrabMode::None)
+}
+
+/// Degrees the mouse's `motion` turns the view by this frame, as the
+/// player's `feel` has it (the defaults without one): x to the right, y
+/// down, or up when the mouse is inverted. None while the mouse does not
+/// hold the cursor (`grabbed`).
+pub(crate) fn mouse_look(
+    motion: Option<&AccumulatedMouseMotion>,
+    feel: Option<&MouseFeel>,
+    grabbed: bool,
+) -> Vec2 {
+    let feel = feel.map_or_else(MouseFeel::default, |feel| *feel);
+    let up = if feel.invert { -1.0 } else { 1.0 };
+    motion.filter(|_| grabbed).map_or(Vec2::ZERO, |motion| {
+        Vec2::new(motion.delta.x, up * motion.delta.y) * MOUSE_DEGREES * feel.scale
+    })
+}
+
 /// Who sends seat 0's commands.
 #[derive(Clone)]
 pub enum Driver {
@@ -1090,7 +1114,7 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
 /// and a joined player's (`net_join::advance`) alike: the keys' and the
 /// pads' actions, the mouse's buttons among them while it holds the cursor
 /// (none without a window; none held, an idle command that keeps the view,
-/// while a screen or a movie is up), and how far the mouse
+/// while a screen, a movie or photo mode is up), and how far the mouse
 /// and the pad's stick turn the view (not while a movie is up: on the
 /// host the world waits for it, `movie_view`). What a movie skip, a
 /// conversation, a screen or the cursor took reads as up until let go
@@ -1108,6 +1132,7 @@ pub(crate) struct PlayerInput<'w, 's> {
     orbit: Option<Res<'w, crate::camera_tune::Orbit>>,
     summary: Option<Res<'w, crate::progress::SummaryHold>>,
     wheel: Option<Res<'w, crate::wheel_view::Wheel>>,
+    photo: Option<Res<'w, crate::photo_mode::PhotoMode>>,
 }
 
 /// A frame's `PlayerInput`.
@@ -1129,6 +1154,11 @@ impl PlayerInput<'_, '_> {
         self.summary.as_ref().is_some_and(|summary| summary.0)
     }
 
+    /// Photo mode, while it is on (`photo_mode`).
+    pub(crate) fn photo(&self) -> Option<&crate::photo_mode::PhotoMode> {
+        self.photo.as_deref().filter(|photo| photo.is_on())
+    }
+
     pub(crate) fn read(&self) -> Read {
         // In walk mode the keys and the mouse move the camera, never the
         // player.
@@ -1139,16 +1169,11 @@ impl PlayerInput<'_, '_> {
             };
         }
         let headless = self.headless.0;
-        let held = self.movie_up() || self.screens.as_ref().is_some_and(|open| open.0);
-        let feel = self
-            .feel
-            .as_deref()
-            .map_or_else(MouseFeel::default, |feel| *feel);
-        let grabbed = !self.movie_up()
-            && self
-                .windows
-                .iter()
-                .any(|cursor| cursor.grab_mode != CursorGrabMode::None);
+        // Photo mode gives the player's character no orders.
+        let held = self.movie_up()
+            || self.screens.as_ref().is_some_and(|open| open.0)
+            || self.photo().is_some();
+        let grabbed = !self.movie_up() && grabbed(self.windows.iter());
         let actions = self
             .actions
             .as_deref()
@@ -1160,21 +1185,15 @@ impl PlayerInput<'_, '_> {
                         .is_some_and(|picking| picking.keys_scripted())
             })
             .map(|actions| if held { Actions::default() } else { *actions });
-        let mouse = self
-            .motion
-            .as_ref()
-            .filter(|_| grabbed)
-            .map_or(Vec2::ZERO, |motion| {
-                let up = if feel.invert { -1.0 } else { 1.0 };
-                Vec2::new(motion.delta.x, up * motion.delta.y) * MOUSE_DEGREES * feel.scale
-            });
+        let mouse = mouse_look(self.motion.as_deref(), self.feel.as_deref(), grabbed);
         let pad = actions.map_or(Vec2::ZERO, |actions| actions.turn);
         // The orbit held turns the camera, not the player (`camera_tune`).
         let orbiting = self.orbit.as_ref().is_some_and(|orbit| orbit.held);
         // The power wheel open takes the mouse and the right stick for its
         // pointer (`wheel_view`).
         let wheeling = self.wheel.as_ref().is_some_and(|wheel| wheel.open);
-        let turning = !headless && !self.movie_up() && !orbiting && !wheeling;
+        let turning =
+            !headless && !self.movie_up() && !orbiting && !wheeling && self.photo().is_none();
         // A headless run's commands turn the view (`ui look`) through the
         // stick's turn.
         let scripted = headless && pad != Vec2::ZERO;
@@ -1186,19 +1205,69 @@ impl PlayerInput<'_, '_> {
     }
 }
 
+/// What photo mode does to the cursor this frame: holds and hides it while
+/// photo mode is on (`Some(true)`), lets it go as photo mode ends in a
+/// conversation (`Some(false)`), and leaves it alone otherwise (`None`).
+/// `was_photo` is whether photo mode was on the frame before, and is set to
+/// `photo` for the next frame.
+pub(crate) fn photo_cursor(photo: bool, was_photo: &mut bool, talking: bool) -> Option<bool> {
+    let was = std::mem::replace(was_photo, photo);
+    (photo || was && talking).then_some(photo)
+}
+
 /// In a window, the mouse turns the player: the cursor is held and hidden;
 /// a screen opening lets it go, the last one closing (or a click) takes it
 /// again; a conversation's screen frees it meanwhile (`dialogue_view`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn grab_cursor(
     headless: Res<Headless>,
     screens: Option<Res<crate::ui_view::UiOpen>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     replies: Option<Res<crate::dialogue_view::ReplyInput>>,
     mut swallowed: ResMut<crate::swallow::Swallowed>,
-    mut was_open: Local<Option<bool>>,
+    (mut was_open, mut was_photo, mut was_overlay): (Local<Option<bool>>, Local<bool>, Local<bool>),
     mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    (photo, overlay): (
+        Option<Res<crate::photo_mode::PhotoMode>>,
+        Option<Res<crate::reshade::Overlay>>,
+    ),
 ) {
-    if headless.0 || replies.is_some_and(|input| input.active) {
+    if headless.0 {
+        return;
+    }
+    // ReShade's overlay takes the mouse while it is open: the cursor is free
+    // and shown. As it closes, play decides the cursor again from scratch,
+    // so a screen or a conversation that opened meanwhile keeps it free.
+    let overlay = overlay.is_some_and(|overlay| overlay.0);
+    match crate::reshade::overlay_cursor(overlay, &mut was_overlay) {
+        crate::reshade::OverlayCursor::Free => {
+            for mut cursor in &mut windows {
+                if cursor.grab_mode != CursorGrabMode::None || !cursor.visible {
+                    cursor.grab_mode = CursorGrabMode::None;
+                    cursor.visible = true;
+                }
+            }
+            return;
+        }
+        crate::reshade::OverlayCursor::Decide => *was_open = None,
+        crate::reshade::OverlayCursor::Leave => {}
+    }
+    // Photo mode holds the cursor, so the mouse looks with no button held,
+    // in a conversation too; one left in a conversation frees it again.
+    let photo = photo.is_some_and(|photo| photo.is_on());
+    let talking = replies.is_some_and(|input| input.active);
+    if let Some(held) = photo_cursor(photo, &mut was_photo, talking) {
+        for mut cursor in &mut windows {
+            cursor.grab_mode = if held {
+                CursorGrabMode::Locked
+            } else {
+                CursorGrabMode::None
+            };
+            cursor.visible = !held;
+        }
+        return;
+    }
+    if talking {
         return;
     }
     let open = screens.is_some_and(|screens| screens.0);
@@ -1332,8 +1401,8 @@ pub struct CameraAim(
 /// among them), not the use bit; the left mouse button attacks, the right
 /// one (each rebinds as a key does) is the weapon's other mode (a throw or
 /// kata with a saber) and also aims a blaster (`Action::Aim`); G kicks; ]
-/// and [ pick the hand, L cycles the saber style, X turns stealth mode on
-/// or off (H holsters: `holster_view`).
+/// and [ pick the hand, L cycles the saber style (T too, with a single blade
+/// in hand), X turns stealth mode on or off (H holsters: `holster_view`).
 /// The action bar's slot in use (`bar`) adds its buttons and picks the
 /// power the force button casts.
 /// The right mouse button also blocks by default (`share_button`), by what
@@ -1342,8 +1411,8 @@ pub struct CameraAim(
 /// it is the alternate attack, whatever the right button does. A pad's
 /// chord that is also the attack under the block
 /// (`Actions::feat_under_block`) makes only a blaster's feat attack. What is
-/// in hand is read at most once, and only when the shared button, the stick
-/// or R needs it.
+/// in hand is read at most once, and only when the shared button, the stick,
+/// R or the next-feat key needs it.
 pub(crate) fn player_command(
     actions: &Actions,
     look: Look,
@@ -1364,7 +1433,11 @@ pub(crate) fn player_command(
         (walk, buttons::WALKING),
         (held(Action::Attack), buttons::ATTACK),
         (held(Action::AltAttack), buttons::ALT_ATTACK),
-        (held(Action::SaberStyle), buttons::SABER_STYLE),
+        // With a single blade, the next-feat key is the saber style key.
+        (
+            held(Action::SaberStyle) || held(Action::NextFeat) && hand.single_blade,
+            buttons::SABER_STYLE,
+        ),
         (held(Action::Stealth), buttons::STEALTH),
     ];
     let command = Command {
@@ -1425,6 +1498,10 @@ pub(crate) struct InHand {
     /// What it holds is a blaster, which aims with the alternate attack's
     /// button (`pad::step`).
     pub blaster: bool,
+    /// What it holds is a single blade with no blade in the other hand
+    /// (`sim::combat::picks::single_blade`). The next-feat key then cycles
+    /// the saber style, as the saber style key does.
+    pub single_blade: bool,
 }
 
 impl InHand {
@@ -1438,16 +1515,21 @@ impl InHand {
     /// living body holds nothing.
     pub(crate) fn of(last: &Snapshot, level: &Level, seat: Seat) -> InHand {
         use sim::combat::Delivery;
-        let delivery = last
+        let body = last
             .body(seat)
-            .filter(|entity| entity.fighter.is_some_and(|f| f.alive()))
-            .map(|entity| {
-                crate::cast::weapon(entity, &sim::Instances::in_snapshot(level, last)).delivery
-            });
+            .filter(|entity| entity.fighter.is_some_and(|f| f.alive()));
+        let delivery = body.map(|entity| {
+            crate::cast::weapon(entity, &sim::Instances::in_snapshot(level, last)).delivery
+        });
+        let single_blade = body.is_some_and(|entity| {
+            let sheet = crate::cast::worn_sheet(last, entity, level);
+            (entity.fighter).is_some_and(|f| sim::combat::picks::single_blade(&sheet, f.hand))
+        });
         InHand {
             rules: last.saber_rules,
             blade: matches!(delivery, Some(Delivery::Saber(_) | Delivery::Melee)),
             blaster: matches!(delivery, Some(Delivery::Blaster(_))),
+            single_blade,
         }
     }
 }
@@ -2192,9 +2274,10 @@ fn advance(
         Res<CameraAim>,
         Option<Res<crate::lifecycle_view::Picture>>,
     ),
-    (bar_use, wheel): (
+    (bar_use, wheel, mut replay): (
         Option<Res<crate::bar_view::BarUse>>,
         Option<Res<crate::wheel_view::Wheel>>,
+        Option<ResMut<crate::photo_mode::Replay>>,
     ),
 ) {
     let authority = &mut *authority;
@@ -2532,7 +2615,17 @@ fn advance(
     let unseen = picture
         .as_deref()
         .is_some_and(|picture| picture.holds(loading.committed));
-    let waiting = movie_up || on_break || summary_up || menu_up || unseen;
+    // Played alone, the world waits too while photo mode holds it, as for
+    // a menu, and a replay steps the one tick its step control lets
+    // through (`photo_mode`).
+    let replaying = matches!(authority.source, Source::Replay { .. });
+    let photo = input.photo().filter(|_| !authority.solo.hosting());
+    let one_tick = replay.as_deref_mut().is_some_and(|replay| {
+        replay.playing = replaying;
+        std::mem::take(&mut replay.step) && replaying
+    });
+    let photo_up = photo.is_some_and(crate::photo_mode::PhotoMode::holds_world) && !one_tick;
+    let waiting = movie_up || on_break || summary_up || menu_up || unseen || photo_up;
     authority.solo.hold(waiting);
     frozen.0 = waiting;
     // The session answers its players (the own client joins and loads
@@ -2572,14 +2665,24 @@ fn advance(
                 authority.clock = Accumulator::new(rate, tick);
                 due
             }
+            // The step control of a stopped replay lets one tick through.
+            None if one_tick => {
+                let tick = authority.last.tick + 1;
+                authority.clock = Accumulator::new(rate, tick);
+                vec![(tick, rate.msec(tick))]
+            }
             // A perfect block slows the clock for a moment (`Slowed`). The
             // power wheel slows it while it is open in a session of one
-            // seat (`wheel_view::time_scale`). The two scales never
-            // multiply. The clock runs at the slower of the two.
+            // seat (`wheel_view::time_scale`), and photo mode's speed does
+            // while it runs the world slowly (`photo_mode::Speed`). The
+            // scales never multiply. The clock runs at the slowest of them.
             None => {
                 let open = wheel.as_ref().is_some_and(|wheel| wheel.open);
                 let wheel = crate::wheel_view::time_scale(open, authority.last.seats());
-                let scale = authority.slowed.scale(time.elapsed_secs_f64()).min(wheel);
+                let photo = photo.map_or(1.0, crate::photo_mode::PhotoMode::scale);
+                let scale = (authority.slowed.scale(time.elapsed_secs_f64()))
+                    .min(wheel)
+                    .min(photo);
                 authority.clock.advance(time.delta().mul_f32(scale))
             }
         }
@@ -2785,7 +2888,8 @@ fn advance(
         // with no keys too (headless: the console's `ui act`).
         let walking = autopilot
             .as_ref()
-            .is_some_and(|pilot| pilot.command.is_some());
+            .is_some_and(|pilot| pilot.command.is_some())
+            && input.photo().is_none();
         let own = match (&authority.source, &authority.driver, own) {
             (Source::Live { .. }, Driver::Player(_), own) if own.is_some() || walking => {
                 Some(crate::target_view::steer(
@@ -2910,6 +3014,20 @@ fn advance(
                     .map(|at| recording.checkpoints[at].1);
                 if recorded_hash.is_some_and(|hash| hash != snapshot.hash()) {
                     error!(target: "sim", tick = snapshot.tick, "the replay left its recording");
+                }
+                // What the replayed ticks make seen and heard: the sounds
+                // scripts play and the mines that go off. Without this a
+                // replay showed no mine's blast and left its notices piling
+                // up in the world. Nothing else is acted on again (no
+                // screens, no autosave, no text).
+                for (seat, notice) in authority.world.take_notices() {
+                    match notice {
+                        sim::notice::Notice::Sound(sound) => authority.solo.sound(seat, sound),
+                        sim::notice::Notice::Explosion(explosion) => {
+                            authority.solo.explosion(seat, explosion)
+                        }
+                        _ => {}
+                    }
                 }
                 (recorded.input.clone(), snapshot)
             }

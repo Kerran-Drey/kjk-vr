@@ -184,7 +184,14 @@ impl Plugin for DialogueViewPlugin {
             .init_resource::<SendTalkOptions>()
             .add_systems(
                 Update,
-                (item_words, answer, requests_keys, talk_options, show)
+                // Photo mode takes the conversation's keys and pointer.
+                (
+                    item_words,
+                    answer.run_if(crate::photo_mode::off),
+                    requests_keys,
+                    talk_options,
+                    show,
+                )
                     .chain()
                     .run_if(in_play)
                     .before(crate::ui_view::Stepped),
@@ -970,7 +977,10 @@ fn answer(
     map: Option<Res<KeyMap>>,
     (mut ui, open): (Option<ResMut<Ui>>, Option<Res<UiOpen>>),
     mut input: ResMut<ReplyInput>,
-    showing: Option<Res<crate::movie_view::Showing>>,
+    (showing, overlay): (
+        Option<Res<crate::movie_view::Showing>>,
+        Option<Res<crate::reshade::Overlay>>,
+    ),
     mut swallowed: ResMut<crate::swallow::Swallowed>,
     mut last: Local<Option<Vec2>>,
     pad: Res<PadPresses>,
@@ -992,7 +1002,10 @@ fn answer(
     if active != input.active {
         input.active = active;
         input.focus = 0;
-        for (_, mut cursor) in &mut windows {
+        // A conversation that ends while ReShade's overlay is open leaves the
+        // cursor free. `grab_cursor` takes it again once the overlay closes.
+        let overlay = overlay.is_some_and(|overlay| overlay.0);
+        for (_, mut cursor) in windows.iter_mut().filter(|_| active || !overlay) {
             cursor.grab_mode = if active {
                 bevy::window::CursorGrabMode::None
             } else {

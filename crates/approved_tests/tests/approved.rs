@@ -339,13 +339,58 @@ fn disruptor_beams() {
     probed("disruptor beams", &kjk_game::shot_fx::probes(), 1);
 }
 
+/// Which lines of a computer's conversation show a camera feed
+/// (`kjk_game::terminal::feed_probes`). A line shows the feed only when a
+/// placed camera films it, which is its camera angle 6. A silent line with
+/// a camera id of -1 and no camera angle shows the computer's screen with
+/// its replies. A mod's storage computer on the Orion gave such a line, and
+/// kjk showed an empty camera feed that no click could leave. Needs
+/// `--features rig`; no installs (proposed 2026-11-25, awaiting approval).
+#[test]
+fn computer_camera_feeds() {
+    #[cfg(not(feature = "rig"))]
+    println!("computer_camera_feeds skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed(
+        "computer camera feeds",
+        &kjk_game::terminal::feed_probes(),
+        6,
+    );
+}
+
+/// The photo camera (`kjk_game::photo_mode::camera_probes`): it moves at
+/// 3, 12 and 0.75 metres a second, reaches its speed in 0.2 seconds and
+/// stops in 0.2 seconds from any speed, zooms between 15 and 100 degrees, tilts up to 45 degrees, stops
+/// short of straight up and down as the follow camera does, and looks
+/// slower the more it is zoomed. It takes a shot whose pitch is a whole
+/// turn off as the shot looks. It stays within 40 metres of the player's
+/// character and within the box round the area's rooms grown by 2 metres,
+/// sliding along either limit. A shot past a limit, such as a cutscene's
+/// far from the character, does not jump, and the camera goes no farther
+/// out from it. Needs `--features rig`; no installs
+/// (proposed 2026-11-24, awaiting approval).
+#[test]
+fn photo_camera() {
+    #[cfg(not(feature = "rig"))]
+    println!("photo_camera skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("photo camera", &kjk_game::photo_mode::camera_probes(), 18);
+}
+
 /// Both blades of a double-bladed lightsaber whose blade nodes share one
 /// name (`kjk_game::weapons::blade_probes`). Lightsaber Hilt Variety names
 /// all eight blade nodes of its double-bladed hilts `plane239`, and kjk
 /// built only the upper blade for them. A made-up hilt with eight blade
 /// nodes of one name builds two blades, one up and one down. With K1
 /// installed, `w_dblsbr_001` with its blade nodes renamed in memory builds
-/// the same two blades as with its own names. Needs `--features rig`
+/// the same two blades as with its own names. A blade core that a mod
+/// ships with its hilt, with no self-illumination and a decal texture,
+/// glows at full light (the Schematic Lightsaber Mod's cores; proposed
+/// 2026-11-25, awaiting approval). A made-up crossguard hilt builds its
+/// main blade and a side blade for each of its two side nodes, each side
+/// blade along its own node and as long as its own box, lit with the main
+/// blade (Crazy34's crossguard lightsabers; proposed 2026-11-26, awaiting
+/// approval). Needs `--features rig`
 /// (proposed 2026-11-21, awaiting approval).
 #[test]
 fn double_blades_sharing_a_name() {
@@ -354,7 +399,7 @@ fn double_blades_sharing_a_name() {
         "double_blades_sharing_a_name skipped: run with --features rig (builds the game's library)"
     );
     #[cfg(feature = "rig")]
-    probed("saber blades", &kjk_game::weapons::blade_probes(), 2);
+    probed("saber blades", &kjk_game::weapons::blade_probes(), 4);
 }
 
 /// A walker at a dung heap (`sim::motion::prop_step_probes::heap_probes`).
@@ -815,6 +860,32 @@ fn lighting_fingerprints() {
     );
 }
 
+/// A lighting bake's exact lines (`kjk_game::bake_fingerprint::probes`,
+/// `exact_probes`), on rooms, models and fingerprints made here. A
+/// fingerprint with exact lines reads back the same, and kjk v0.21.0's
+/// reader reads the same area, format and digests from it. A lightmap's
+/// digest stays the same when its mesh is split, reordered, renamed, moved
+/// to another node at the same places, or joined by meshes without a baked
+/// lightmap. It changes when a corner or the room moves by 1 cm or a
+/// lightmap coordinate by 1/1000. Each lightmap falls back by itself, a sky
+/// model replaced leaves the bake whole, and an area where no lightmap
+/// matches is not baked. A placeable added before the others leaves their
+/// baked light under their old numbers, and one turned in place loses its
+/// own. Needs `--features rig`; no installs (proposed 2026-11-26).
+#[test]
+fn lighting_fingerprints_by_lightmap() {
+    #[cfg(not(feature = "rig"))]
+    println!(
+        "lighting_fingerprints_by_lightmap skipped: run with --features rig (builds the game's library)"
+    );
+    #[cfg(feature = "rig")]
+    probed(
+        "lighting fingerprints by lightmap",
+        &kjk_game::bake_fingerprint::probes::exact_probes(),
+        4,
+    );
+}
+
 /// The stored fill's files and numbers (`kjk_game::stored_fill::probes`).
 /// A word `@<map>:<texel>` and a lightmap's line read back, and the texel
 /// 513 of a map 512 texels wide is the middle of the second texel of the
@@ -858,12 +929,18 @@ fn placeable_light_sets() {
 /// The lighting download (`kjk_game::lighting_bakes::probes`), on
 /// manifests, game folders and zips made here. A KOTOR 1 and a KOTOR 2
 /// manifest read back, and malformed ones do not. A download installs when
-/// at least 9 areas in 10 match the player's files. The check's key
-/// changes with a mod's texture and not with a voice line. An install
-/// refuses a zip of the wrong size or BLAKE3, unpacks into the store,
-/// replaces the last install whole, is left alone by the store's gc, and
-/// refuses a zip with a file outside the areas' folders. Needs `--features
-/// rig`; no installs (approved 2026-11-23).
+/// at least one area matches the player's files fully or partly. The
+/// check's key changes with a mod's texture and not with a voice line. An
+/// install refuses a zip of the wrong size or BLAKE3, unpacks into the
+/// store, replaces the last install whole, is left alone by the store's
+/// gc, and refuses a zip with a file outside the areas' folders. A refusal
+/// names the mods that replace the room files of the areas that differ.
+/// The second manifest reads back. A refresh adds the exact lines and
+/// keeps every byte of `manifest.txt` and what kjk v0.21.0 reads in each
+/// `fingerprint.txt`. Needs `--features rig`; no installs (approved
+/// 2026-11-23; the fifth probe, `a_refusal_names_the_mods_that_differ`,
+/// proposed 2026-11-26; the gate of one area, the second manifest and the
+/// refresh proposed 2026-11-26).
 #[test]
 fn lighting_downloads() {
     #[cfg(not(feature = "rig"))]
@@ -872,7 +949,7 @@ fn lighting_downloads() {
     probed(
         "lighting downloads",
         &kjk_game::lighting_bakes::probes::probes(),
-        4,
+        7,
     );
 }
 
@@ -892,6 +969,29 @@ fn lighting_bake_in_the_viewer() {
     probed(
         "lighting bake in the viewer",
         &kjk_game::viewer::bake_probes::probes(),
+        3,
+    );
+}
+
+/// How the viewer takes a lighting bake with exact lines
+/// (`kjk_game::viewer::bake_probes`, `fit_probes`), on sets, fits and
+/// placeables made here. A room lightmap whose PNG does not fit the
+/// player's rooms, and one that a mod adds or renames, is drawn at its
+/// stored light with no fill. A backdrop the bake left alone is kept as it
+/// is. An area where no baked lightmap matches is not baked. A placeable
+/// that a mod adds first leaves the others their baked light under their
+/// old numbers, and a placeable turned in place loses its own. Needs
+/// `--features rig`; no installs (proposed 2026-11-26).
+#[test]
+fn lighting_bake_by_lightmap_in_the_viewer() {
+    #[cfg(not(feature = "rig"))]
+    println!(
+        "lighting_bake_by_lightmap_in_the_viewer skipped: run with --features rig (builds the game's library)"
+    );
+    #[cfg(feature = "rig")]
+    probed(
+        "lighting bake by lightmap in the viewer",
+        &kjk_game::viewer::bake_probes::fit_probes(),
         3,
     );
 }
@@ -3322,6 +3422,52 @@ fn lightmapped_cut_out_by_diffuse() {
     }
 }
 
+/// A texture whose TXI says `wateralpha` below 1 and names a bump map and an
+/// env map is drawn as water (`kjk_game::material::water`), blended,
+/// whatever its own alpha and the mesh's. The TXI of Dantooine's river
+/// (`dan_water03n`, a DXT1 without alpha) is the example. Without
+/// `wateralpha`, or with it at 1, the texture is drawn as before. Needs
+/// `--features rig`; no installs (proposed 2026-11-26, not yet approved).
+#[test]
+fn water_textures_drawn_as_water() {
+    #[cfg(not(feature = "rig"))]
+    println!("water_textures_drawn_as_water skipped: run with --features rig");
+    #[cfg(feature = "rig")]
+    {
+        use asset_odyssey::texture::TextureFacts;
+        use fmt_odyssey::txi::Txi;
+        use kjk_game::material::{Surface, surface, water};
+
+        let river = "wateralpha 0.75\nbumpyshinytexture CM_dskN\nbumpmaptexture DAN_water03Nb\n";
+        for (txi, expected, drawn) in [
+            (river, Some((0.75, "dan_water03nb")), Surface::Blend),
+            (
+                "wateralpha 1\nbumpyshinytexture CM_dskN\nbumpmaptexture DAN_water03Nb\n",
+                None,
+                Surface::Opaque,
+            ),
+            (
+                "bumpyshinytexture CM_dskN\nbumpmaptexture DAN_water03Nb\n",
+                None,
+                Surface::Opaque,
+            ),
+            (
+                "wateralpha 0.75\nbumpmaptexture DAN_water03Nb\n",
+                None,
+                Surface::Opaque,
+            ),
+        ] {
+            let facts = TextureFacts::from_txi(&Txi::parse(txi.as_bytes()), false);
+            assert_eq!(water(Some(&facts)), expected, "{txi:?}");
+            assert_eq!(
+                surface((0, false), 1.0, (Some(&facts), &[&facts])),
+                drawn,
+                "{txi:?}"
+            );
+        }
+    }
+}
+
 /// Which copy of a resource the games read (`vfs::probes`, journal
 /// 2026-11-05-override-precedence): `override/` over a module's own, a
 /// table in `Override/` over the global RIM's (proposed and approved 2026-11-12), a
@@ -4086,6 +4232,18 @@ fn crosshair_into_cages() {
     probed("crosshair cage", &sim::target::cage_probes(), 5);
 }
 
+/// The crosshair on placeables' drawn meshes (proposed 2026-11-26, the
+/// Yavin IV shuttle of the mod Echoes of the Republic, usable only from its
+/// top): on a floor, a ship whose middle stands under its raised hull is
+/// picked on its hull, also from where its middle is out of range, and
+/// neither is picked without its drawn meshes. A creature before the hull
+/// is picked over the ship, and one behind it is not. A camera inside the
+/// hull looks out past it. The sim alone.
+#[test]
+fn crosshair_drawn_meshes() {
+    probed("crosshair drawn", &sim::target::drawn_probes(), 5);
+}
+
 /// Bashing (`docs/COMBAT.md`): on the proving ground
 /// the player's blow on the locked gate takes off what it is worth less the
 /// gate's hardness and raises its `OnDamaged` with the player as damager;
@@ -4411,7 +4569,9 @@ fn pistols_in_one_hand() {
 /// double-bladed weapon carry each melee line known in turn, then none, and
 /// a blow carries the chosen feat (Flurry makes two blades, a staff or
 /// fists attack faster, and multiplies no blow's damage); a single
-/// blade has no choice; a script's talent chooses too; the choices come
+/// blade keeps no feat choice, and Flurry, Critical Strike or Power Attack
+/// chosen on the action bar switches it to the fast, medium or strong
+/// style; a script's talent chooses too; the choices come
 /// back from their bytes. The sim alone. [approved on 2026-11-16's approval]
 #[test]
 fn feat_picks() {
@@ -4426,15 +4586,17 @@ fn feat_picks() {
 /// older than the ten slots reads its six slots, and slots 7 to 10 are
 /// empty. The HUD shows the first six slots, and the slots after them up to
 /// the last one that holds something. The bar's first fill
-/// puts attack powers, feat attacks that fit the weapon in hand, grenades
-/// and medpacs in the first four slots. A power learned later takes an
+/// puts attack powers, the feat attacks the weapon in hand chooses among,
+/// grenades and medpacs in the first four slots. A single blade chooses
+/// among none, so its first fill puts no feat attack on the bar. A power learned later takes an
 /// empty slot or the slot of its lower tier. The host fills the bar, and a
 /// client leaves it to the host. The power wheel lists offensive powers
 /// first. It leaves out what the player hid, lower tiers, and what is on
 /// the bar, except an item kind of which the character carries two or more
 /// different items. Mines are listed only with a rank in Demolitions. Choosing a feat
-/// attack sets it for the weapon in hand. For blades and empty hands,
-/// choosing it again turns it off. A gun always uses a line the character
+/// attack sets it for the weapon in hand. For two blades, a double-bladed
+/// weapon and empty hands, choosing it again turns it off. A single blade
+/// keeps no feat choice. A gun always uses a line the character
 /// knows, so choosing the line a gun uses already changes nothing. The bar
 /// edit and feat attack actions come back whole from their
 /// bytes. A seat edits only the bars of the party members it may control,
@@ -4820,13 +4982,16 @@ fn guests_drive_companions() {
 /// The check that a dialogue script nobody spoke to begins no conversation
 /// with `BeginConversation()`, and a click still does
 /// (`unspoken_begins_nothing`, TSL's Handmaiden sisters), awaits approval.
+/// So does the check that a conversation's end scripts begin no
+/// conversation again (`ending_begins_nothing`, TSLRCM's HK-50s and
+/// sisters).
 /// The nineteen checks of shared conversations (`shared_*`: free players
 /// near the main character's player joining its conversations, and the
 /// reply a player takes shown to the others before it runs; issues 636 and
 /// 637) await approval.
 #[test]
 fn dialogue_coop() {
-    probed("coop talk", &sim::coop_talk::probes(), 166);
+    probed("coop talk", &sim::coop_talk::probes(), 167);
 }
 
 /// Scene mode (`docs/DIALOGUE.md`): the scene probe group,
@@ -4873,10 +5038,13 @@ fn scene_mode() {
 /// a break's freeze and the ready check, and what enters a trigger; the sim
 /// alone. The check that the view and the shots agree on whom a player's
 /// shot stops on (`shots_stop_as_drawn`: the hostile, never the neutral,
-/// the other player only with friendly fire full) awaits approval.
+/// the other player only with friendly fire full) awaits approval. So
+/// does the check that a member of the party stands as the player's
+/// faction (`party_stands_as_the_player`: Bao-Dur's Remote against the
+/// storm beasts on Malachor).
 #[test]
 fn party_calls() {
-    probed("party", &sim::party::probes(), 20);
+    probed("party", &sim::party::probes(), 21);
 }
 
 /// Which companions a player may choose (`sim::script::party_choice`),
@@ -4914,8 +5082,9 @@ fn tucked_at_furniture() {
 /// A door's or placeable's facing, as scripts read and set it, is the way
 /// its model's +Y points: its bearing turned a quarter left. A creature
 /// made at a placeable's location faces that way, and a placeable made at a
-/// location turns its +Y to the location's facing: `sim::facing_probes`
-/// (TSL's Exile lying across the Ebon Hawk's medical bed).
+/// location turns its -Y to the location's facing: `sim::facing_probes`
+/// (TSL's Exile lying across the Ebon Hawk's medical bed, and the player's
+/// torture cage on the Leviathan facing away from Saul Karath).
 #[test]
 fn placeable_facing_is_its_front() {
     probed("facing", &sim::facing_probes::probes(), 3);
@@ -5402,7 +5571,10 @@ fn net_checks(probes: net::probes::Probes) -> Vec<(String, Result<String, String
 /// packets with no panic. The check "handshake: a timeout says whether the
 /// host answered" was added and approved on 2026-11-12 (issue 340). A join
 /// no host answers times out with the host never heard. A join whose host
-/// challenges and never accepts times out with the host heard.
+/// challenges and never accepts times out with the host heard. The check
+/// "actions: held until the host hears the player loaded" was added on
+/// 2026-11-26. A real client holds an action made before the host heard it
+/// loaded the world the action names, and sends it right after.
 #[test]
 fn net_core() {
     for (name, run) in net::probes::groups() {
