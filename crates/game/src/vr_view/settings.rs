@@ -65,6 +65,8 @@ pub struct VrSettings {
     pub world_scale: f32,
     pub gun_out: f32,
     pub arm_stretch: f32,
+    pub left_grip_turn: f32,
+    pub hilt_slide: f32,
     pub gun_down: f32,
     pub torso_twist: f32,
     pub body_follow: f32,
@@ -155,6 +157,8 @@ impl Default for VrSettings {
             world_scale: 0.0,
             gun_out: 0.0,
             arm_stretch: 0.0,
+            left_grip_turn: 0.0,
+            hilt_slide: 0.0,
             gun_down: 0.0,
             torso_twist: 0.0,
             body_follow: 0.0,
@@ -219,7 +223,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 85] = [
+const KEYS: [Key; 87] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -767,6 +771,20 @@ const KEYS: [Key; 85] = [
         field: |s| &mut s.arm_stretch,
     },
     Key {
+        name: "hilt_slide",
+        about: "How much further down a blade's hilt (metres, toward its pommel) your hands hold it than the game's hands do.",
+        default: 0.045,
+        range: (-0.2, 0.2),
+        field: |s| &mut s.hilt_slide,
+    },
+    Key {
+        name: "left_grip_turn",
+        about: "Your left hand on a one-ended blade's hilt (both hands on it) turned this far (degrees) counter-clockwise about the hilt, as you look along the blade from its pommel; negative the other way.",
+        default: 20.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.left_grip_turn,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -912,6 +930,8 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "hand_scale",
             "two_hands",
             "two_hand_pivot",
+            "hilt_slide",
+            "left_grip_turn",
         ],
     ),
     (

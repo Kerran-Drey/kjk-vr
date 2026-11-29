@@ -204,6 +204,33 @@ pub(super) fn find_arms(
     }
 }
 
+/// The own body's meshes never culled while it shows: right before the
+/// eyes, culling saves nothing, and a skinned arm drawn out or across the
+/// body stands far from where its mesh's bounds were taken.
+pub(super) fn uncull(
+    mut commands: Commands,
+    (arms, held): (Res<BodyArms>, Option<Res<OwnHeld>>),
+    children: Query<&Children>,
+    meshes: Query<
+        (),
+        (
+            With<Mesh3d>,
+            Without<bevy::camera::visibility::NoFrustumCulling>,
+        ),
+    >,
+) {
+    let Some(body) = held.and_then(|held| held.body).filter(|_| arms.shown) else {
+        return;
+    };
+    for entity in children.iter_descendants(body) {
+        if meshes.contains(entity) {
+            commands
+                .entity(entity)
+                .insert(bevy::camera::visibility::NoFrustumCulling);
+        }
+    }
+}
+
 /// A model's arms, if it has all six bones, each arm's bicep over its
 /// forearm over its hand.
 fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
@@ -484,6 +511,9 @@ pub(super) fn reach(
         }
     }
     let mut right_held: Option<Quat> = None;
+    // The right hand's blade as it is placed: a point on its hilt's axis,
+    // and its way.
+    let mut right_hilt: Option<(Vec3, Vec3)> = None;
     for side in 0..2 {
         let left = side == 1;
         let Some((aim_turn, aim_at)) = controllers[side].filter(|_| w > 0.0) else {
@@ -524,12 +554,25 @@ pub(super) fn reach(
                 *local = Transform::from_matrix((grip_at.inverse() * place).into());
             }
             let (_, turned, at) = hand_of(place).to_scale_rotation_translation();
-            Some((at, turned, held.roll.is_some()))
+            // On a blade, the hand `hilt_slide` further down the hilt (toward
+            // its pommel) than the game hangs it: the weapon slid up through
+            // it (`slid`, its blade's way in its own space).
+            let slid = held.roll.map(|(_, way)| {
+                held.place
+                    .inverse()
+                    .transform_vector3(way)
+                    .normalize_or_zero()
+            });
+            let at = match held.roll {
+                Some((_, way)) => at - way * settings.hilt_slide,
+                None => at,
+            };
+            Some((at, turned, held.roll.is_some(), slid))
         });
         if !left {
             right_held = holding
-                .filter(|(_, _, blade)| *blade)
-                .map(|(_, turned, _)| turned);
+                .filter(|(_, _, blade, _)| *blade)
+                .map(|(_, turned, _, _)| turned);
         }
         // The left hand on the right's weapon. On a blade it takes the hilt
         // as the flat view's two-handed stance has it against the right
@@ -544,9 +587,31 @@ pub(super) fn reach(
             .and_then(|held| held.two_handed_grip[usize::from(places.left_staff)]);
         let as_flat = stance.and_then(|(turn, place)| {
             let right_at = world(both[0].hand, &transforms)?;
-            let (_, turned, at) = (right_at * Affine3A::from_rotation_translation(turn, place))
-                .to_scale_rotation_translation();
-            Some((at, turned))
+            let mut left_at = right_at * Affine3A::from_rotation_translation(turn, place);
+            // On a one-ended blade turned `left_grip_turn` counter-clockwise
+            // about the hilt (as you look along the blade from its pommel).
+            if !places.left_staff
+                && let Some((point, way)) = right_hilt
+            {
+                left_at = Affine3A::from_translation(point)
+                    * Affine3A::from_quat(Quat::from_axis_angle(
+                        way,
+                        -settings.left_grip_turn.to_radians(),
+                    ))
+                    * Affine3A::from_translation(-point)
+                    * left_at;
+            }
+            let (_, turned, at) = left_at.to_scale_rotation_translation();
+            // Nothing out of reach or not a number (the stance measured on an
+            // odd body): the hand where it took the weapon instead.
+            let joint = |bone: Entity| Some(Vec3::from(world(bone, &transforms)?.translation));
+            let (shoulder, elbow, wrist) =
+                (joint(arm.bicep)?, joint(arm.forearm)?, joint(arm.hand)?);
+            let reach =
+                (shoulder.distance(elbow) + elbow.distance(wrist)) * settings.arm_stretch.max(1.0);
+            let sane =
+                at.is_finite() && turned.is_finite() && at.distance(shoulder) <= reach * 1.25;
+            sane.then_some((at, turned))
         });
         let gripping = (left && two_handed.0 && holding.is_none())
             .then_some(())
@@ -565,6 +630,7 @@ pub(super) fn reach(
         // weapon closed round it as KOTOR's two-handed stance closes it;
         // holding its own weapon, as the game's grip closes it.
         let fingers = match (holding.is_some(), gripping.is_some()) {
+            (false, true) if as_flat.is_none() => None,
             (false, false) => Some(&arms.fingers),
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
             _ => None,
@@ -577,7 +643,7 @@ pub(super) fn reach(
                 }
             }
         }
-        let (wrist, hand, scale) = match holding.map(|(at, turned, _)| (at, turned)).or(gripping) {
+        let (wrist, hand, scale) = match holding.map(|(at, turned, ..)| (at, turned)).or(gripping) {
             Some((at, turned)) => (at, turned, 1.0),
             None => (
                 aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back),
@@ -626,8 +692,18 @@ pub(super) fn reach(
             && let Some(grip_at) = world(held.grip, &transforms)
             && let Ok(mut local) = transforms.get_mut(held.root)
         {
-            let weapon = hand_at * off * held.local;
-            *local = Transform::from_matrix((grip_at.inverse() * weapon).into());
+            let mut weapon = hand_at * off * held.local;
+            if let Some(Some(slid)) = holding.map(|(.., slid)| slid) {
+                let way = weapon.transform_vector3(slid).normalize_or_zero();
+                weapon = Affine3A::from_translation(way * settings.hilt_slide) * weapon;
+                if !left {
+                    right_hilt = Some((Vec3::from(weapon.translation), way));
+                }
+            }
+            let placed = Transform::from_matrix((grip_at.inverse() * weapon).into());
+            if placed.is_finite() {
+                *local = placed;
+            }
         }
     }
     changed.left(&transforms);
@@ -669,6 +745,9 @@ fn reach_arm(
     let wrist_was = Vec3::from(at(arm.hand, transforms)?.translation);
     let (upper, lower) = (shoulder.distance(elbow_was), elbow_was.distance(wrist_was));
     let target = shoulder + (hold.wrist - shoulder) * hold.scale.max(0.1);
+    if !target.is_finite() {
+        return None;
+    }
     // Out of reach: the arm drawn out to it, as far as it may.
     let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
         .clamp(1.0, hold.stretch.max(1.0));
@@ -697,11 +776,18 @@ fn reach_arm(
         let place = at(bone, transforms)?;
         let was = Vec3::from(at(next, transforms)?.translation);
         let wanted = turn_toward(turn_of(&place), was - from, now - from);
-        transforms.get_mut(bone).ok()?.rotation = (turn_of(&over).inverse() * wanted).normalize();
+        let local = (turn_of(&over).inverse() * wanted).normalize();
+        if !local.is_finite() {
+            return None;
+        }
+        transforms.get_mut(bone).ok()?.rotation = local;
     }
     // The hand as the controller holds it, the forearm taking a share of
     // its turn about the forearm.
     let hand = hold.hand;
+    if !hand.is_finite() || !wrist.is_finite() {
+        return None;
+    }
     let forearm = turn_of(&at(arm.forearm, transforms)?);
     if let Some(axis) = (wrist - elbow).try_normalize()
         && hold.twist > 0.0

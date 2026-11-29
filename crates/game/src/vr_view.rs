@@ -162,6 +162,7 @@ impl Plugin for VrViewPlugin {
                     own_hand::own_hand,
                     hands::feedback,
                     body::reach.after(hands::hold).after(own_hand::own_hand),
+                    body::uncull.after(body::find_arms),
                 )
                     .after(crate::play_view::OwnHeldSet)
                     .after(vr::FollowAnchor)
@@ -1899,6 +1900,7 @@ mod piece_tests {
         check(hands::feedback);
         check(body::find_arms);
         check(body::reach);
+        check(body::uncull);
     }
 
     #[test]
