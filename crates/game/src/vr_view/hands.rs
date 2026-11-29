@@ -49,6 +49,9 @@ const MEASURE_FROM_M: f32 = 0.3;
 /// weapon takes it in both hands: of its line from a little behind the
 /// grip (`GRAB_BACK_M`) to `GRAB_REACH_M` ahead along its barrel or blade.
 const GRAB_M: f32 = 0.15;
+/// Both hands on the weapon, the left let go once it is this far (metres)
+/// from where it took it: no sliding along it or wrenching it far off.
+const RELEASE_M: f32 = 0.25;
 const GRAB_BACK_M: f32 = 0.2;
 const GRAB_REACH_M: f32 = 0.7;
 /// The hands nearer than this (metres) steady no way.
@@ -80,8 +83,24 @@ pub(crate) struct TwoHanded(pub bool, pub Grip);
 /// right hand's weapon, where on it the left hand took it.
 #[derive(Resource, Default)]
 pub(crate) struct HeldPlaces {
-    pub hooks: [Option<(Entity, Affine3A)>; 2],
+    pub hooks: [Option<Holding>; 2],
     pub left_on: Option<Vec3>,
+}
+
+/// A weapon held in a hand this frame: the hook it hangs from (under the
+/// hand), the weapon and the grip it hangs from now, where it is (the
+/// world) and its place under the hook as the game hangs it; and, for a
+/// blade, the line it may turn about without moving its blade (a point on
+/// it and its way), which leaves the turn of its hilt about its blade free
+/// for the hand that holds it (`body`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Holding {
+    pub hook: Entity,
+    pub root: Entity,
+    pub grip: Entity,
+    pub place: Affine3A,
+    pub local: Affine3A,
+    pub roll: Option<(Vec3, Vec3)>,
 }
 
 /// How the left hand took the weapon: how far along it from the right
@@ -264,7 +283,21 @@ pub(super) fn hold(
                     continue;
                 };
                 let (scale, _, _) = hung_from.to_scale_rotation_translation();
-                scale * in_hand.local.scale
+                let scale = scale * in_hand.local.scale;
+                // A weapon hung from a node of no size would show none:
+                // its own size then.
+                let scale = if scale.is_finite() && scale.min_element() > 1e-3 {
+                    scale
+                } else {
+                    Vec3::ONE
+                };
+                info!(
+                    "vr: a weapon taken in the {} hand: size {scale:?}, a gun: {}, a blade: {}",
+                    ["right", "left"][n],
+                    in_hand.gun.is_some(),
+                    in_hand.blade.is_some()
+                );
+                scale
             }
         };
         // A lit blade's way as drawn last frame, in the hilt's space.
@@ -294,7 +327,8 @@ pub(super) fn hold(
             blade: measured.0.get(&in_hand.root).copied().or(in_hand.blade),
             ..*in_hand
         };
-        let Some(mut place) = place_in_hand(&holding, hand, &settings, scale) else {
+        let side = if n == 0 { 1.0 } else { -1.0 };
+        let Some(mut place) = place_in_hand(&holding, hand, &settings, scale, side) else {
             continue;
         };
         // The right hand's weapon, the left hand on it too: along both.
@@ -325,6 +359,14 @@ pub(super) fn hold(
                     blade: in_hand.gun.is_none(),
                 };
             }
+            // Let go when the left hand goes too far from where it took it.
+            if two_handed.0
+                && left.is_some_and(|left| {
+                    left.distance(at + forward * two_handed.1.along) > RELEASE_M
+                })
+            {
+                two_handed.0 = false;
+            }
             if two_handed.0 != was {
                 info!("vr: two hands on the weapon: {}", two_handed.0);
             }
@@ -334,7 +376,8 @@ pub(super) fn hold(
             // sits `two_hand_pivot` of the way to where the left hand has
             // it (1: turning about the left hand, 0: the right hand's
             // alone). A staff's or a gun's points along both hands.
-            let single_saber = in_hand.blade_spec.is_some() && in_hand.second_spec.is_none();
+            // A blade of one end (a lightsaber's, a sword's, a vibroblade's).
+            let single_saber = in_hand.gun.is_none() && in_hand.second_spec.is_none();
             if two_handed.0
                 && let Some(left) = left
             {
@@ -389,11 +432,21 @@ pub(super) fn hold(
                     Some(place.transform_point3(one_handed.inverse().transform_point3(took)));
             }
         }
-        // Where its hook must be for it to sit there as the game hangs it.
-        placed.hooks[n] = Some((
-            in_hand.hand,
-            place * in_hand.local.compute_affine().inverse(),
-        ));
+        // How it is held, for the body's hand.
+        let roll = in_hand.gun.is_none().then(|| {
+            let way = place
+                .transform_vector3(blade_way(&holding))
+                .normalize_or_zero();
+            (Vec3::from(place.translation), way)
+        });
+        placed.hooks[n] = Some(Holding {
+            hook: in_hand.hand,
+            root: in_hand.root,
+            grip,
+            place,
+            local: in_hand.local.compute_affine(),
+            roll: roll.filter(|(_, way)| *way != Vec3::ZERO),
+        });
         taken.weapons.insert(
             in_hand.root,
             Held {
@@ -668,10 +721,17 @@ fn place_in_hand(
     hand: Hand,
     settings: &VrSettings,
     scale: Vec3,
+    side: f32,
 ) -> Option<Affine3A> {
     let grip = hand.grip.or(hand.aim)?;
     let (_, _, at) = grip.to_scale_rotation_translation();
     let (_, aim_turn, _) = hand.aim.unwrap_or(grip).to_scale_rotation_translation();
+    // A gun (and the hand on it) `gun_down` lower and `gun_out` further out
+    // (`side`: right +1, left -1) than the controller's grip.
+    let at = match in_hand.gun {
+        Some(_) => at + aim_turn * Vec3::new(side * settings.gun_out, -settings.gun_down, 0.0),
+        None => at,
+    };
     let (tip, model) = match in_hand.gun {
         Some(gun) => (settings.gun_pitch, model_turn(gun.barrel, gun.up)),
         None => {
@@ -927,18 +987,24 @@ mod tests {
             aim: Some(aim),
         };
         let settings = VrSettings::default();
-        let place = place_in_hand(&in_hand, hand, &settings, Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &settings, Vec3::ONE, 1.0).unwrap();
         let barrel = place.transform_vector3(gun.barrel);
         assert!(barrel.abs_diff_eq(Vec3::X, 1e-5), "{barrel}");
         assert!(place.transform_vector3(gun.up).abs_diff_eq(Vec3::Y, 1e-5));
-        // The grip at the controller's grip.
-        assert!(Vec3::from(place.translation).abs_diff_eq(Vec3::new(0.0, 1.0, 0.1), 1e-5));
+        // The grip `gun_down` under the controller's grip and `gun_out`
+        // out to its right (the aim's +X, here the world's +Z).
+        let wanted = Vec3::new(0.0, 1.0 - settings.gun_down, 0.1 + settings.gun_out);
+        assert!(
+            Vec3::from(place.translation).abs_diff_eq(wanted, 1e-5),
+            "{:?}",
+            place.translation
+        );
         // Tipped up 30 degrees.
         let settings = VrSettings {
             gun_pitch: 30.0,
             ..settings
         };
-        let barrel = place_in_hand(&in_hand, hand, &settings, Vec3::ONE)
+        let barrel = place_in_hand(&in_hand, hand, &settings, Vec3::ONE, 1.0)
             .unwrap()
             .transform_vector3(gun.barrel);
         assert!((barrel.y - 0.5).abs() < 1e-5, "{barrel}");
@@ -968,7 +1034,7 @@ mod tests {
             aim: Some(Affine3A::from_translation(Vec3::new(0.2, 1.0, -0.35))),
         };
         let blade = |in_hand: &InHand, settings: &VrSettings| {
-            let place = place_in_hand(in_hand, hand, settings, Vec3::ONE).unwrap();
+            let place = place_in_hand(in_hand, hand, settings, Vec3::ONE, 1.0).unwrap();
             (
                 place.transform_vector3(blade_way(in_hand)),
                 place.transform_point3(in_hand.middle),
@@ -999,7 +1065,7 @@ mod tests {
         // A blade said to run back into its hilt still stands up, away
         // from the hand.
         in_hand.blade = Some((Vec3::new(0.0, 0.0, 0.35), Vec3::NEG_Z));
-        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE, 1.0).unwrap();
         let tip = place.transform_point3(Vec3::new(0.0, 0.0, 0.35));
         assert!(tip.y > 1.2, "the blade's start is above the hand: {tip}");
         assert!(
@@ -1012,14 +1078,14 @@ mod tests {
         // a vibroblade's blade), else its +Z.
         in_hand.blade = None;
         in_hand.reach = Some(Vec3::NEG_Y);
-        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE, 1.0).unwrap();
         assert!(
             place
                 .transform_vector3(Vec3::NEG_Y)
                 .abs_diff_eq(Vec3::Y, 1e-5)
         );
         in_hand.reach = None;
-        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE).unwrap();
+        let place = place_in_hand(&in_hand, hand, &upright, Vec3::ONE, 1.0).unwrap();
         assert!(place.transform_vector3(Vec3::Z).abs_diff_eq(Vec3::Y, 1e-5));
     }
 }

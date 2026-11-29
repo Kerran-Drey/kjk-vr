@@ -63,6 +63,8 @@ pub struct VrSettings {
     pub elbow_out: f32,
     pub body_back: f32,
     pub world_scale: f32,
+    pub gun_out: f32,
+    pub gun_down: f32,
     pub torso_twist: f32,
     pub body_follow: f32,
     pub body_scale: f32,
@@ -150,6 +152,8 @@ impl Default for VrSettings {
             elbow_out: 0.0,
             body_back: 0.0,
             world_scale: 0.0,
+            gun_out: 0.0,
+            gun_down: 0.0,
             torso_twist: 0.0,
             body_follow: 0.0,
             body_scale: 0.0,
@@ -213,7 +217,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 82] = [
+const KEYS: [Key; 84] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -740,6 +744,20 @@ const KEYS: [Key; 82] = [
         field: |s| &mut s.world_scale,
     },
     Key {
+        name: "gun_down",
+        about: "How much lower (metres) a gun, and the hand on it, sits than the controller's grip.",
+        default: 0.025,
+        range: (-0.2, 0.2),
+        field: |s| &mut s.gun_down,
+    },
+    Key {
+        name: "gun_out",
+        about: "How much further out (metres; to the right for the right hand, the left for the left) a gun, and the hand on it, sits than the controller's grip.",
+        default: 0.01,
+        range: (-0.2, 0.2),
+        field: |s| &mut s.gun_out,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -891,6 +909,8 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         &[
             "saber_angle",
             "gun_pitch",
+            "gun_down",
+            "gun_out",
             "aim_laser",
             "saber_throw_speed",
             "grenade_full_speed",

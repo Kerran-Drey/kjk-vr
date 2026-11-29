@@ -33,6 +33,10 @@ pub struct VrLaser {
 
 /// The pointer's colour without a game's.
 const POINTER: [f32; 3] = [1.0, 0.1, 0.05];
+/// How much nearer than it is the pointer counts in the transparent
+/// pass's back-to-front order (metres): the panel's pieces, no nearer
+/// than it is, are all drawn before it in either eye, so none covers it.
+const POINTER_FIRST: f32 = 1000.0;
 /// How much of what is behind the beams shows through them.
 const BEAM_ALPHA: f32 = 0.6;
 const POINTER_ALPHA: f32 = 0.8;
@@ -65,7 +69,10 @@ fn make(
     for (aim, left) in &aims {
         let mesh = meshes.add(Cuboid::new(THICK, THICK, LENGTH));
         if !left {
-            let material = over.add(crate::panel::on_top(beam_material(POINTER, POINTER_ALPHA)));
+            let material = over.add(crate::panel::on_top(StandardMaterial {
+                depth_bias: POINTER_FIRST,
+                ..beam_material(POINTER, POINTER_ALPHA)
+            }));
             commands.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(material.clone()),
@@ -109,7 +116,7 @@ fn along(from: Transform, length: f32) -> Transform {
     ))
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn show(
     wanted: Res<VrLaser>,
     pointer: Res<crate::panel::VrPointer>,
@@ -118,6 +125,7 @@ fn show(
     mut pointers: Query<(&Pointer, &mut Visibility, &mut Transform), Without<Beam>>,
     mut over: ResMut<Assets<crate::panel::PanelMaterial>>,
     mut tint: Local<Option<[f32; 3]>>,
+    tuning: Res<crate::VrTuning>,
 ) {
     let mut tracked = [false; 2];
     for (found, left) in &aims {
@@ -132,10 +140,12 @@ fn show(
             Visibility::Hidden
         };
         visibility.set_if_neq(shown);
-        let now = along(
-            Transform::IDENTITY,
-            pointer.distance.unwrap_or(LENGTH).min(LENGTH),
-        );
+        // The meeting's distance is the world's; the beam hangs in the
+        // play space, drawn at 1 / `world_scale`.
+        let reach = pointer
+            .distance
+            .map_or(LENGTH, |distance| distance * tuning.world_scale.max(0.1));
+        let now = along(Transform::IDENTITY, reach.min(LENGTH));
         if *place != now {
             *place = now;
         }

@@ -36,6 +36,7 @@
 
 use std::collections::HashMap;
 
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use crate::play_view::OwnHeld;
@@ -63,14 +64,18 @@ pub(crate) struct Arm {
 pub(crate) struct BodyArms {
     pub arms: Option<[Arm; 2]>,
     pub torso: Option<Entity>,
+    /// The left hand's fingers and their rest turns (open).
+    pub fingers: Vec<(Entity, Quat)>,
     pub shown: bool,
 }
 
-/// A model's arms and upper torso by their node indices.
-#[derive(Clone, Copy)]
+/// A model's arms and upper torso by their node indices, and its left
+/// hand's fingers with their rest turns.
+#[derive(Clone)]
 pub(super) struct BodyIr {
     arms: [ArmIr; 2],
     torso: Option<usize>,
+    fingers: Vec<(usize, Quat)>,
 }
 
 /// The upper torso's names: the skin's bone, else the torso's.
@@ -115,15 +120,31 @@ pub(super) fn find_arms(
         .and_then(|held| held.kotor.as_ref())
         .and_then(|(model, nodes)| {
             let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
-            let found = *by_model.entry(*model).or_insert_with(|| {
-                Some(BodyIr {
-                    arms: arms_of(ir)?,
-                    torso: TORSO.iter().find_map(|name| ir.node_index(name)),
+            let found = by_model
+                .entry(*model)
+                .or_insert_with(|| {
+                    Some(BodyIr {
+                        arms: arms_of(ir)?,
+                        torso: TORSO.iter().find_map(|name| ir.node_index(name)),
+                        fingers: (ir.nodes.iter().enumerate())
+                            .filter(|(_, node)| {
+                                crate::viewer_rig::is_finger(&node.name)
+                                    && node.name.to_ascii_lowercase().starts_with('l')
+                            })
+                            .map(|(at, node)| {
+                                let [x, y, z, w] = node.rotation;
+                                (at, Quat::from_xyzw(x, y, z, w).normalize())
+                            })
+                            .collect(),
+                    })
                 })
-            });
+                .clone();
             let found = found?;
             let both = found.arms;
             let torso = found.torso.and_then(|at| nodes.get(at).copied());
+            let fingers: Vec<(Entity, Quat)> = (found.fingers.iter())
+                .filter_map(|(at, rest)| Some((*nodes.get(*at)?, *rest)))
+                .collect();
             let arm = |side: &ArmIr| {
                 let [bicep, forearm, hand] = side.nodes.map(|at| nodes.get(at).copied());
                 Some(Arm {
@@ -134,12 +155,15 @@ pub(super) fn find_arms(
                     offset: side.offset,
                 })
             };
-            Some(([arm(&both[0])?, arm(&both[1])?], torso))
+            Some(([arm(&both[0])?, arm(&both[1])?], torso, fingers))
         });
-    let (found, torso) = (
-        found.map(|(arms, _)| arms),
-        found.and_then(|(_, torso)| torso),
-    );
+    let (found, torso, fingers) = match found {
+        Some((arms, torso, fingers)) => (Some(arms), torso, fingers),
+        None => (None, None, Vec::new()),
+    };
+    if arms.fingers != fingers {
+        arms.fingers = fingers;
+    }
     if arms.torso != torso {
         arms.torso = torso;
     }
@@ -427,45 +451,90 @@ pub(super) fn reach(
     }
     let right = right_of(&transforms).unwrap_or(right);
     let back = right.cross(up);
-    // The arms.
+    // The arms: the right first, the left's grip on the right's weapon
+    // going by how the right hand holds it.
+    let mut controllers: [Option<(Quat, Vec3)>; 2] = [None; 2];
     for (aim, tracked, left) in &aims {
-        if !tracked.0 || w <= 0.0 {
-            continue;
+        if tracked.0
+            && let Some(aim) = world(aim, &transforms)
+        {
+            let (_, turn, at) = aim.to_scale_rotation_translation();
+            controllers[usize::from(left)] = Some((turn, at));
         }
-        let arm = both[usize::from(left)];
-        let Some(aim) = world(aim, &transforms) else {
+    }
+    let mut right_held: Option<Quat> = None;
+    for side in 0..2 {
+        let left = side == 1;
+        let Some((aim_turn, aim_at)) = controllers[side].filter(|_| w > 0.0) else {
             continue;
         };
-        let (_, aim_turn, aim_at) = aim.to_scale_rotation_translation();
+        let arm = both[side];
         let mirror = if left { 1.0 } else { -1.0 };
         let turn = aim_turn * Quat::from_rotation_z(mirror * settings.hand_roll.to_radians());
         let free = (turn * arm.offset).normalize();
-        let side = usize::from(left);
-        // How the hook under the hand stands off it (the hand bone's world,
+        // How a hook under this hand stands off it (the hand bone's world,
         // the hook's relative to it).
         let hooked = |hook: Entity, transforms: &Query<&mut Transform>| {
             let hand_at = world(arm.hand, transforms)?;
             Some((hand_at, hand_at.inverse() * world(hook, transforms)?))
         };
         // A weapon in this hand: the hand where it holds the weapon as the
-        // game hangs it (its hook where the weapon wants it). The left hand
-        // on the right's weapon: its hook (its palm) where it took it, the
-        // hand turned as the controller is. Else where the controller has
-        // the hand, `arm_scale` of the way out.
-        let holding = places.hooks[side].and_then(|(hook, wanted)| {
-            let (_, off) = hooked(hook, &transforms)?;
-            let (_, turned, at) = (wanted * off.inverse()).to_scale_rotation_translation();
-            Some((at, turned))
+        // game hangs it (its hook where the weapon has it), the weapon's
+        // hilt turned about its blade so that hand is as near the
+        // controller's as it can be (a blade's turn about itself is free).
+        let holding = places.hooks[side].and_then(|held| {
+            let (_, off) = hooked(held.hook, &transforms)?;
+            let hand_of = |place: Affine3A| place * held.local.inverse() * off.inverse();
+            let mut place = held.place;
+            if let Some((point, way)) = held.roll {
+                let (_, as_hung, _) = hand_of(place).to_scale_rotation_translation();
+                let roll = twist_about(free * as_hung.inverse(), way);
+                place = Affine3A::from_translation(point)
+                    * Affine3A::from_quat(roll)
+                    * Affine3A::from_translation(-point)
+                    * place;
+            }
+            // The weapon so turned (under its grip, where it hangs now).
+            if held.roll.is_some()
+                && parents.get(held.root).map(ChildOf::parent).ok() == Some(held.grip)
+                && let Some(grip_at) = world(held.grip, &transforms)
+                && let Ok(mut local) = transforms.get_mut(held.root)
+            {
+                *local = Transform::from_matrix((grip_at.inverse() * place).into());
+            }
+            let (_, turned, at) = hand_of(place).to_scale_rotation_translation();
+            Some((at, turned, held.roll.is_some()))
         });
+        if !left {
+            right_held = holding
+                .filter(|(_, _, blade)| *blade)
+                .map(|(_, turned, _)| turned);
+        }
+        // The left hand on the right's weapon: its hook (its palm) where it
+        // took it; on a blade's hilt held as the right hand holds it (both
+        // fists round the hilt), on a gun turned as the controller is.
         let gripping = (left && two_handed.0 && holding.is_none())
             .then_some(())
             .and(places.left_on.zip(arm.hook))
             .and_then(|(on, hook)| {
                 let (hand_at, off) = hooked(hook, &transforms)?;
                 let (size, _, _) = hand_at.to_scale_rotation_translation();
-                Some((on - free * (size * Vec3::from(off.translation)), free))
+                let turned = right_held
+                    .map(|right| (right * both[0].offset.inverse() * arm.offset).normalize())
+                    .unwrap_or(free);
+                Some((on - turned * (size * Vec3::from(off.translation)), turned))
             });
-        let (wrist, hand, scale) = match holding.or(gripping) {
+        // An empty left hand open (its fingers at rest); one holding, or on
+        // the right's weapon, as the game's grip closes it.
+        if left && holding.is_none() && gripping.is_none() {
+            for (finger, rest) in &arms.fingers {
+                changed.note(*finger, &transforms);
+                if let Ok(mut local) = transforms.get_mut(*finger) {
+                    local.rotation = local.rotation.slerp(*rest, w);
+                }
+            }
+        }
+        let (wrist, hand, scale) = match holding.map(|(at, turned, _)| (at, turned)).or(gripping) {
             Some((at, turned)) => (at, turned, 1.0),
             None => (
                 aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back),
