@@ -1793,8 +1793,25 @@ fn draw(
     ),
     lighting: Option<Res<crate::rolloff::LightingMode>>,
     mut commands: Commands,
+    (camera_aim, seat): (
+        Option<Res<crate::sim_host::CameraAim>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+    ),
 ) {
     let view = &mut *view;
+    // The own character's tracked left hand (the VR fork's `Command::
+    // left_hand`), where its beams leave from (game metres), as
+    // `force_view`'s lightning does.
+    let tracked_hand = {
+        let current = presented.0.current();
+        let me = crate::cast::me(current, seat.as_deref().map_or(sim::Seat(0), |seat| seat.0));
+        let aim = camera_aim.as_deref().and_then(|aim| aim.1[1]);
+        me.zip(aim).and_then(|(me, aim)| {
+            let ps = current.get(me)?.player?;
+            let at = aim.point(sim::combat::mind::crosshair(&ps));
+            Some((me, Vec3::from_array(at) * asset_ja::UNIT))
+        })
+    };
     let enhanced = lighting.is_some_and(|lighting| lighting.enhanced());
     if dump_due.0 {
         let rows = match &view.table {
@@ -1911,6 +1928,11 @@ fn draw(
                         (to_game * at, to_game * turn)
                     });
                 let stands = drawn.map_or(from.unwrap_or(at) + Vec3::Z * live.stands, |d| d.0);
+                // A beam of the own character's leaves its tracked left hand.
+                let stands = match (live.source, tracked_hand) {
+                    (Some(source), Some((me, hand))) if source == me => hand,
+                    _ => stands,
+                };
                 let target = at + Vec3::Z * live.aims;
                 let way = (target - stands).normalize_or(Vec3::Y);
                 // One on a character's feet turns as its character looks,

@@ -68,9 +68,9 @@ pub(crate) struct BodyArms {
     pub torso: Option<Entity>,
     /// The left hand's fingers and their rest turns (open).
     pub fingers: Vec<(Entity, Quat)>,
-    /// The left hand's fingers round a hilt held in both hands
-    /// (`Cast::two_handed_fingers`).
-    pub gripping: Vec<(Entity, Quat)>,
+    /// The left hand's fingers round the right's hilt held in both hands
+    /// (`Cast::two_handed_fingers`): on a one-ended blade, on a staff.
+    pub gripping: [Vec<(Entity, Quat)>; 2],
     pub shown: bool,
 }
 
@@ -169,16 +169,18 @@ pub(super) fn find_arms(
     if arms.fingers != fingers {
         arms.fingers = fingers;
     }
-    let gripping: Vec<(Entity, Quat)> = match held.as_deref() {
+    let gripping: [Vec<(Entity, Quat)>; 2] = match held.as_deref() {
         Some(OwnHeld {
             kotor: Some((_, nodes)),
             two_handed_fingers,
             ..
-        }) => two_handed_fingers
-            .iter()
-            .filter_map(|(at, turn)| Some((*nodes.get(*at)?, *turn)))
-            .collect(),
-        _ => Vec::new(),
+        }) => two_handed_fingers.clone().map(|fingers| {
+            fingers
+                .iter()
+                .filter_map(|(at, turn)| Some((*nodes.get(*at)?, *turn)))
+                .collect()
+        }),
+        _ => Default::default(),
     };
     if arms.gripping != gripping {
         arms.gripping = gripping;
@@ -529,26 +531,42 @@ pub(super) fn reach(
                 .filter(|(_, _, blade)| *blade)
                 .map(|(_, turned, _)| turned);
         }
-        // The left hand on the right's weapon: its hook (its palm) where it
-        // took it; on a blade's hilt held as the right hand holds it (both
-        // fists round the hilt), on a gun turned as the controller is.
+        // The left hand on the right's weapon. On a blade it takes the hilt
+        // as the flat view's two-handed stance has it against the right
+        // hand (the strong style's, a staff's: `OwnHeld::two_handed_grip`),
+        // wherever on the hilt the controller took it; else (on a gun, or a
+        // body without the stance) its hook (its palm) where it took it, on
+        // a blade turned as the right hand holds it, on a gun as the
+        // controller is.
+        let stance = held
+            .as_deref()
+            .filter(|_| two_handed.1.blade && right_held.is_some())
+            .and_then(|held| held.two_handed_grip[usize::from(places.left_staff)]);
+        let as_flat = stance.and_then(|(turn, place)| {
+            let right_at = world(both[0].hand, &transforms)?;
+            let (_, turned, at) = (right_at * Affine3A::from_rotation_translation(turn, place))
+                .to_scale_rotation_translation();
+            Some((at, turned))
+        });
         let gripping = (left && two_handed.0 && holding.is_none())
             .then_some(())
-            .and(places.left_on.zip(arm.hook))
-            .and_then(|(on, hook)| {
-                let (hand_at, off) = hooked(hook, &transforms)?;
-                let (size, _, _) = hand_at.to_scale_rotation_translation();
-                let turned = right_held
-                    .map(|right| (right * both[0].offset.inverse() * arm.offset).normalize())
-                    .unwrap_or(free);
-                Some((on - turned * (size * Vec3::from(off.translation)), turned))
+            .and_then(|()| {
+                as_flat.or_else(|| {
+                    let (on, hook) = places.left_on.zip(arm.hook)?;
+                    let (hand_at, off) = hooked(hook, &transforms)?;
+                    let (size, _, _) = hand_at.to_scale_rotation_translation();
+                    let turned = right_held
+                        .map(|right| (right * both[0].offset.inverse() * arm.offset).normalize())
+                        .unwrap_or(free);
+                    Some((on - turned * (size * Vec3::from(off.translation)), turned))
+                })
             });
         // An empty left hand open (its fingers at rest); on the right's
         // weapon closed round it as KOTOR's two-handed stance closes it;
         // holding its own weapon, as the game's grip closes it.
         let fingers = match (holding.is_some(), gripping.is_some()) {
             (false, false) => Some(&arms.fingers),
-            (false, true) => Some(&arms.gripping),
+            (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
             _ => None,
         };
         if left && let Some(fingers) = fingers {
@@ -597,6 +615,19 @@ pub(super) fn reach(
                     local.rotation = was.slerp(local.rotation, w);
                 }
             }
+        }
+        // A weapon in this hand sits where the hand now has it (as the game
+        // hangs it from the hook), whether or not the arm reached where the
+        // controller held it: out of even a stretched reach, too near the
+        // shoulder, or blending, it stays in the hand.
+        if let Some(held) = places.hooks[side].filter(|_| holding.is_some())
+            && parents.get(held.root).map(ChildOf::parent).ok() == Some(held.grip)
+            && let Some((hand_at, off)) = hooked(held.hook, &transforms)
+            && let Some(grip_at) = world(held.grip, &transforms)
+            && let Ok(mut local) = transforms.get_mut(held.root)
+        {
+            let weapon = hand_at * off * held.local;
+            *local = Transform::from_matrix((grip_at.inverse() * weapon).into());
         }
     }
     changed.left(&transforms);

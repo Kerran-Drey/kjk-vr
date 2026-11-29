@@ -1545,12 +1545,13 @@ fn command_for(
     };
     // Blades held in tracked hands (`Command::blades`) swing as the hands
     // do: the body makes no attack of its own (`world::sabers`), its seat's
-    // or its mind's (a script's attack while it steers).
+    // or its mind's (a script's attack while it steers). An unlit blade's
+    // attack still lights it.
     let tracked = |command: &Command| command.blades.iter().any(Option::is_some);
     let held = avatar.and_then(|avatar| inputs.get(avatar.0));
     // In a lock its presses push the lock (`world::sabers::bank`).
     let locked = fighter.saber.lock.is_some();
-    if (tracked(&command) || held.is_some_and(tracked)) && !locked {
+    if (tracked(&command) || held.is_some_and(tracked)) && !locked && fighter.saber.on {
         command.buttons &= !crate::input::buttons::ATTACK;
     }
     command

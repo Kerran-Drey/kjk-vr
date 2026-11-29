@@ -67,6 +67,19 @@ fn leap_anim(
     }
 }
 
+/// A flip as the leap the same way, for a body whose player looks through
+/// its eyes in a headset (the VR fork's: its tracked left hand is sent,
+/// `Command::left_hand`), whose drawn body would roll through the view.
+fn unflipped(anim: Anim) -> Anim {
+    match anim {
+        Anim::BOTH_FLIP_F => Anim::BOTH_FORCEJUMP1,
+        Anim::BOTH_FLIP_B => Anim::BOTH_FORCEJUMPBACK1,
+        Anim::BOTH_FLIP_R => Anim::BOTH_FORCEJUMPRIGHT1,
+        Anim::BOTH_FLIP_L => Anim::BOTH_FORCEJUMPLEFT1,
+        other => other,
+    }
+}
+
 /// A directional leap's landing pose, once its animation has run out.
 fn landing_pose(legs: Anim) -> Option<Anim> {
     match legs {
@@ -147,6 +160,13 @@ impl Move<'_, '_> {
                         ps.view[1],
                         ps.velocity,
                     )
+                    .map(|anim| {
+                        if self.cmd.left_hand.is_some() {
+                            unflipped(anim)
+                        } else {
+                            anim
+                        }
+                    })
                 };
                 if let Some(anim) = anim {
                     let parts = if armed { Parts::LOWER } else { Parts::WHOLE };

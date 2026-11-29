@@ -3165,12 +3165,13 @@ impl Cast {
         })
     }
 
-    /// The VR fork's: `id`'s left hand's fingers round a hilt held in both
-    /// hands, as KOTOR's two-handed stance (`g3r1`, the wield JA's strong
-    /// style holds as) closes them: each finger node (the body model's
-    /// index) and its turn. None for a body not retargeted or without the
-    /// clip.
-    pub fn two_handed_fingers(&self, id: SimId) -> Vec<(usize, Quat)> {
+    /// The VR fork's: `id`'s left hand's fingers round the right hand's
+    /// hilt held in both hands, as the flat view closes them
+    /// (`gripping_hold`): a one-ended blade's as KOTOR's `g4r1` holds its
+    /// left fist, a staff's (`staff`) as `g3r1` does. Each finger node (the
+    /// body model's index) and its turn; none for a body not retargeted or
+    /// without the clip.
+    pub fn two_handed_fingers(&self, id: SimId, staff: bool) -> Vec<(usize, Quat)> {
         let Some(member) = self.members.get(&id).and_then(Option::as_ref) else {
             return Vec::new();
         };
@@ -3179,7 +3180,7 @@ impl Cast {
         };
         rig.acted
             .iter()
-            .find(|(animation, _)| *animation == acting::READY + 3)
+            .find(|(animation, _)| *animation == acting::READY + if staff { 3 } else { 4 })
             .into_iter()
             .flat_map(|(_, clip)| finger_hold(clip))
             .filter(|(name, _)| name.to_ascii_lowercase().starts_with('l'))
@@ -3190,6 +3191,42 @@ impl Cast {
                 ))
             })
             .collect()
+    }
+
+    /// The VR fork's: where `id`'s left hand stands against its right in
+    /// JA's two-handed stance as the flat view plays it on its body (the
+    /// strong style's, `BOTH_SABERSLOW_STANCE`; a staff's, `staff`,
+    /// `BOTH_SABERSTAFF_STANCE`): the left hand bone in the right hand
+    /// bone's frame (model space, metres), from the stance's first frame
+    /// retargeted onto the body's model. None for a body not retargeted.
+    pub fn two_handed_grip(&self, id: SimId, staff: bool) -> Option<(Quat, Vec3)> {
+        let member = self.members.get(&id)?.as_ref()?;
+        let Look::Retargeted { rig: body, .. } = &member.body.look else {
+            return None;
+        };
+        let stance = if staff {
+            Anim::BOTH_SABERSTAFF_STANCE
+        } else {
+            Anim::BOTH_SABERSLOW_STANCE
+        };
+        let sequence = self.rig.sequences.get(stance.name())?;
+        let cues = [asset_ja::g2::Cue {
+            at_ms: 0.0,
+            part: asset_ja::g2::Part::Both,
+            sequence,
+            blend_ms: 0.0,
+            speed_scale: 1.0,
+        }];
+        let baked = asset_ja::g2::bake(self.rig.gla, &cues, 100.0, 50.0, &sequence.name);
+        let clip = asset_ja::rig::retarget(body.ir, self.rig.gla, &baked);
+        let worlds = asset_ja::rig::pose_at(body.ir, &clip, 0.0);
+        let at = |name: &str| {
+            let node = body.ir.node_index(name)?;
+            Some(crate::scene::to_mat4(worlds.get(node)?))
+        };
+        let (right, left) = (at("rhand_g")?, at("lhand_g")?);
+        let (_, turn, place) = (right.inverse() * left).to_scale_rotation_translation();
+        Some((turn.normalize(), place))
     }
 
     /// `id`'s body's `camerahook` node, if it is drawn and has one.

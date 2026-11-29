@@ -311,6 +311,32 @@ fn melee_sweep_hurts(kind: &str, beast: bool, readied: bool) -> Result<String, S
     )
 }
 
+/// A held blade of `kind` (`medium`, `staff`) never lit, then attack
+/// pressed with it held: whether it lights.
+fn trigger_lights(kind: &str) -> Result<String, String> {
+    let script = format!(
+        "scenario probe\nrules ja\nseed 7\n\
+         fighter 0 {kind} x=0 defence=2 tiers=2 fp=100 hp=400\n\
+         fighter 1 medium x=200 yaw=180 defence=2 tiers=2 fp=100 hp=400\n\
+         begin\ntick 30 x0=0\ntick 60 b0=attack x0=0\n"
+    );
+    let ticks = play(&script)?;
+    let before = ticks
+        .get(20)
+        .and_then(|tick| tick.own(Seat(0)))
+        .and_then(|entity| entity.fighter)
+        .map(|f| f.saber.on);
+    let after = ticks
+        .last()
+        .and_then(|tick| tick.own(Seat(0)))
+        .and_then(|entity| entity.fighter)
+        .map(|f| (f.saber.on, f.saber.current_move, f.saber.style));
+    check(
+        after.is_some_and(|(on, _, _)| on),
+        format!("{kind}: lit before the press {before:?}; after it (on, move, style) {after:?}"),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
@@ -341,6 +367,8 @@ pub fn probes() -> Checks {
             "tracked_melee_hurts_unreadied",
             melee_sweep_hurts("vibrodual", true, false),
         ),
+        ("tracked_trigger_lights_a_saber", trigger_lights("medium")),
+        ("tracked_trigger_lights_a_staff", trigger_lights("staff")),
     ]
 }
 

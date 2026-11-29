@@ -82,6 +82,9 @@ pub(crate) struct TwoHanded(pub bool, pub Grip);
 pub(crate) struct HeldPlaces {
     pub hooks: [Option<Holding>; 2],
     pub left_on: Option<Vec3>,
+    /// Both hands on a two-ended blade with both its blades lit, held as a
+    /// staff (else as a one-ended blade).
+    pub left_staff: bool,
 }
 
 /// A weapon held in a hand this frame: the hook it hangs from (under the
@@ -189,9 +192,10 @@ pub(super) fn hold(
     (time, mut places): (Res<Time>, ResMut<HeldPlaces>),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
-    let (who, body, held_hands) = held.map_or((None, None, [None; 2]), |held| {
-        (held.who, held.body, held.hands)
-    });
+    let (who, body, held_hands, doubles) = held
+        .map_or((None, None, [None; 2], [false; 2]), |held| {
+            (held.who, held.body, held.hands, held.doubles)
+        });
     let mut placed = HeldPlaces::default();
     // The controllers.
     let mut hands = [Hand::default(); 2];
@@ -351,8 +355,17 @@ pub(super) fn hold(
             // sits `two_hand_pivot` of the way to where the left hand has
             // it (1: turning about the left hand, 0: the right hand's
             // alone). A staff's or a gun's points along both hands.
-            // A blade of one end (a lightsaber's, a sword's, a vibroblade's).
-            let single_saber = in_hand.gun.is_none() && in_hand.second_spec.is_none();
+            // A blade of one end (a lightsaber's, a sword's, a vibroblade's),
+            // or a staff with only one of its blades lit; not a double-bladed
+            // melee weapon, which is held along both hands as a staff is.
+            let second_lit = in_hand
+                .second_spec
+                .and_then(|spec| drawn.as_deref()?.0.get(spec).copied().flatten())
+                .is_some();
+            let double = doubles[0];
+            let single_saber =
+                in_hand.gun.is_none() && !second_lit && !(double && in_hand.second_spec.is_none());
+            placed.left_staff = in_hand.gun.is_none() && !single_saber;
             if two_handed.0
                 && let Some(left) = left
             {

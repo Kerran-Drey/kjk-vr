@@ -226,9 +226,19 @@ pub struct OwnHeld {
     /// Its body's model (the scene's index) and node entities, a KOTOR
     /// body's: where `vr_view` finds its arms.
     pub kotor: Option<(usize, Vec<Entity>)>,
-    /// Its left hand's fingers round a hilt held in both hands
-    /// (`Cast::two_handed_fingers`), by its model's node index.
-    pub two_handed_fingers: Vec<(usize, Quat)>,
+    /// Its left hand's fingers round the right's hilt held in both hands
+    /// (`Cast::two_handed_fingers`), by its model's node index: on a
+    /// one-ended blade, on a staff.
+    pub two_handed_fingers: [Vec<(usize, Quat)>; 2],
+    /// Where its left hand stands against its right in JA's two-handed
+    /// stance (`Cast::two_handed_grip`): a one-ended blade's, a staff's.
+    pub two_handed_grip: [Option<(Quat, Vec3)>; 2],
+    /// Whether `two_handed_grip` was measured for this body (once: a stance
+    /// baked and retargeted).
+    pub two_handed_measured: bool,
+    /// Each hand's weapon (right, left) a two-ended blade: a lightsaber
+    /// staff, or a double-bladed melee weapon.
+    pub doubles: [bool; 2],
 }
 
 fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
@@ -244,17 +254,33 @@ fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<Own
         != kotor
     {
         held.kotor = kotor.map(|(model, nodes)| (model, nodes.to_vec()));
-        held.two_handed_fingers.clear();
+        held.two_handed_fingers = Default::default();
+        held.two_handed_grip = [None; 2];
+        held.two_handed_measured = false;
     }
-    // Read once its rig has the stance (asked again until it has).
-    if held.two_handed_fingers.is_empty()
-        && let (Some(me), Some(_)) = (me, &held.kotor)
-    {
-        held.two_handed_fingers = view.cast.two_handed_fingers(me);
+    // Read once its rig has them (asked again until it has).
+    if let (Some(me), Some(_)) = (me, &held.kotor) {
+        for (staff, fingers) in held.two_handed_fingers.iter_mut().enumerate() {
+            if fingers.is_empty() {
+                *fingers = view.cast.two_handed_fingers(me, staff == 1);
+            }
+        }
+        if !held.two_handed_measured {
+            held.two_handed_grip = [0, 1].map(|staff| view.cast.two_handed_grip(me, staff == 1));
+            held.two_handed_measured = true;
+            info!(
+                "vr: the flat two-handed grips measured (a blade's, a staff's): {:?}",
+                held.two_handed_grip
+            );
+        }
     }
-    held.hands = me
-        .and_then(|me| view.cast.wielded(me))
-        .map_or([None; 2], crate::weapons::Wielded::in_hand);
+    let wielded = me.and_then(|me| view.cast.wielded(me));
+    held.hands = wielded.map_or([None; 2], crate::weapons::Wielded::in_hand);
+    held.doubles = [0, 1].map(|hand| {
+        wielded
+            .and_then(|wielded| wielded.blade(hand))
+            .is_some_and(|blade| blade.double)
+    });
 }
 
 /// The frame as the view drew it, for photo mode (`photo_mode`): the shot
