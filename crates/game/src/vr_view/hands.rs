@@ -73,6 +73,17 @@ const LOCK_BLADE_M: f32 = 1.5;
 #[derive(Resource, Default)]
 pub(crate) struct TwoHanded(pub bool, pub Grip);
 
+/// Where the held weapons are this frame, for the body's hands to hold
+/// them (`body`): each hand's weapon's hook (the node the game hangs it
+/// from, under the hand) and where that hook must be for the weapon to
+/// sit in it as the game hangs it (the world); and, with both hands on the
+/// right hand's weapon, where on it the left hand took it.
+#[derive(Resource, Default)]
+pub(crate) struct HeldPlaces {
+    pub hooks: [Option<(Entity, Affine3A)>; 2],
+    pub left_on: Option<Vec3>,
+}
+
 /// How the left hand took the weapon: how far along it from the right
 /// grip (metres), and whether it holds a blade (the open hand hides then).
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -159,12 +170,13 @@ pub(super) fn hold(
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
     mut commands: Commands,
-    time: Res<Time>,
+    (time, mut places): (Res<Time>, ResMut<HeldPlaces>),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
     let (who, body, held_hands) = held.map_or((None, None, [None; 2]), |held| {
         (held.who, held.body, held.hands)
     });
+    let mut placed = HeldPlaces::default();
     // The controllers.
     let mut hands = [Hand::default(); 2];
     let mut aims = [None; 2];
@@ -286,6 +298,7 @@ pub(super) fn hold(
             continue;
         };
         // The right hand's weapon, the left hand on it too: along both.
+        let one_handed = place;
         if n == 0 {
             let forward_in = in_hand
                 .gun
@@ -369,7 +382,18 @@ pub(super) fn hold(
                 let pulled = forward.slerp(toward, settings.lock_pull.min(1.0));
                 place = aimed(place, at, forward, pulled);
             }
+            // Where the left hand took it, as it stands now.
+            if two_handed.0 {
+                let took = at + forward * two_handed.1.along;
+                placed.left_on =
+                    Some(place.transform_point3(one_handed.inverse().transform_point3(took)));
+            }
         }
+        // Where its hook must be for it to sit there as the game hangs it.
+        placed.hooks[n] = Some((
+            in_hand.hand,
+            place * in_hand.local.compute_affine().inverse(),
+        ));
         taken.weapons.insert(
             in_hand.root,
             Held {
@@ -522,6 +546,7 @@ pub(super) fn hold(
     if laser.aims != lasers {
         laser.aims = lasers;
     }
+    *places = placed;
 }
 
 /// The open left hand: a plain hand model (`hand_parts`) on the left

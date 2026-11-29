@@ -108,6 +108,7 @@ impl Plugin for VrViewPlugin {
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .add_systems(Update, tune_combat)
             .init_resource::<hands::TwoHanded>()
+            .init_resource::<hands::HeldPlaces>()
             .init_resource::<crate::scene::BladesFollowHilts>()
             .init_resource::<crate::grenade_view::HeldInHand>()
             .add_systems(
@@ -923,7 +924,7 @@ fn theatre(
                 },
                 RenderTarget::Image(image.clone().into()),
                 Msaa::Off,
-                crate::scene::encoded_view(),
+                encoded_into_image(),
                 Projection::default(),
                 Transform::default(),
                 RenderLayers::none(),
@@ -945,6 +946,22 @@ fn theatre(
             }
         }
     }
+}
+
+/// How our cameras drawing into an image the panel shows draw (the
+/// theatre's, the HUD's): the world's values gamma-encoded as
+/// `scene::encoded_view` keeps them, and stored so in the image. Under sRGB
+/// compositing Bevy's last pass decodes them on the way out; the panel,
+/// which the eyes draw as encoded values (as the HUD's own images are),
+/// decoded them again, the picture far darker than on the window. Linear
+/// compositing into an `Rgba8Unorm` image keeps that format for the main
+/// texture and passes the values through as they are.
+fn encoded_into_image() -> impl Bundle {
+    (
+        bevy::core_pipeline::tonemapping::Tonemapping::None,
+        bevy::core_pipeline::tonemapping::DebandDither::Disabled,
+        bevy::camera::CompositingSpace::Linear,
+    )
 }
 
 /// The headset's eyes draw as the window's cameras do, and see the panel.
@@ -1380,7 +1397,7 @@ fn feed_panel(
                 },
                 RenderTarget::Image(image.clone().into()),
                 Msaa::Off,
-                crate::scene::encoded_view(),
+                encoded_into_image(),
                 projection.clone(),
                 *place,
                 layers,
@@ -1580,13 +1597,22 @@ fn point_and_click(
     mut held: Local<bool>,
 ) {
     let menu = open.is_some_and(|open| open.0);
-    let talking = ui.is_some_and(|ui| ui.vm.dialog.is_some());
+    let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
     let wanted = menu || talking;
     if claim.0 != wanted {
         claim.0 = wanted;
     }
     if laser.shown != wanted {
         laser.shown = wanted;
+    }
+    // The pointer in the game's own screens' colour: KOTOR's blue, KOTOR
+    // II's green.
+    let tint = ui
+        .as_deref()
+        .and_then(|ui| ui.assets.as_ref())
+        .map(|assets| ui::paint::Palette::of(assets.game).base);
+    if laser.tint != tint {
+        laser.tint = tint;
     }
     if wanted
         && let Some(at) = pointer.at

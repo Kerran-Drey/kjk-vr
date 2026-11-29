@@ -51,6 +51,8 @@ pub(crate) struct Arm {
     pub bicep: Entity,
     pub forearm: Entity,
     pub hand: Entity,
+    /// The hook under the hand a weapon hangs from (`lhand`, `rhand`).
+    pub hook: Option<Entity>,
     offset: Quat,
 }
 
@@ -78,11 +80,15 @@ const TORSO: [&str; 3] = ["torsoupr_g", "torso_g", "torso"];
 #[derive(Clone, Copy)]
 pub(super) struct ArmIr {
     nodes: [usize; 3],
+    hook: Option<usize>,
     offset: Quat,
 }
 
 /// Each arm's bones' names (right, left; bicep, forearm, hand): the skin's
 /// bone first, else a model with only the plain name.
+/// Each hand's hook (right, left): the node a weapon hangs from.
+const HOOKS: [&str; 2] = ["rhand", "lhand"];
+
 const NAMES: [[[&str; 2]; 3]; 2] = [
     [
         ["rbicep_g", "rbicep"],
@@ -124,6 +130,7 @@ pub(super) fn find_arms(
                     bicep: bicep?,
                     forearm: forearm?,
                     hand: hand?,
+                    hook: side.hook.and_then(|at| nodes.get(at).copied()),
                     offset: side.offset,
                 })
             };
@@ -173,8 +180,12 @@ fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
         }
         let at = |node: usize| crate::scene::to_mat4(&ir.nodes[node].world);
         let offset = hand_offset(at(forearm), at(hand), n == 1)?;
+        let hook = ir
+            .node_index(HOOKS[n])
+            .filter(|at| *at != hand && over(*at, hand));
         Some(ArmIr {
             nodes: [bicep, forearm, hand],
+            hook,
             offset,
         })
     };
@@ -287,11 +298,13 @@ fn the_games(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn reach(
     held: Option<Res<OwnHeld>>,
-    (arms, settings, presented, time): (
+    (arms, settings, presented, time, places, two_handed): (
         Res<BodyArms>,
         Res<super::VrSettings>,
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Res<Time>,
+        Res<super::hands::HeldPlaces>,
+        Res<super::hands::TwoHanded>,
     ),
     aims: Query<
         (Entity, &vr::Tracked, Has<vr::LeftAim>),
@@ -426,8 +439,40 @@ pub(super) fn reach(
         let (_, aim_turn, aim_at) = aim.to_scale_rotation_translation();
         let mirror = if left { 1.0 } else { -1.0 };
         let turn = aim_turn * Quat::from_rotation_z(mirror * settings.hand_roll.to_radians());
-        let wrist =
-            aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back);
+        let free = (turn * arm.offset).normalize();
+        let side = usize::from(left);
+        // How the hook under the hand stands off it (the hand bone's world,
+        // the hook's relative to it).
+        let hooked = |hook: Entity, transforms: &Query<&mut Transform>| {
+            let hand_at = world(arm.hand, transforms)?;
+            Some((hand_at, hand_at.inverse() * world(hook, transforms)?))
+        };
+        // A weapon in this hand: the hand where it holds the weapon as the
+        // game hangs it (its hook where the weapon wants it). The left hand
+        // on the right's weapon: its hook (its palm) where it took it, the
+        // hand turned as the controller is. Else where the controller has
+        // the hand, `arm_scale` of the way out.
+        let holding = places.hooks[side].and_then(|(hook, wanted)| {
+            let (_, off) = hooked(hook, &transforms)?;
+            let (_, turned, at) = (wanted * off.inverse()).to_scale_rotation_translation();
+            Some((at, turned))
+        });
+        let gripping = (left && two_handed.0 && holding.is_none())
+            .then_some(())
+            .and(places.left_on.zip(arm.hook))
+            .and_then(|(on, hook)| {
+                let (hand_at, off) = hooked(hook, &transforms)?;
+                let (size, _, _) = hand_at.to_scale_rotation_translation();
+                Some((on - free * (size * Vec3::from(off.translation)), free))
+            });
+        let (wrist, hand, scale) = match holding.or(gripping) {
+            Some((at, turned)) => (at, turned, 1.0),
+            None => (
+                aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back),
+                free,
+                settings.arm_scale,
+            ),
+        };
         let outward = right * -mirror;
         let posed = -up + outward * settings.elbow_out + back * ELBOW_BACK;
         let bones = [arm.bicep, arm.forearm, arm.hand];
@@ -441,9 +486,10 @@ pub(super) fn reach(
         let hold = Hold {
             wrist,
             turn,
+            hand,
             posed,
             follow: settings.elbow_follow,
-            scale: settings.arm_scale,
+            scale,
             twist: settings.forearm_twist,
         };
         if reach_arm(&arm, &hold, (&mut transforms, &parents)).is_none() || before.len() != 3 {
@@ -461,7 +507,8 @@ pub(super) fn reach(
     changed.left(&transforms);
 }
 
-/// Where a hand is held: its wrist and its turn (the held hand's frame),
+/// Where a hand is held: its wrist, the controller's turn (the held hand's
+/// frame, for the elbow) and the hand bone's own turn (`hand`),
 /// the elbow's pull from the pose (`posed`: down, back, out) and how far it
 /// follows the controller's angle instead (`follow`), the reach's `scale`
 /// from the shoulder, and the share of the hand's turn about the forearm
@@ -469,6 +516,7 @@ pub(super) fn reach(
 struct Hold {
     wrist: Vec3,
     turn: Quat,
+    hand: Quat,
     posed: Vec3,
     follow: f32,
     scale: f32,
@@ -512,7 +560,7 @@ fn reach_arm(
     }
     // The hand as the controller holds it, the forearm taking a share of
     // its turn about the forearm.
-    let hand = (hold.turn * arm.offset).normalize();
+    let hand = hold.hand;
     let forearm = turn_of(&at(arm.forearm, transforms)?);
     if let Some(axis) = (wrist - elbow).try_normalize()
         && hold.twist > 0.0
@@ -650,6 +698,7 @@ mod tests {
             bicep,
             forearm,
             hand,
+            hook: None,
             offset,
         };
         let wrist = Vec3::new(0.3, 1.2, -0.35);
@@ -660,6 +709,7 @@ mod tests {
                     let hold = Hold {
                         wrist,
                         turn,
+                        hand: (turn * offset).normalize(),
                         posed: Vec3::NEG_Y,
                         follow: 0.0,
                         scale: 1.0,

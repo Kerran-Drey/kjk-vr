@@ -1,8 +1,11 @@
 //! Thin beams from the controllers along their aim (`RightAim`,
 //! `LeftAim`), seen by the eyes alone, shown while the game asks: a menu to
-//! point at (`VrLaser::shown`, the right beam), up to where it meets the
-//! panel (`VrPointer`); or a gun to aim in either hand (`VrLaser::aims`),
-//! from its muzzle along its barrel, their whole length.
+//! point at (`VrLaser::shown`, the right hand's pointer), up to where it
+//! meets the panel (`VrPointer`), drawn over everything as the panel is
+//! (so the panel, drawn so, does not hide it) in the game's own colour
+//! (`VrLaser::tint`); or a gun to aim in either hand (`VrLaser::aims`), from
+//! its muzzle along its barrel, their whole length, hidden by what stands
+//! in their way.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -23,11 +26,24 @@ pub struct VrLaser {
     /// hand's aim space, while a beam shows along it; `shown` wins for the
     /// right.
     pub aims: [Option<Transform>; 2],
+    /// The pointer's colour, as the eyes draw it (gamma-encoded values, as
+    /// the screens' images hold theirs): the game's own screens' colour.
+    pub tint: Option<[f32; 3]>,
 }
 
-/// A beam, a child of a hand's aim: 0 the right's, 1 the left's.
+/// The pointer's colour without a game's.
+const POINTER: [f32; 3] = [1.0, 0.1, 0.05];
+/// How much of what is behind the beams shows through them.
+const BEAM_ALPHA: f32 = 0.6;
+const POINTER_ALPHA: f32 = 0.8;
+
+/// A gun's beam, a child of a hand's aim: 0 the right's, 1 the left's.
 #[derive(Component)]
 struct Beam(usize);
+
+/// The right hand's pointer at the panel, a child of its aim.
+#[derive(Component)]
+struct Pointer(Handle<crate::panel::PanelMaterial>);
 
 pub(crate) struct LaserPlugin;
 
@@ -44,16 +60,25 @@ fn make(
     aims: Query<(Entity, Has<LeftAim>), Or<(Added<RightAim>, Added<LeftAim>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut over: ResMut<Assets<crate::panel::PanelMaterial>>,
 ) {
     for (aim, left) in &aims {
+        let mesh = meshes.add(Cuboid::new(THICK, THICK, LENGTH));
+        if !left {
+            let material = over.add(crate::panel::on_top(beam_material(POINTER, POINTER_ALPHA)));
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_xyz(0.0, 0.0, -LENGTH / 2.0),
+                RenderLayers::layer(PANEL_LAYER),
+                Visibility::Hidden,
+                Pointer(material),
+                ChildOf(aim),
+            ));
+        }
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(THICK, THICK, LENGTH))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::linear_rgba(1.0, 0.1, 0.05, 0.6),
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                ..default()
-            })),
+            Mesh3d(mesh),
+            MeshMaterial3d(materials.add(beam_material(POINTER, BEAM_ALPHA))),
             // Along the aim's forward (-Z), starting at the controller.
             Transform::from_xyz(0.0, 0.0, -LENGTH / 2.0),
             RenderLayers::layer(PANEL_LAYER),
@@ -64,43 +89,80 @@ fn make(
     }
 }
 
+/// A beam's look: `colour` (as the eyes draw it), `alpha` of it over what
+/// is behind.
+fn beam_material(colour: [f32; 3], alpha: f32) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::linear_rgba(colour[0], colour[1], colour[2], alpha),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    }
+}
+
+/// A beam's place along its aim: from `from`, `length` long.
+fn along(from: Transform, length: f32) -> Transform {
+    from * Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(
+        1.0,
+        1.0,
+        length / LENGTH,
+    ))
+}
+
 #[allow(clippy::type_complexity)]
 fn show(
     wanted: Res<VrLaser>,
     pointer: Res<crate::panel::VrPointer>,
     aims: Query<(&Tracked, Has<LeftAim>), Or<(With<RightAim>, With<LeftAim>)>>,
-    mut beams: Query<(&Beam, &mut Visibility, &mut Transform)>,
+    mut beams: Query<(&Beam, &mut Visibility, &mut Transform), Without<Pointer>>,
+    mut pointers: Query<(&Pointer, &mut Visibility, &mut Transform), Without<Beam>>,
+    mut over: ResMut<Assets<crate::panel::PanelMaterial>>,
+    mut tint: Local<Option<[f32; 3]>>,
 ) {
     let mut tracked = [false; 2];
     for (found, left) in &aims {
         tracked[usize::from(left)] |= found.0;
     }
-    for (beam, mut visibility, mut place) in &mut beams {
-        let hand = beam.0;
-        let pointing = hand == 0 && wanted.shown;
-        // Pointing, up to where it meets the panel; along a gun, its whole
-        // length.
-        let along = match (pointing, wanted.aims[hand]) {
-            (true, _) => Some((
-                Transform::IDENTITY,
-                pointer.distance.unwrap_or(LENGTH).min(LENGTH),
-            )),
-            (false, Some(from)) => Some((from, LENGTH)),
-            (false, None) => None,
-        };
-        let shown = if along.is_some() && tracked[hand] {
+    // The pointer, up to where it meets the panel, in the game's colour.
+    let colour = wanted.tint.unwrap_or(POINTER);
+    for (ours, mut visibility, mut place) in &mut pointers {
+        let shown = if wanted.shown && tracked[0] {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
         visibility.set_if_neq(shown);
-        let (from, length) = along.unwrap_or((Transform::IDENTITY, LENGTH));
-        let now = from
-            * Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(
-                1.0,
-                1.0,
-                length / LENGTH,
-            ));
+        let now = along(
+            Transform::IDENTITY,
+            pointer.distance.unwrap_or(LENGTH).min(LENGTH),
+        );
+        if *place != now {
+            *place = now;
+        }
+        if *tint != Some(colour)
+            && let Some(mut material) = over.get_mut(&ours.0)
+        {
+            material.base.base_color =
+                Color::linear_rgba(colour[0], colour[1], colour[2], POINTER_ALPHA);
+            *tint = Some(colour);
+        }
+    }
+    for (beam, mut visibility, mut place) in &mut beams {
+        let hand = beam.0;
+        let pointing = hand == 0 && wanted.shown;
+        // Along a gun, its whole length (not while the pointer shows).
+        let along_gun = match (pointing, wanted.aims[hand]) {
+            (false, Some(from)) => Some((from, LENGTH)),
+            _ => None,
+        };
+        let shown = if along_gun.is_some() && tracked[hand] {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(shown);
+        let (from, length) = along_gun.unwrap_or((Transform::IDENTITY, LENGTH));
+        let now = along(from, length);
         if *place != now {
             *place = now;
         }

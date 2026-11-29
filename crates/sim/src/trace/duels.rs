@@ -375,6 +375,8 @@ pub(super) fn setup(seat: u8, kind: &str, a: &[String]) -> Result<Setup, String>
         "dual" => [Some(lightsaber(8)), Some(lightsaber(8))],
         "staff" => [Some(lightsaber(9)), None],
         "vibroblade" => [Some(vibroblade()), None],
+        // A melee blade in each hand (the VR fork's probes).
+        "vibrodual" => [Some(vibroblade()), Some(vibroblade())],
         "pistol" => [Some(blaster(12)), None],
         "ion" => [Some(blaster(15)), None],
         "rifle" => [Some(blaster(13)), None],
@@ -437,7 +439,7 @@ pub(super) fn setup(seat: u8, kind: &str, a: &[String]) -> Result<Setup, String>
     if proficient {
         sheet.feats.insert(feats::PROFICIENCY_LIGHTSABER);
         sheet.feats.insert(feats::PROFICIENCY_BLASTER);
-        if kind == "vibroblade" {
+        if kind == "vibroblade" || kind == "vibrodual" {
             sheet.feats.insert(feats::PROFICIENCY_MELEE);
         }
     }

@@ -359,6 +359,12 @@ impl Move<'_, '_> {
 
         self.fit_style(arms, forced);
         self.style_button(arms, forced);
+        // A melee blade held in a tracked hand (the VR fork's) is ready as
+        // it is held: the attack that readies one is dropped while it is
+        // (`world::command`), and it has no light to switch.
+        if !blade.saber && !arms.fighter.saber.on && self.tracked_blades() {
+            self.ignite(arms);
+        }
         if arms.rules.duel() {
             Self::duel_broken(arms, forced);
             self.duel_block(arms, blade);

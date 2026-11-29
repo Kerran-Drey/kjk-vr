@@ -259,6 +259,58 @@ fn tracked_lock() -> Result<String, String> {
     )
 }
 
+/// A duel as `duel`'s with seat 0 holding `kind` (a melee blade or a pair)
+/// against a fighter, or a beast (`beast`), then `then`; its blade readied
+/// by an attack first, or not (`readied`: a hand that holds it from the
+/// start never presses attack, which a held blade's body drops).
+fn melee(kind: &str, beast: bool, readied: bool, then: &str) -> String {
+    let first = if readied {
+        "tick 1 b0=attack"
+    } else {
+        "tick 1"
+    };
+    let foe = if beast {
+        "creature fists beast=1 x=45 yaw=180 hp=400".to_string()
+    } else {
+        "fighter 1 medium x=45 yaw=180 defence=2 tiers=2 fp=100 hp=400".to_string()
+    };
+    format!(
+        "scenario probe\nrules ja\nseed 7\n\
+         fighter 0 {kind} x=0 defence=2 tiers=2 fp=100 hp=400\n{foe}\n\
+         begin\n{first}\ntick 60\n{then}\n"
+    )
+}
+
+/// The hit points of the first body not seat 0's at the end of `ticks`.
+fn foe_hp(ticks: &[Snapshot]) -> Option<i32> {
+    let last = ticks.last()?;
+    let own = last.own(Seat(0)).map(|entity| entity.id);
+    last.entities
+        .iter()
+        .filter(|entity| Some(entity.id) != own)
+        .find_map(|entity| entity.fighter.map(|f| f.hp))
+}
+
+/// A melee blade swept fast through a foe hurts it, as a lightsaber does.
+fn melee_sweep_hurts(kind: &str, beast: bool, readied: bool) -> Result<String, String> {
+    let ticks = play(&melee(
+        kind,
+        beast,
+        readied,
+        &sweeps(70.0, -70.0, 4, 3, None),
+    ))?;
+    let left = foe_hp(&ticks).ok_or("no foe")?;
+    let hand = ticks
+        .last()
+        .and_then(|tick| tick.own(Seat(0)))
+        .and_then(|entity| entity.fighter)
+        .map(|f| (f.saber.on, f.hand));
+    check(
+        left < 40_000,
+        format!("the foe kept {left} of 40000 (hundredths); seat 0's blade (on, hand): {hand:?}"),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
@@ -269,6 +321,26 @@ pub fn probes() -> Checks {
         ("tracked_stands_plain", tracked_stands_plain()),
         ("tracked_calm_pacing", calm_pacing()),
         ("tracked_lock", tracked_lock()),
+        (
+            "tracked_melee_hurts",
+            melee_sweep_hurts("vibroblade", false, true),
+        ),
+        (
+            "tracked_melee_pair_hurts",
+            melee_sweep_hurts("vibrodual", false, true),
+        ),
+        (
+            "tracked_melee_hurts_a_beast",
+            melee_sweep_hurts("vibroblade", true, true),
+        ),
+        (
+            "tracked_saber_hurts_a_beast",
+            melee_sweep_hurts("medium", true, true),
+        ),
+        (
+            "tracked_melee_hurts_unreadied",
+            melee_sweep_hurts("vibrodual", true, false),
+        ),
     ]
 }
 

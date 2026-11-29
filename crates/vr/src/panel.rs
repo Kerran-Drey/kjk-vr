@@ -114,9 +114,9 @@ impl MaterialExtension for OnTop {
     }
 }
 
-type PanelMaterial = ExtendedMaterial<StandardMaterial, OnTop>;
+pub(crate) type PanelMaterial = ExtendedMaterial<StandardMaterial, OnTop>;
 
-fn on_top(base: StandardMaterial) -> PanelMaterial {
+pub(crate) fn on_top(base: StandardMaterial) -> PanelMaterial {
     ExtendedMaterial {
         base,
         extension: OnTop {},
