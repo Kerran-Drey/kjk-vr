@@ -18,7 +18,9 @@
 //!   the shoulder), the elbow bent as a two-bone limb does (`solve`)
 //!   toward down, back and out (`elbow_out`) and, `elbow_follow` of the
 //!   way, toward where the controller's angle puts the forearm (so a
-//!   raised, turned hand lifts the elbow);
+//!   raised, turned hand lifts the elbow); out of its reach the arm is
+//!   drawn out to it, up to `arm_stretch` times its length, so a hand
+//!   holding a weapon keeps it whatever the character's arms;
 //! - the hand turns as the controller does, by how the model's hand bone
 //!   stands in a hand held so at rest (`hand_offset`), `forearm_twist` of
 //!   its turn about the forearm taken by the forearm, so the wrist's skin
@@ -66,6 +68,9 @@ pub(crate) struct BodyArms {
     pub torso: Option<Entity>,
     /// The left hand's fingers and their rest turns (open).
     pub fingers: Vec<(Entity, Quat)>,
+    /// The left hand's fingers round a hilt held in both hands
+    /// (`Cast::two_handed_fingers`).
+    pub gripping: Vec<(Entity, Quat)>,
     pub shown: bool,
 }
 
@@ -163,6 +168,20 @@ pub(super) fn find_arms(
     };
     if arms.fingers != fingers {
         arms.fingers = fingers;
+    }
+    let gripping: Vec<(Entity, Quat)> = match held.as_deref() {
+        Some(OwnHeld {
+            kotor: Some((_, nodes)),
+            two_handed_fingers,
+            ..
+        }) => two_handed_fingers
+            .iter()
+            .filter_map(|(at, turn)| Some((*nodes.get(*at)?, *turn)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if arms.gripping != gripping {
+        arms.gripping = gripping;
     }
     if arms.torso != torso {
         arms.torso = torso;
@@ -524,13 +543,19 @@ pub(super) fn reach(
                     .unwrap_or(free);
                 Some((on - turned * (size * Vec3::from(off.translation)), turned))
             });
-        // An empty left hand open (its fingers at rest); one holding, or on
-        // the right's weapon, as the game's grip closes it.
-        if left && holding.is_none() && gripping.is_none() {
-            for (finger, rest) in &arms.fingers {
+        // An empty left hand open (its fingers at rest); on the right's
+        // weapon closed round it as KOTOR's two-handed stance closes it;
+        // holding its own weapon, as the game's grip closes it.
+        let fingers = match (holding.is_some(), gripping.is_some()) {
+            (false, false) => Some(&arms.fingers),
+            (false, true) => Some(&arms.gripping),
+            _ => None,
+        };
+        if left && let Some(fingers) = fingers {
+            for (finger, turn) in fingers {
                 changed.note(*finger, &transforms);
                 if let Ok(mut local) = transforms.get_mut(*finger) {
-                    local.rotation = local.rotation.slerp(*rest, w);
+                    local.rotation = local.rotation.slerp(*turn, w);
                 }
             }
         }
@@ -560,6 +585,7 @@ pub(super) fn reach(
             follow: settings.elbow_follow,
             scale,
             twist: settings.forearm_twist,
+            stretch: settings.arm_stretch,
         };
         if reach_arm(&arm, &hold, (&mut transforms, &parents)).is_none() || before.len() != 3 {
             continue;
@@ -581,7 +607,9 @@ pub(super) fn reach(
 /// the elbow's pull from the pose (`posed`: down, back, out) and how far it
 /// follows the controller's angle instead (`follow`), the reach's `scale`
 /// from the shoulder, and the share of the hand's turn about the forearm
-/// the forearm takes (`twist`).
+/// the forearm takes (`twist`); out of the arm's reach, it stretches to it,
+/// up to `stretch` times its length (the elbow and the wrist moved out
+/// along their bones, the skin between them drawn out).
 struct Hold {
     wrist: Vec3,
     turn: Quat,
@@ -590,6 +618,8 @@ struct Hold {
     follow: f32,
     scale: f32,
     twist: f32,
+    /// How far the arm may stretch to reach (times its own length).
+    stretch: f32,
 }
 
 /// `arm` turned to `hold`.
@@ -608,6 +638,17 @@ fn reach_arm(
     let wrist_was = Vec3::from(at(arm.hand, transforms)?.translation);
     let (upper, lower) = (shoulder.distance(elbow_was), elbow_was.distance(wrist_was));
     let target = shoulder + (hold.wrist - shoulder) * hold.scale.max(0.1);
+    // Out of reach: the arm drawn out to it, as far as it may.
+    let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
+        .clamp(1.0, hold.stretch.max(1.0));
+    if stretch > 1.0 {
+        for bone in [arm.forearm, arm.hand] {
+            if let Ok(mut local) = transforms.get_mut(bone) {
+                local.translation *= stretch;
+            }
+        }
+    }
+    let (upper, lower) = (upper * stretch, lower * stretch);
     // The elbow pulled down, back and out, and toward where the forearm
     // runs from the held hand (the held frame's +Z, back from the fingers).
     let forearm_guess = target + hold.turn * Vec3::Z * lower;
@@ -689,6 +730,48 @@ fn world_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arm_out_of_reach_stretches_to_the_hand() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let torso = world.spawn(Transform::default()).id();
+        let bicep = world.spawn((Transform::default(), ChildOf(torso))).id();
+        let forearm = world
+            .spawn((Transform::from_xyz(0.0, 0.0, -0.3), ChildOf(bicep)))
+            .id();
+        let hand = world
+            .spawn((Transform::from_xyz(0.0, 0.0, -0.25), ChildOf(forearm)))
+            .id();
+        let arm = Arm {
+            bicep,
+            forearm,
+            hand,
+            hook: None,
+            offset: Quat::IDENTITY,
+        };
+        // 0.7 m off: past its 0.55 m, within 1.6 times it.
+        let wrist = Vec3::new(0.0, -0.3, -0.63);
+        world
+            .run_system_once(
+                move |mut transforms: Query<&mut Transform>, parents: Query<&ChildOf>| {
+                    let hold = Hold {
+                        wrist,
+                        turn: Quat::IDENTITY,
+                        hand: Quat::IDENTITY,
+                        posed: Vec3::NEG_Y,
+                        follow: 0.0,
+                        scale: 1.0,
+                        twist: 0.0,
+                        stretch: 1.6,
+                    };
+                    reach_arm(&arm, &hold, (&mut transforms, &parents)).unwrap();
+                    let at = world_of(hand, &transforms, &parents).unwrap();
+                    assert!(Vec3::from(at.translation).distance(wrist) < 2e-3, "{at:?}");
+                },
+            )
+            .unwrap();
+    }
 
     #[test]
     fn the_twist_about_an_axis_is_split_out() {
@@ -783,6 +866,7 @@ mod tests {
                         follow: 0.0,
                         scale: 1.0,
                         twist: 0.5,
+                        stretch: 1.0,
                     };
                     reach_arm(&arm, &hold, (&mut transforms, &parents)).unwrap();
                     let hand_at = world_of(hand, &transforms, &parents).unwrap();

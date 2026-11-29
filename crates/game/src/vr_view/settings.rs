@@ -64,6 +64,7 @@ pub struct VrSettings {
     pub body_back: f32,
     pub world_scale: f32,
     pub gun_out: f32,
+    pub arm_stretch: f32,
     pub gun_down: f32,
     pub torso_twist: f32,
     pub body_follow: f32,
@@ -153,6 +154,7 @@ impl Default for VrSettings {
             body_back: 0.0,
             world_scale: 0.0,
             gun_out: 0.0,
+            arm_stretch: 0.0,
             gun_down: 0.0,
             torso_twist: 0.0,
             body_follow: 0.0,
@@ -217,7 +219,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 84] = [
+const KEYS: [Key; 85] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -758,6 +760,13 @@ const KEYS: [Key; 84] = [
         field: |s| &mut s.gun_out,
     },
     Key {
+        name: "arm_stretch",
+        about: "How far the body's arms may stretch (times their own length) to reach your hands beyond the character's arm length, so a held weapon stays in the hand whatever the character (1 = no stretching).",
+        default: 1.6,
+        range: (1.0, 3.0),
+        field: |s| &mut s.arm_stretch,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -884,6 +893,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "body_scale",
             "shoulder_width",
             "arm_scale",
+            "arm_stretch",
             "elbow_out",
             "elbow_follow",
             "forearm_twist",

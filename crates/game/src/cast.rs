@@ -3165,6 +3165,33 @@ impl Cast {
         })
     }
 
+    /// The VR fork's: `id`'s left hand's fingers round a hilt held in both
+    /// hands, as KOTOR's two-handed stance (`g3r1`, the wield JA's strong
+    /// style holds as) closes them: each finger node (the body model's
+    /// index) and its turn. None for a body not retargeted or without the
+    /// clip.
+    pub fn two_handed_fingers(&self, id: SimId) -> Vec<(usize, Quat)> {
+        let Some(member) = self.members.get(&id).and_then(Option::as_ref) else {
+            return Vec::new();
+        };
+        let Look::Retargeted { rig, .. } = &member.body.look else {
+            return Vec::new();
+        };
+        rig.acted
+            .iter()
+            .find(|(animation, _)| *animation == acting::READY + 3)
+            .into_iter()
+            .flat_map(|(_, clip)| finger_hold(clip))
+            .filter(|(name, _)| name.to_ascii_lowercase().starts_with('l'))
+            .filter_map(|(name, [x, y, z, w])| {
+                Some((
+                    rig.ir.node_index(&name)?,
+                    Quat::from_xyzw(x, y, z, w).normalize(),
+                ))
+            })
+            .collect()
+    }
+
     /// `id`'s body's `camerahook` node, if it is drawn and has one.
     pub fn camera_node(&self, id: SimId) -> Option<Entity> {
         self.members.get(&id)?.as_ref()?.body.camera

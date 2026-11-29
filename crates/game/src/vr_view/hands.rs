@@ -49,9 +49,6 @@ const MEASURE_FROM_M: f32 = 0.3;
 /// weapon takes it in both hands: of its line from a little behind the
 /// grip (`GRAB_BACK_M`) to `GRAB_REACH_M` ahead along its barrel or blade.
 const GRAB_M: f32 = 0.15;
-/// Both hands on the weapon, the left let go once it is this far (metres)
-/// from where it took it: no sliding along it or wrenching it far off.
-const RELEASE_M: f32 = 0.25;
 const GRAB_BACK_M: f32 = 0.2;
 const GRAB_REACH_M: f32 = 0.7;
 /// The hands nearer than this (metres) steady no way.
@@ -283,21 +280,7 @@ pub(super) fn hold(
                     continue;
                 };
                 let (scale, _, _) = hung_from.to_scale_rotation_translation();
-                let scale = scale * in_hand.local.scale;
-                // A weapon hung from a node of no size would show none:
-                // its own size then.
-                let scale = if scale.is_finite() && scale.min_element() > 1e-3 {
-                    scale
-                } else {
-                    Vec3::ONE
-                };
-                info!(
-                    "vr: a weapon taken in the {} hand: size {scale:?}, a gun: {}, a blade: {}",
-                    ["right", "left"][n],
-                    in_hand.gun.is_some(),
-                    in_hand.blade.is_some()
-                );
-                scale
+                scale * in_hand.local.scale
             }
         };
         // A lit blade's way as drawn last frame, in the hilt's space.
@@ -358,14 +341,6 @@ pub(super) fn hold(
                     along: (left - at).dot(forward),
                     blade: in_hand.gun.is_none(),
                 };
-            }
-            // Let go when the left hand goes too far from where it took it.
-            if two_handed.0
-                && left.is_some_and(|left| {
-                    left.distance(at + forward * two_handed.1.along) > RELEASE_M
-                })
-            {
-                two_handed.0 = false;
             }
             if two_handed.0 != was {
                 info!("vr: two hands on the weapon: {}", two_handed.0);

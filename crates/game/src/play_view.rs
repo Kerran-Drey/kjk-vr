@@ -226,6 +226,9 @@ pub struct OwnHeld {
     /// Its body's model (the scene's index) and node entities, a KOTOR
     /// body's: where `vr_view` finds its arms.
     pub kotor: Option<(usize, Vec<Entity>)>,
+    /// Its left hand's fingers round a hilt held in both hands
+    /// (`Cast::two_handed_fingers`), by its model's node index.
+    pub two_handed_fingers: Vec<(usize, Quat)>,
 }
 
 fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
@@ -241,6 +244,13 @@ fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<Own
         != kotor
     {
         held.kotor = kotor.map(|(model, nodes)| (model, nodes.to_vec()));
+        held.two_handed_fingers.clear();
+    }
+    // Read once its rig has the stance (asked again until it has).
+    if held.two_handed_fingers.is_empty()
+        && let (Some(me), Some(_)) = (me, &held.kotor)
+    {
+        held.two_handed_fingers = view.cast.two_handed_fingers(me);
     }
     held.hands = me
         .and_then(|me| view.cast.wielded(me))
