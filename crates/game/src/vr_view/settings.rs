@@ -67,6 +67,9 @@ pub struct VrSettings {
     pub arm_stretch: f32,
     pub left_grip_turn: f32,
     pub staff_single_slide: f32,
+    pub left_fist: f32,
+    pub staff_grip_in: f32,
+    pub melee_hilt_turn: f32,
     pub hilt_turn: f32,
     pub hilt_slide: f32,
     pub gun_down: f32,
@@ -161,6 +164,9 @@ impl Default for VrSettings {
             arm_stretch: 0.0,
             left_grip_turn: 0.0,
             staff_single_slide: 0.0,
+            left_fist: 0.0,
+            staff_grip_in: 0.0,
+            melee_hilt_turn: 0.0,
             hilt_turn: 0.0,
             hilt_slide: 0.0,
             gun_down: 0.0,
@@ -227,7 +233,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 89] = [
+const KEYS: [Key; 92] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -803,6 +809,27 @@ const KEYS: [Key; 89] = [
         field: |s| &mut s.staff_single_slide,
     },
     Key {
+        name: "melee_hilt_turn",
+        about: "As hilt_turn, for a melee weapon's (a sword's, a vibroblade's): which way its hilt faces in your hand.",
+        default: 0.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.melee_hilt_turn,
+    },
+    Key {
+        name: "staff_grip_in",
+        about: "With both hands on a lightsaber staff (both blades lit), your left hand this much nearer its middle than where it took it (metres).",
+        default: 0.05,
+        range: (-0.5, 0.5),
+        field: |s| &mut s.staff_grip_in,
+    },
+    Key {
+        name: "left_fist",
+        about: "Your left hand's fingers on a one-ended blade held in both hands: 0 as the flat game closes them (KOTOR's dual-wield left fist), 1 as round a staff (KOTOR's staff fist).",
+        default: 0.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.left_fist,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -952,6 +979,9 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "left_grip_turn",
             "hilt_turn",
             "staff_single_slide",
+            "melee_hilt_turn",
+            "staff_grip_in",
+            "left_fist",
         ],
     ),
     (

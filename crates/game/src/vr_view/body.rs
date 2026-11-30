@@ -640,6 +640,18 @@ pub(super) fn reach(
             .and_then(|()| {
                 as_flat.or_else(|| {
                     let (on, hook) = places.left_on.zip(arm.hook)?;
+                    // On a staff, `staff_grip_in` nearer its middle (where
+                    // the right hand holds it), never past it.
+                    let middle =
+                        world(both[0].hand, &transforms).map(|at| Vec3::from(at.translation));
+                    let on = match right_hilt.filter(|_| places.left_staff).zip(middle) {
+                        Some(((_, way), middle)) => {
+                            let along = (middle - on).dot(way);
+                            let step = settings.staff_grip_in.min(along.abs());
+                            on + way * along.signum() * step
+                        }
+                        None => on,
+                    };
                     let (hand_at, off) = hooked(hook, &transforms)?;
                     let (size, _, _) = hand_at.to_scale_rotation_translation();
                     let turned = right_held
@@ -655,7 +667,11 @@ pub(super) fn reach(
             (false, false) => Some(&arms.fingers),
             // On a gun, as the game holds the hand.
             (false, true) if !two_handed.1.blade => None,
-            (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
+            // On a blade: the flat view's (`g4r1`'s on a one-ended blade,
+            // `g3r1`'s on a staff), or the staff's on any (`left_fist`).
+            (false, true) => {
+                Some(&arms.gripping[usize::from(places.left_staff || settings.left_fist >= 0.5)])
+            }
             _ => None,
         };
         if left && let Some(fingers) = fingers {
@@ -721,13 +737,16 @@ pub(super) fn reach(
             if let Some(Some((slid, slide))) = holding.map(|(.., slid)| slid) {
                 let way = weapon.transform_vector3(slid).normalize_or_zero();
                 // The hilt turned `hilt_turn` about its blade in the hand
-                // (the hand where it is), then slid up through it.
+                // (the hand where it is; a melee weapon's `melee_hilt_turn`),
+                // then slid up through it.
                 let point = Vec3::from(weapon.translation);
+                let turn = if held.melee {
+                    settings.melee_hilt_turn
+                } else {
+                    settings.hilt_turn
+                };
                 weapon = Affine3A::from_translation(point)
-                    * Affine3A::from_quat(Quat::from_axis_angle(
-                        way,
-                        settings.hilt_turn.to_radians(),
-                    ))
+                    * Affine3A::from_quat(Quat::from_axis_angle(way, turn.to_radians()))
                     * Affine3A::from_translation(-point)
                     * weapon;
                 weapon = Affine3A::from_translation(way * slide) * weapon;

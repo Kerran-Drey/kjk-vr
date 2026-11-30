@@ -109,6 +109,7 @@ impl Plugin for VrViewPlugin {
             .add_systems(Update, tune_combat)
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
+            .init_resource::<hands::GunLine>()
             .init_resource::<crate::scene::BladesFollowHilts>()
             .init_resource::<crate::grenade_view::HeldInHand>()
             .add_systems(
@@ -1317,7 +1318,12 @@ fn feed_panel(
         Option<ResMut<crate::ui_view::Ui>>,
         Query<&Window, With<PrimaryWindow>>,
     ),
-    (mut panel, theatre, two_handed): (ResMut<vr::VrPanel>, Res<Theatre>, Res<hands::TwoHanded>),
+    (mut panel, theatre, two_handed, gun_line): (
+        ResMut<vr::VrPanel>,
+        Res<Theatre>,
+        Res<hands::TwoHanded>,
+        Res<hands::GunLine>,
+    ),
     (held, time, mut portraits, mut flash, mut layer_alpha): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
@@ -1526,6 +1532,13 @@ fn feed_panel(
         pieces
     };
     panel.mounts = mounts(&settings);
+    // Both hands on a gun: the crosshair along its barrel, the way both
+    // hands point it, not the right controller's.
+    if two_handed.0
+        && let Some(line) = gun_line.0
+    {
+        panel.mounts[3] = line * Transform::from_xyz(0.0, 0.0, -settings.crosshair_distance);
+    }
     panel.pointer_image = Some(composite.screens.clone());
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu || flat.is_some();

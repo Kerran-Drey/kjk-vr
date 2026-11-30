@@ -73,6 +73,12 @@ const LOCK_BLADE_M: f32 = 1.5;
 #[derive(Resource, Default)]
 pub(crate) struct TwoHanded(pub bool, pub Grip);
 
+/// The right hand's gun's barrel this frame, in the right aim's space (its
+/// muzzle, looking along it): with both hands on it, its way is theirs,
+/// not the right controller's, and the crosshair hangs along it.
+#[derive(Resource, Default)]
+pub(crate) struct GunLine(pub Option<Transform>);
+
 /// Where the held weapons are this frame, for the body's hands to hold
 /// them (`body`): each hand's weapon's hook (the node the game hangs it
 /// from, under the hand) and where that hook must be for the weapon to
@@ -104,6 +110,9 @@ pub(crate) struct Holding {
     /// A lightsaber staff with only its first blade lit: held further up
     /// toward that blade (`staff_single_slide`).
     pub single_staff: bool,
+    /// A melee weapon's blade (a sword's, a vibroblade's), not a
+    /// lightsaber's: its hilt faces as `melee_hilt_turn` turns it.
+    pub melee: bool,
 }
 
 /// How the left hand took the weapon: how far along it from the right
@@ -192,7 +201,7 @@ pub(super) fn hold(
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
     mut commands: Commands,
-    (time, mut places): (Res<Time>, ResMut<HeldPlaces>),
+    (time, mut places, mut gun_line): (Res<Time>, ResMut<HeldPlaces>, ResMut<GunLine>),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
     let (who, body, held_hands, doubles) = held
@@ -437,6 +446,7 @@ pub(super) fn hold(
             place,
             local: in_hand.local.compute_affine(),
             roll: roll.filter(|(_, way)| *way != Vec3::ZERO),
+            melee: in_hand.gun.is_none() && in_hand.blade_spec.is_none(),
             single_staff: in_hand.second_spec.is_some_and(|spec| {
                 drawn
                     .as_deref()
@@ -586,13 +596,17 @@ pub(super) fn hold(
             [None; 2]
         };
     }
-    let lasers: [Option<Transform>; 2] = std::array::from_fn(|n| {
-        let ((muzzle, barrel), _) = aimed[n].filter(|_| settings.aim_laser >= 0.5)?;
+    let lines: [Option<Transform>; 2] = std::array::from_fn(|n| {
+        let ((muzzle, barrel), _) = aimed[n]?;
         let into = world(aims[n]?, &transforms, &parents)?.inverse();
         let toward = into.transform_vector3(barrel).normalize_or_zero();
         let from = into.transform_point3(muzzle);
         Some(Transform::from_translation(from).looking_to(toward, Vec3::Y))
     });
+    if gun_line.0 != lines[0] {
+        gun_line.0 = lines[0];
+    }
+    let lasers = lines.map(|line| line.filter(|_| settings.aim_laser >= 0.5));
     if laser.aims != lasers {
         laser.aims = lasers;
     }
