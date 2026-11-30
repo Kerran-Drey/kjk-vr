@@ -65,9 +65,11 @@ pub struct VrSettings {
     pub world_scale: f32,
     pub gun_out: f32,
     pub arm_stretch: f32,
+    pub elbow_lag: f32,
+    pub arm_length: f32,
     pub left_grip_turn: f32,
     pub staff_single_slide: f32,
-    pub left_fist: f32,
+    pub staff_left_turn: f32,
     pub staff_grip_in: f32,
     pub melee_hilt_turn: f32,
     pub hilt_turn: f32,
@@ -162,9 +164,11 @@ impl Default for VrSettings {
             world_scale: 0.0,
             gun_out: 0.0,
             arm_stretch: 0.0,
+            elbow_lag: 0.0,
+            arm_length: 0.0,
             left_grip_turn: 0.0,
             staff_single_slide: 0.0,
-            left_fist: 0.0,
+            staff_left_turn: 0.0,
             staff_grip_in: 0.0,
             melee_hilt_turn: 0.0,
             hilt_turn: 0.0,
@@ -233,7 +237,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 92] = [
+const KEYS: [Key; 94] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -781,6 +785,20 @@ const KEYS: [Key; 92] = [
         field: |s| &mut s.arm_stretch,
     },
     Key {
+        name: "arm_length",
+        about: "Your arm's length from shoulder to wrist (metres): the body's arms are drawn that long, whatever the character's (a Wookiee's long arms bend hard and swing at the elbow otherwise); 0 keeps the character's own.",
+        default: 0.58,
+        range: (0.0, 1.5),
+        field: |s| &mut s.arm_length,
+    },
+    Key {
+        name: "elbow_lag",
+        about: "How slowly (seconds) the elbows follow where they are wanted: steadier arms, less flapping; 0 at once.",
+        default: 0.08,
+        range: (0.0, 1.0),
+        field: |s| &mut s.elbow_lag,
+    },
+    Key {
         name: "hilt_slide",
         about: "How much further down a blade's hilt (metres, toward its pommel) your hands hold it than the game's hands do.",
         default: 0.045,
@@ -823,11 +841,11 @@ const KEYS: [Key; 92] = [
         field: |s| &mut s.staff_grip_in,
     },
     Key {
-        name: "left_fist",
-        about: "Your left hand's fingers on a one-ended blade held in both hands: 0 as the flat game closes them (KOTOR's dual-wield left fist), 1 as round a staff (KOTOR's staff fist).",
-        default: 0.0,
-        range: (0.0, 1.0),
-        field: |s| &mut s.left_fist,
+        name: "staff_left_turn",
+        about: "With both hands on a lightsaber staff, your left hand turned this far (degrees) about the staff from how the right hand holds it: 180 takes it from above as the right hand does; 0 from below, as in the flat game.",
+        default: 180.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.staff_left_turn,
     },
     Key {
         name: "eye_offset",
@@ -882,7 +900,7 @@ const KEYS: [Key; 92] = [
 
 /// Keys of older builds, skipped without a word: `melee_turn` (its 180
 /// degrees now fixed), `terminal_scale` (now `terminal_width`).
-const RETIRED: [&str; 2] = ["melee_turn", "terminal_scale"];
+const RETIRED: [&str; 3] = ["melee_turn", "terminal_scale", "left_fist"];
 
 /// The file's first line: a file without it is from before the chapters,
 /// and is laid out again (its values kept, the old one kept beside it).
@@ -957,6 +975,8 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "shoulder_width",
             "arm_scale",
             "arm_stretch",
+            "arm_length",
+            "elbow_lag",
             "elbow_out",
             "elbow_follow",
             "forearm_twist",
@@ -981,7 +1001,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "staff_single_slide",
             "melee_hilt_turn",
             "staff_grip_in",
-            "left_fist",
+            "staff_left_turn",
         ],
     ),
     (

@@ -269,8 +269,11 @@ fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<Own
             held.two_handed_grip = [0, 1].map(|gun| view.cast.two_handed_grip(me, gun == 1));
             held.two_handed_measured = true;
             info!(
-                "vr: the flat two-handed grips measured (a blade's, a gun's): {:?}",
-                held.two_handed_grip
+                "vr: the flat two-handed grips measured (a blade's, a gun's): {:?}; \
+                 left fingers found (a blade's fist, a staff's): {}, {}",
+                held.two_handed_grip,
+                held.two_handed_fingers[0].len(),
+                held.two_handed_fingers[1].len()
             );
         }
     }

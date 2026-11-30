@@ -388,7 +388,7 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend): (Local<Changed>, Local<f32>),
+    (mut changed, mut blend, mut pulled): (Local<Changed>, Local<f32>, Local<[Option<Vec3>; 2]>),
 ) {
     changed.put_back(&mut transforms);
     let who = held.as_deref().and_then(|held| held.who);
@@ -657,6 +657,16 @@ pub(super) fn reach(
                     let turned = right_held
                         .map(|right| (right * both[0].offset.inverse() * arm.offset).normalize())
                         .unwrap_or(free);
+                    // On a staff turned `staff_left_turn` about it (180: from
+                    // above, as the right hand, not from below as in flat).
+                    let turned = match right_hilt.filter(|_| places.left_staff) {
+                        Some((_, way)) => {
+                            (Quat::from_axis_angle(way, settings.staff_left_turn.to_radians())
+                                * turned)
+                                .normalize()
+                        }
+                        None => turned,
+                    };
                     Some((on - turned * (size * Vec3::from(off.translation)), turned))
                 })
             });
@@ -667,11 +677,9 @@ pub(super) fn reach(
             (false, false) => Some(&arms.fingers),
             // On a gun, as the game holds the hand.
             (false, true) if !two_handed.1.blade => None,
-            // On a blade: the flat view's (`g4r1`'s on a one-ended blade,
-            // `g3r1`'s on a staff), or the staff's on any (`left_fist`).
-            (false, true) => {
-                Some(&arms.gripping[usize::from(places.left_staff || settings.left_fist >= 0.5)])
-            }
+            // On a blade, the flat view's (`g4r1`'s on a one-ended blade,
+            // `g3r1`'s on a staff).
+            (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
             _ => None,
         };
         if left && let Some(fingers) = fingers {
@@ -709,8 +717,20 @@ pub(super) fn reach(
             scale,
             twist: settings.forearm_twist,
             stretch: settings.arm_stretch,
+            // The player's arm in the world (drawn 1 / `world_scale` as
+            // large as it is).
+            length: (settings.arm_length > 0.0)
+                .then(|| settings.arm_length / settings.world_scale.max(0.1)),
+            steady: if settings.elbow_lag > 0.0 {
+                1.0 - (-time.delta_secs() / settings.elbow_lag).exp()
+            } else {
+                1.0
+            },
+            frame: (right, back),
         };
-        if reach_arm(&arm, &hold, (&mut transforms, &parents)).is_none() || before.len() != 3 {
+        if reach_arm(&arm, &hold, (&mut transforms, &parents), &mut pulled[side]).is_none()
+            || before.len() != 3
+        {
             continue;
         }
         // Part of the way, blending in or out.
@@ -781,6 +801,14 @@ struct Hold {
     twist: f32,
     /// How far the arm may stretch to reach (times its own length).
     stretch: f32,
+    /// How long the arm is drawn from shoulder to wrist (the world's
+    /// metres): the player's own (`arm_length`), or the character's (None).
+    length: Option<f32>,
+    /// How much of the way the elbow's pull goes to where it is wanted this
+    /// frame (1 at once; less, steadier: `elbow_lag`), and the body's right
+    /// and back it is kept against.
+    steady: f32,
+    frame: (Vec3, Vec3),
 }
 
 /// `arm` turned to `hold`.
@@ -788,6 +816,7 @@ fn reach_arm(
     arm: &Arm,
     hold: &Hold,
     (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>),
+    pulled: &mut Option<Vec3>,
 ) -> Option<()> {
     let at = |bone: Entity, transforms: &Query<&mut Transform>| world_of(bone, transforms, parents);
     let over_of = |bone: Entity, transforms: &Query<&mut Transform>| {
@@ -802,6 +831,20 @@ fn reach_arm(
     if !target.is_finite() {
         return None;
     }
+    // The arm as long as the player's (a Wookiee's drawn in, a short arm
+    // out): an arm much longer than the reach bends hard at the elbow, and
+    // the elbow swings with every small move of the hand.
+    let fit = hold.length.map_or(1.0, |length| {
+        (length / (upper + lower).max(1e-4)).clamp(0.5, 2.0)
+    });
+    if (fit - 1.0).abs() > 1e-3 {
+        for bone in [arm.forearm, arm.hand] {
+            if let Ok(mut local) = transforms.get_mut(bone) {
+                local.translation *= fit;
+            }
+        }
+    }
+    let (upper, lower) = (upper * fit, lower * fit);
     // Out of reach: the arm drawn out to it, as far as it may.
     let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
         .clamp(1.0, hold.stretch.max(1.0));
@@ -819,6 +862,17 @@ fn reach_arm(
     let follow = hold.follow.clamp(0.0, 1.0);
     let pole = hold.posed.normalize_or_zero() * (1.0 - follow)
         + (forearm_guess - shoulder).normalize_or_zero() * follow;
+    // Steadied: the pull kept against the body (its right, up and back),
+    // moving `steady` of the way to this frame's.
+    let (right, back) = hold.frame;
+    let up = back.cross(right);
+    let against = Vec3::new(pole.dot(right), pole.dot(up), pole.dot(back));
+    let against = match *pulled {
+        Some(was) if against.is_finite() => was.lerp(against, hold.steady.clamp(0.0, 1.0)),
+        _ => against,
+    };
+    *pulled = against.is_finite().then_some(against);
+    let pole = right * against.x + up * against.y + back * against.z;
     let (elbow, wrist) = solve(shoulder, upper, lower, target, pole)?;
     // Each bone turned so the next joint goes where it should, from where
     // the bones above now have it.
@@ -935,10 +989,62 @@ mod tests {
                         scale: 1.0,
                         twist: 0.0,
                         stretch: 1.6,
+                        length: None,
+                        steady: 1.0,
+                        frame: (Vec3::X, Vec3::Z),
                     };
-                    reach_arm(&arm, &hold, (&mut transforms, &parents)).unwrap();
+                    reach_arm(&arm, &hold, (&mut transforms, &parents), &mut None).unwrap();
                     let at = world_of(hand, &transforms, &parents).unwrap();
                     assert!(Vec3::from(at.translation).distance(wrist) < 2e-3, "{at:?}");
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn an_arm_drawn_to_the_players_length_still_reaches() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let torso = world.spawn(Transform::default()).id();
+        let bicep = world.spawn((Transform::default(), ChildOf(torso))).id();
+        // A Wookiee's arm, 0.9 m long.
+        let forearm = world
+            .spawn((Transform::from_xyz(0.0, 0.0, -0.5), ChildOf(bicep)))
+            .id();
+        let hand = world
+            .spawn((Transform::from_xyz(0.0, 0.0, -0.4), ChildOf(forearm)))
+            .id();
+        let arm = Arm {
+            bicep,
+            forearm,
+            hand,
+            hook: None,
+            offset: Quat::IDENTITY,
+        };
+        let wrist = Vec3::new(0.0, -0.2, -0.45);
+        world
+            .run_system_once(
+                move |mut transforms: Query<&mut Transform>, parents: Query<&ChildOf>| {
+                    let hold = Hold {
+                        wrist,
+                        turn: Quat::IDENTITY,
+                        hand: Quat::IDENTITY,
+                        posed: Vec3::NEG_Y,
+                        follow: 0.0,
+                        scale: 1.0,
+                        twist: 0.0,
+                        stretch: 1.6,
+                        length: Some(0.6),
+                        steady: 1.0,
+                        frame: (Vec3::X, Vec3::Z),
+                    };
+                    reach_arm(&arm, &hold, (&mut transforms, &parents), &mut None).unwrap();
+                    let at = |bone| {
+                        Vec3::from(world_of(bone, &transforms, &parents).unwrap().translation)
+                    };
+                    assert!(at(hand).distance(wrist) < 2e-3);
+                    let length = at(bicep).distance(at(forearm)) + at(forearm).distance(at(hand));
+                    assert!((length - 0.6).abs() < 2e-3, "{length}");
                 },
             )
             .unwrap();
@@ -1038,8 +1144,11 @@ mod tests {
                         scale: 1.0,
                         twist: 0.5,
                         stretch: 1.0,
+                        length: None,
+                        steady: 1.0,
+                        frame: (Vec3::X, Vec3::Z),
                     };
-                    reach_arm(&arm, &hold, (&mut transforms, &parents)).unwrap();
+                    reach_arm(&arm, &hold, (&mut transforms, &parents), &mut None).unwrap();
                     let hand_at = world_of(hand, &transforms, &parents).unwrap();
                     assert!(
                         Vec3::from(hand_at.translation).distance(wrist) < 1e-3,
