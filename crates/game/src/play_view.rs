@@ -230,8 +230,8 @@ pub struct OwnHeld {
     /// (`Cast::two_handed_fingers`), by its model's node index: on a
     /// one-ended blade, on a staff.
     pub two_handed_fingers: [Vec<(usize, Quat)>; 2],
-    /// Where its left hand stands against its right in JA's two-handed
-    /// stance (`Cast::two_handed_grip`): a one-ended blade's, a staff's.
+    /// Where its left hand stands against its right in the flat view's
+    /// two-handed stances (`Cast::two_handed_grip`): a blade's, a gun's.
     pub two_handed_grip: [Option<(Quat, Vec3)>; 2],
     /// Whether `two_handed_grip` was measured for this body (once: a stance
     /// baked and retargeted).
@@ -266,10 +266,10 @@ fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<Own
             }
         }
         if !held.two_handed_measured {
-            held.two_handed_grip = [0, 1].map(|staff| view.cast.two_handed_grip(me, staff == 1));
+            held.two_handed_grip = [0, 1].map(|gun| view.cast.two_handed_grip(me, gun == 1));
             held.two_handed_measured = true;
             info!(
-                "vr: the flat two-handed grips measured (a blade's, a staff's): {:?}",
+                "vr: the flat two-handed grips measured (a blade's, a gun's): {:?}",
                 held.two_handed_grip
             );
         }

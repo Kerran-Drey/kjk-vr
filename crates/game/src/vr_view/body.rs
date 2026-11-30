@@ -303,6 +303,9 @@ fn solve(shoulder: Vec3, upper: f32, lower: f32, target: Vec3, pole: Vec3) -> Op
     Some((shoulder + way * a + bend * h, shoulder + way * d))
 }
 
+/// The furthest a flat stance's left hand may stand from its right to hold
+/// by (metres): a hilt's or a gun's, not a staff's ends.
+const MAX_GRIP_M: f32 = 0.6;
 /// How long the arms take to go to the game's pose and back (seconds).
 const BLEND_S: f32 = 0.3;
 /// A push's throw keeps the body the game's this long (sim ms).
@@ -511,6 +514,7 @@ pub(super) fn reach(
         }
     }
     let mut right_held: Option<Quat> = None;
+    let mut right_holds = false;
     // The right hand's blade as it is placed: a point on its hilt's axis,
     // and its way.
     let mut right_hilt: Option<(Vec3, Vec3)> = None;
@@ -563,16 +567,30 @@ pub(super) fn reach(
                     .transform_vector3(way)
                     .normalize_or_zero()
             });
+            // A staff lit at one end held `staff_single_slide` further up,
+            // toward its lit blade.
+            let slide = settings.hilt_slide
+                - if held.single_staff {
+                    settings.staff_single_slide
+                } else {
+                    0.0
+                };
             let at = match held.roll {
-                Some((_, way)) => at - way * settings.hilt_slide,
+                Some((_, way)) => at - way * slide,
                 None => at,
             };
-            Some((at, turned, held.roll.is_some(), slid))
+            Some((
+                at,
+                turned,
+                held.roll.is_some(),
+                slid.map(|slid| (slid, slide)),
+            ))
         });
         if !left {
             right_held = holding
                 .filter(|(_, _, blade, _)| *blade)
                 .map(|(_, turned, _, _)| turned);
+            right_holds = holding.is_some();
         }
         // The left hand on the right's weapon. On a blade it takes the hilt
         // as the flat view's two-handed stance has it against the right
@@ -581,16 +599,20 @@ pub(super) fn reach(
         // body without the stance) its hook (its palm) where it took it, on
         // a blade turned as the right hand holds it, on a gun as the
         // controller is.
+        // The flat stance's grip: a blade's (not a staff's, whose hands
+        // stand a staff apart: there it takes the staff where it took it),
+        // a gun's. Only a grip within reach of a hand (an odd stance
+        // measured on an odd body, not).
         let stance = held
             .as_deref()
-            .filter(|_| two_handed.1.blade && right_held.is_some())
-            .and_then(|held| held.two_handed_grip[usize::from(places.left_staff)]);
+            .filter(|_| right_holds && !(two_handed.1.blade && places.left_staff))
+            .and_then(|held| held.two_handed_grip[usize::from(!two_handed.1.blade)])
+            .filter(|(_, place)| place.length() < MAX_GRIP_M);
         let as_flat = stance.and_then(|(turn, place)| {
             let right_at = world(both[0].hand, &transforms)?;
             let mut left_at = right_at * Affine3A::from_rotation_translation(turn, place);
-            // On a one-ended blade turned `left_grip_turn` counter-clockwise
-            // about the hilt (as you look along the blade from its pommel).
-            if !places.left_staff
+            // On a blade turned `left_grip_turn` about the hilt.
+            if two_handed.1.blade
                 && let Some((point, way)) = right_hilt
             {
                 left_at = Affine3A::from_translation(point)
@@ -630,8 +652,9 @@ pub(super) fn reach(
         // weapon closed round it as KOTOR's two-handed stance closes it;
         // holding its own weapon, as the game's grip closes it.
         let fingers = match (holding.is_some(), gripping.is_some()) {
-            (false, true) if as_flat.is_none() => None,
             (false, false) => Some(&arms.fingers),
+            // On a gun, as the game holds the hand.
+            (false, true) if !two_handed.1.blade => None,
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
             _ => None,
         };
@@ -686,16 +709,28 @@ pub(super) fn reach(
         // hangs it from the hook), whether or not the arm reached where the
         // controller held it: out of even a stretched reach, too near the
         // shoulder, or blending, it stays in the hand.
-        if let Some(held) = places.hooks[side].filter(|_| holding.is_some())
+        // (A gun stays where its aim and crosshair take it from.)
+        if let Some(held) =
+            places.hooks[side].filter(|held| holding.is_some() && held.roll.is_some())
             && parents.get(held.root).map(ChildOf::parent).ok() == Some(held.grip)
             && let Some((hand_at, off)) = hooked(held.hook, &transforms)
             && let Some(grip_at) = world(held.grip, &transforms)
             && let Ok(mut local) = transforms.get_mut(held.root)
         {
             let mut weapon = hand_at * off * held.local;
-            if let Some(Some(slid)) = holding.map(|(.., slid)| slid) {
+            if let Some(Some((slid, slide))) = holding.map(|(.., slid)| slid) {
                 let way = weapon.transform_vector3(slid).normalize_or_zero();
-                weapon = Affine3A::from_translation(way * settings.hilt_slide) * weapon;
+                // The hilt turned `hilt_turn` about its blade in the hand
+                // (the hand where it is), then slid up through it.
+                let point = Vec3::from(weapon.translation);
+                weapon = Affine3A::from_translation(point)
+                    * Affine3A::from_quat(Quat::from_axis_angle(
+                        way,
+                        settings.hilt_turn.to_radians(),
+                    ))
+                    * Affine3A::from_translation(-point)
+                    * weapon;
+                weapon = Affine3A::from_translation(way * slide) * weapon;
                 if !left {
                     right_hilt = Some((Vec3::from(weapon.translation), way));
                 }

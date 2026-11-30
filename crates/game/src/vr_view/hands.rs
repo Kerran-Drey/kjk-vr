@@ -101,6 +101,9 @@ pub(crate) struct Holding {
     pub place: Affine3A,
     pub local: Affine3A,
     pub roll: Option<(Vec3, Vec3)>,
+    /// A lightsaber staff with only its first blade lit: held further up
+    /// toward that blade (`staff_single_slide`).
+    pub single_staff: bool,
 }
 
 /// How the left hand took the weapon: how far along it from the right
@@ -434,6 +437,12 @@ pub(super) fn hold(
             place,
             local: in_hand.local.compute_affine(),
             roll: roll.filter(|(_, way)| *way != Vec3::ZERO),
+            single_staff: in_hand.second_spec.is_some_and(|spec| {
+                drawn
+                    .as_deref()
+                    .and_then(|drawn| drawn.0.get(spec).copied().flatten())
+                    .is_none()
+            }),
         });
         taken.weapons.insert(
             in_hand.root,

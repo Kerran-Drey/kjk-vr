@@ -3194,18 +3194,20 @@ impl Cast {
     }
 
     /// The VR fork's: where `id`'s left hand stands against its right in
-    /// JA's two-handed stance as the flat view plays it on its body (the
-    /// strong style's, `BOTH_SABERSLOW_STANCE`; a staff's, `staff`,
-    /// `BOTH_SABERSTAFF_STANCE`): the left hand bone in the right hand
-    /// bone's frame (model space, metres), from the stance's first frame
-    /// retargeted onto the body's model. None for a body not retargeted.
-    pub fn two_handed_grip(&self, id: SimId, staff: bool) -> Option<(Quat, Vec3)> {
+    /// a two-handed stance as the flat view plays it on its body (on a
+    /// blade the strong style's, `BOTH_SABERSLOW_STANCE`; on a gun, `gun`,
+    /// a two-handed gun's ready, `sim::motion::gun_ready`): the left hand
+    /// bone in the right hand bone's frame (model space, metres), from the
+    /// stance's first frame retargeted onto the body's model. None for a
+    /// body not retargeted. (A staff's stance puts the hands a staff's
+    /// length apart: not one to hold a hilt by.)
+    pub fn two_handed_grip(&self, id: SimId, gun: bool) -> Option<(Quat, Vec3)> {
         let member = self.members.get(&id)?.as_ref()?;
         let Look::Retargeted { rig: body, .. } = &member.body.look else {
             return None;
         };
-        let stance = if staff {
-            Anim::BOTH_SABERSTAFF_STANCE
+        let stance = if gun {
+            sim::motion::gun_ready(false)
         } else {
             Anim::BOTH_SABERSLOW_STANCE
         };

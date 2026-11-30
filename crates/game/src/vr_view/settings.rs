@@ -66,6 +66,8 @@ pub struct VrSettings {
     pub gun_out: f32,
     pub arm_stretch: f32,
     pub left_grip_turn: f32,
+    pub staff_single_slide: f32,
+    pub hilt_turn: f32,
     pub hilt_slide: f32,
     pub gun_down: f32,
     pub torso_twist: f32,
@@ -158,6 +160,8 @@ impl Default for VrSettings {
             gun_out: 0.0,
             arm_stretch: 0.0,
             left_grip_turn: 0.0,
+            staff_single_slide: 0.0,
+            hilt_turn: 0.0,
             hilt_slide: 0.0,
             gun_down: 0.0,
             torso_twist: 0.0,
@@ -223,7 +227,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 87] = [
+const KEYS: [Key; 89] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -779,10 +783,24 @@ const KEYS: [Key; 87] = [
     },
     Key {
         name: "left_grip_turn",
-        about: "Your left hand on a one-ended blade's hilt (both hands on it) turned this far (degrees) counter-clockwise about the hilt, as you look along the blade from its pommel; negative the other way.",
-        default: 20.0,
+        about: "Your left hand on a one-ended blade's hilt (both hands on it) turned this far (degrees) about the hilt from where the flat stance has it; negative turns it the way that sits better for most (about -20 to -55).",
+        default: -20.0,
         range: (-180.0, 180.0),
         field: |s| &mut s.left_grip_turn,
+    },
+    Key {
+        name: "hilt_turn",
+        about: "A blade's hilt turned this far (degrees) about its blade in your hand, the hand where it is: which way its hilt faces.",
+        default: 180.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.hilt_turn,
+    },
+    Key {
+        name: "staff_single_slide",
+        about: "A lightsaber staff with one blade lit is held this much further up (metres), toward the lit blade; with both lit, back at its middle.",
+        default: 0.25,
+        range: (-1.0, 1.0),
+        field: |s| &mut s.staff_single_slide,
     },
     Key {
         name: "eye_offset",
@@ -932,6 +950,8 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "two_hand_pivot",
             "hilt_slide",
             "left_grip_turn",
+            "hilt_turn",
+            "staff_single_slide",
         ],
     ),
     (

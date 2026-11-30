@@ -1329,11 +1329,14 @@ fn feed_panel(
     let dt = time.delta_secs();
     // The portraits show a while when another character is taken.
     let who = held.as_ref().and_then(|held| held.who);
-    // A weapon in hand (none holstered, or empty hands): the crosshair
-    // along the right hand shows.
-    let armed = held
-        .as_ref()
-        .is_some_and(|held| held.hands.iter().any(Option::is_some));
+    // A gun in hand: the crosshair along the right hand shows. Not for a
+    // blade, lit or not (a companion cannot holster one, its blade only
+    // off: the game's own crosshair shows then, which is not for it).
+    let armed = held.as_ref().is_some_and(|held| {
+        held.hands
+            .iter()
+            .any(|hand| hand.is_some_and(|in_hand| in_hand.gun.is_some()))
+    });
     if portraits.0 != who {
         *portraits = (who, settings.portraits_shown);
     }
