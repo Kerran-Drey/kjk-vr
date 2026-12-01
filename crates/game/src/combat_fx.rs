@@ -170,6 +170,10 @@ const UNARMED_ROW: &str = "Unarmed";
 /// How long a contact spark answers for the authority's hit it foretold
 /// (ms of the view's time): past a round trip and the interpolation delay.
 const CONTACT_MATCH_MS: f32 = 1000.0;
+/// A melee weapon (not a lightsaber) held through a body sounds its hit
+/// again only after this long (the view's ms): a blade drawn slowly
+/// through a foe in tracked hands touches it every frame.
+const MELEE_HIT_SOUND_GAP_MS: f32 = 400.0;
 /// How long a stopped own bolt is remembered (own ms): the host's copy of
 /// it, should one show after all, is not drawn.
 const KEEP_ENDED_MS: f64 = 1000.0;
@@ -336,6 +340,9 @@ struct Drawn {
     /// The contact sparks and own bolts' impacts shown, awaiting the hits
     /// they foretold: by whom, on whom, when (the view's ms).
     shown: Vec<(SimId, SimId, f32)>,
+    /// The last melee hit sounded by whom on whom, when (the view's ms).
+    /// (The own blades' foretold contacts, the authority's hits.)
+    hit_sounded: [Vec<(SimId, SimId, f32)>; 2],
     /// A joined player's own bolts (`shots`), the host's copies that took
     /// over from them, and those of own bolts that had stopped (not drawn).
     own_bolts: Vec<OwnBolt>,
@@ -511,6 +518,7 @@ fn spawn(
         blocked: Vec::new(),
         blocks_seen: [0; 2],
         shown: Vec::new(),
+        hit_sounded: [Vec::new(), Vec::new()],
         own_bolts: Vec::new(),
         handovers: BTreeMap::new(),
         hidden: BTreeSet::new(),
@@ -667,6 +675,7 @@ fn draw(
         asked.0.clear();
         added.0.clear();
         drawn.shown.clear();
+        drawn.hit_sounded = [Vec::new(), Vec::new()];
         drawn.own_bolts.clear();
         drawn.handovers.clear();
         drawn.hidden.clear();
@@ -1585,7 +1594,13 @@ fn hits(
             }
             let met = (snapshot, &objects, catalog);
             let round = round_hit(kotor, (attacker, entity), met, (at, ms), &mut rng);
-            cues.extend(round.or_else(|| hit_sound(kotor, struck_by, met, (at, ms), &mut rng)));
+            let due = match event.by {
+                Some(by) => sound_due(&mut drawn.hit_sounded[1], event.weapon, (by, entity.id), ms),
+                None => true,
+            };
+            if due {
+                cues.extend(round.or_else(|| hit_sound(kotor, struck_by, met, (at, ms), &mut rng)));
+            }
             sparked.push(spark(HIT_SPARKS, at));
             drawn.hits[1] += 1;
         }
@@ -1654,18 +1669,46 @@ fn sparks(
         if let Some(victim) = cast::entity(current, contact.victim) {
             let delivery = by.map(|by| cast::sheet(by, objects).main_weapon().delivery);
             let struck_by = (delivery, by, victim);
-            cues.extend(hit_sound(
-                kotor,
-                struck_by,
-                met,
-                (contact.point, now),
-                &mut rng,
-            ));
+            // A melee weapon's hit sounded again only after a gap.
+            if sound_due(
+                &mut drawn.hit_sounded[0],
+                delivery,
+                (contact.by, contact.victim),
+                now,
+            ) {
+                cues.extend(hit_sound(
+                    kotor,
+                    struck_by,
+                    met,
+                    (contact.point, now),
+                    &mut rng,
+                ));
+            }
         }
         drawn.shown.push((contact.by, contact.victim, now));
         drawn.contacts.shown += 1;
     }
     drawn.trim();
+}
+
+/// Whether a hit by `by` on `victim` at `now` sounds: a lightsaber's
+/// always; a melee weapon's (or any but a lightsaber) only
+/// `MELEE_HIT_SOUND_GAP_MS` after the last that sounded (kept in `sounded`).
+fn sound_due(
+    sounded: &mut Vec<(SimId, SimId, f32)>,
+    delivery: Option<Delivery>,
+    (by, victim): (SimId, SimId),
+    now: f32,
+) -> bool {
+    sounded.retain(|&(.., at)| now - at < MELEE_HIT_SOUND_GAP_MS && at <= now);
+    if matches!(delivery, Some(Delivery::Saber(_))) {
+        return true;
+    }
+    if sounded.iter().any(|&(b, v, _)| (b, v) == (by, victim)) {
+        return false;
+    }
+    sounded.push((by, victim, now));
+    true
 }
 
 /// A scene's melee blow's hit sound (one of the two fighting a round: its

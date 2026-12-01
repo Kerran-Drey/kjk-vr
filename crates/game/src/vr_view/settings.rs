@@ -70,8 +70,10 @@ pub struct VrSettings {
     pub arm_length: f32,
     pub left_grip_turn: f32,
     pub staff_single_slide: f32,
-    pub staff_left_turn: f32,
-    pub staff_left_flip: f32,
+    pub staff_left_roll: f32,
+    pub staff_left_tilt: f32,
+    pub staff_single_left_slide: f32,
+    pub staff_single_left_out: f32,
     pub staff_grip_in: f32,
     pub melee_hilt_turn: f32,
     pub hilt_turn: f32,
@@ -96,6 +98,8 @@ pub struct VrSettings {
     pub lock_delay: f32,
     pub eye_height: f32,
     pub lock_chance: f32,
+    pub lock_pose: f32,
+    pub blades_collide: f32,
     pub lock_pull: f32,
     pub terminal_width: f32,
     pub terminal_angle: f32,
@@ -171,8 +175,10 @@ impl Default for VrSettings {
             arm_length: 0.0,
             left_grip_turn: 0.0,
             staff_single_slide: 0.0,
-            staff_left_turn: 0.0,
-            staff_left_flip: 0.0,
+            staff_left_roll: 0.0,
+            staff_left_tilt: 0.0,
+            staff_single_left_slide: 0.0,
+            staff_single_left_out: 0.0,
             staff_grip_in: 0.0,
             melee_hilt_turn: 0.0,
             hilt_turn: 0.0,
@@ -197,6 +203,8 @@ impl Default for VrSettings {
             lock_delay: 0.0,
             eye_height: 0.0,
             lock_chance: 0.0,
+            lock_pose: 0.0,
+            blades_collide: 0.0,
             lock_pull: 0.0,
             terminal_width: 0.0,
             terminal_angle: 0.0,
@@ -241,7 +249,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 96] = [
+const KEYS: [Key; 100] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -593,8 +601,22 @@ const KEYS: [Key; 96] = [
         field: |s| &mut s.lock_chance,
     },
     Key {
+        name: "blades_collide",
+        about: "1: with a blade in each hand (lightsabers, swords, vibroblades, any two), the left hand's blade meets the right's and is turned off it rather than passing through; 0: they pass through each other.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.blades_collide,
+    },
+    Key {
+        name: "lock_pose",
+        about: "1: in a saber lock your blades (and the body's arms) go to the flat game's lock pose, meeting the foe's, until it ends; 0: they stay in your hands, drawn onto the foe's blade by lock_pull.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.lock_pose,
+    },
+    Key {
         name: "lock_pull",
-        about: "In a lock, how far (0 to 1) your blade is drawn onto the foe's from where your hand points (1 = held there wholly).",
+        about: "With lock_pose 0, in a lock, how far (0 to 1) your blade is drawn onto the foe's from where your hand points (1 = held there wholly).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.lock_pull,
@@ -728,7 +750,7 @@ const KEYS: [Key; 96] = [
     Key {
         name: "elbow_follow",
         about: "How much the body's elbows follow the controllers' angle (0 = they hang down and out by elbow_out; 1 = they go where the controller's angle puts the forearm, rising as you raise and turn a hand).",
-        default: 0.6,
+        default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.elbow_follow,
     },
@@ -852,18 +874,32 @@ const KEYS: [Key; 96] = [
         field: |s| &mut s.staff_grip_in,
     },
     Key {
-        name: "staff_left_turn",
-        about: "With both hands on a lightsaber staff, your left hand turned this far (degrees) about the staff from how the right hand holds it: 180 takes it from above as the right hand does; 0 from below, as in the flat game.",
-        default: 180.0,
+        name: "staff_left_roll",
+        about: "With both hands on a lightsaber staff your left hand mirrors the right hand's grip (from above, its thumb toward the middle); then it is turned this far about the staff (degrees, any angle).",
+        default: 0.0,
         range: (-180.0, 180.0),
-        field: |s| &mut s.staff_left_turn,
+        field: |s| &mut s.staff_left_roll,
     },
     Key {
-        name: "staff_left_flip",
-        about: "With both hands on a lightsaber staff, your left hand then turned this far (degrees) about the way its palm faces: 180 points its thumb toward the middle, mirroring the right hand; 0 points it outward.",
-        default: 180.0,
+        name: "staff_left_tilt",
+        about: "With both hands on a lightsaber staff, your left hand then turned this far (degrees, any angle) about the way its palm faces, tipping the thumb along the staff.",
+        default: 0.0,
         range: (-180.0, 180.0),
-        field: |s| &mut s.staff_left_flip,
+        field: |s| &mut s.staff_left_tilt,
+    },
+    Key {
+        name: "staff_single_left_slide",
+        about: "Both hands on a staff lit at one end only: your left hand this much further from the lit blade along the hilt (metres; negative nearer it).",
+        default: 0.05,
+        range: (-0.3, 0.3),
+        field: |s| &mut s.staff_single_left_slide,
+    },
+    Key {
+        name: "staff_single_left_out",
+        about: "Both hands on a staff lit at one end only: your left hand this much further out in front of you, off the hilt (metres; negative nearer you).",
+        default: 0.025,
+        range: (-0.2, 0.2),
+        field: |s| &mut s.staff_single_left_out,
     },
     Key {
         name: "eye_offset",
@@ -918,7 +954,13 @@ const KEYS: [Key; 96] = [
 
 /// Keys of older builds, skipped without a word: `melee_turn` (its 180
 /// degrees now fixed), `terminal_scale` (now `terminal_width`).
-const RETIRED: [&str; 3] = ["melee_turn", "terminal_scale", "left_fist"];
+const RETIRED: [&str; 5] = [
+    "melee_turn",
+    "terminal_scale",
+    "left_fist",
+    "staff_left_turn",
+    "staff_left_flip",
+];
 
 /// The file's first line: a file without it is from before the chapters,
 /// and is laid out again (its values kept, the old one kept beside it).
@@ -1020,8 +1062,10 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "staff_single_slide",
             "melee_hilt_turn",
             "staff_grip_in",
-            "staff_left_turn",
-            "staff_left_flip",
+            "staff_left_roll",
+            "staff_left_tilt",
+            "staff_single_left_slide",
+            "staff_single_left_out",
         ],
     ),
     (
@@ -1045,6 +1089,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "blade_stroke_gap",
             "blade_marks",
             "hit_rumble",
+            "blades_collide",
         ],
     ),
     (
@@ -1060,6 +1105,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         "Saber locks",
         &[
             "lock_chance",
+            "lock_pose",
             "lock_pull",
             "lock_push",
             "lock_foe_rate",

@@ -350,10 +350,12 @@ impl Changed {
 }
 
 /// Whether the game has the own body to itself now: knocked down, downed
-/// or dead, in a grapple's finisher, thrown by a push.
+/// or dead, in a grapple's finisher, thrown by a push; in a saber lock
+/// with `locked` (`lock_pose`).
 fn the_games(
     presented: Option<&crate::sim_host::PresentedSnapshot>,
     who: Option<sim::SimId>,
+    locked: bool,
 ) -> bool {
     let (Some(presented), Some(who)) = (presented, who) else {
         return false;
@@ -364,6 +366,7 @@ fn the_games(
     };
     fighter.life != sim::combat::fighter::Life::Alive
         || fighter.grapple.is_some()
+        || (locked && fighter.saber.lock.is_some())
         || fighter.saber.hand == sim::combat::saber::Hand::Knockdown
         || (fighter.blasted_ms > 0 && snapshot.time_ms < fighter.blasted_ms + THROWN_MS)
 }
@@ -397,7 +400,7 @@ pub(super) fn reach(
         *blend = 0.0;
         return;
     };
-    let wanted = if the_games(presented.as_deref(), who) {
+    let wanted = if the_games(presented.as_deref(), who, settings.lock_pose >= 0.5) {
         0.0
     } else {
         1.0
@@ -652,27 +655,42 @@ pub(super) fn reach(
                         }
                         None => on,
                     };
+                    // A staff lit at one end: the left hand
+                    // `staff_single_left_slide` further from its lit blade,
+                    // `staff_single_left_out` further from the body.
+                    let single = places.hooks[0].is_some_and(|held| held.single_staff);
+                    let on = match right_hilt.filter(|_| places.left_staff && single) {
+                        Some((_, way)) => {
+                            let forward = Vec3::new(-back.x, 0.0, -back.z).normalize_or_zero();
+                            on - way * settings.staff_single_left_slide
+                                + forward * settings.staff_single_left_out
+                        }
+                        None => on,
+                    };
                     let (hand_at, off) = hooked(hook, &transforms)?;
                     let (size, _, _) = hand_at.to_scale_rotation_translation();
                     let turned = right_held
                         .map(|right| (right * both[0].offset.inverse() * arm.offset).normalize())
                         .unwrap_or(free);
-                    // On a staff turned `staff_left_turn` about it (180: from
-                    // above, as the right hand, not from below as in flat).
-                    // Then turned `staff_left_flip` about the palm's facing
-                    // (across both the staff and the hand), the thumb toward
-                    // the middle at 180, mirroring the right hand.
-                    let turned = match right_hilt.filter(|_| places.left_staff) {
-                        Some((_, way)) => {
+                    // On a staff the right hand's grip mirrored across the
+                    // staff (from above as the right hand, the thumb toward
+                    // the middle), then turned `staff_left_roll` about the
+                    // staff and `staff_left_tilt` about the palm's facing
+                    // (across the staff and the hand), any angle.
+                    let turned = match right_hilt.filter(|_| places.left_staff).zip(right_held) {
+                        Some(((_, way), right)) => {
                             let turned =
-                                (Quat::from_axis_angle(way, settings.staff_left_turn.to_radians())
+                                mirrored_grip(right * both[0].offset.inverse(), way, arm.offset)
+                                    .unwrap_or(turned);
+                            let turned =
+                                (Quat::from_axis_angle(way, settings.staff_left_roll.to_radians())
                                     * turned)
                                     .normalize();
                             let hand = -(turned * Vec3::from(off.translation));
                             match way.cross(hand).try_normalize() {
                                 Some(palm) => (Quat::from_axis_angle(
                                     palm,
-                                    settings.staff_left_flip.to_radians(),
+                                    settings.staff_left_tilt.to_radians(),
                                 ) * turned)
                                     .normalize(),
                                 None => turned,
@@ -939,6 +957,18 @@ fn reach_arm(
     Some(())
 }
 
+/// The left hand bone's turn holding as the right controller's `right`
+/// does, mirrored across the plane square to `way`: the left controller's
+/// frame is the right's mirrored, its own x (across the palm) flipped too,
+/// then the left bone's `offset` from it.
+fn mirrored_grip(right: Quat, way: Vec3, offset: Quat) -> Option<Quat> {
+    let way = way.try_normalize()?;
+    let across = Mat3::IDENTITY - Mat3::from_cols(way * way.x, way * way.y, way * way.z) * 2.0;
+    let own = Mat3::from_diagonal(Vec3::new(-1.0, 1.0, 1.0));
+    let left = Quat::from_mat3(&(across * Mat3::from_quat(right) * own)).normalize();
+    left.is_finite().then(|| (left * offset).normalize())
+}
+
 /// 0 below `from`, 1 above `to`, eased between.
 fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
@@ -1082,6 +1112,21 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn a_mirrored_grip_is_the_right_hands_reflected() {
+        // A right controller turned a quarter about up; mirrored across the
+        // plane square to x, its forward (-z) keeps, its sideways turn
+        // reverses, and the result is a true turn.
+        let right = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(0.3);
+        let left = mirrored_grip(right, Vec3::X, Quat::IDENTITY).unwrap();
+        let mirror = |v: Vec3| Vec3::new(-v.x, v.y, v.z);
+        // Its y and z axes are the right's mirrored; its x the mirror's
+        // flipped (a left hand's x points the other way across its palm).
+        assert!((left * Vec3::Y - mirror(right * Vec3::Y)).length() < 1e-5);
+        assert!((left * Vec3::Z - mirror(right * Vec3::Z)).length() < 1e-5);
+        assert!((left * Vec3::X + mirror(right * Vec3::X)).length() < 1e-5);
     }
 
     #[test]

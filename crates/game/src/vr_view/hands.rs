@@ -129,6 +129,9 @@ pub(crate) struct Grip {
 pub(super) struct Taken {
     body: Option<(Entity, Option<sim::SimId>)>,
     weapons: HashMap<Entity, Held>,
+    /// The way the left hand's blade was pushed off the right's while they
+    /// touch (`blades_collide`): it stays on the side it met it from.
+    parted: Option<Vec3>,
 }
 
 /// A weapon hung from a controller's grip pose (`grip`): the hand node it
@@ -278,6 +281,10 @@ pub(super) fn hold(
     // Each hand's blades in the world (start, way): its first, and a
     // staff's other end (the 1:1 blades, `sim::Command::blades`).
     let mut held_blades: [[Option<(Vec3, Vec3)>; 2]; 2] = [[None; 2]; 2];
+    // The right hand's blades as placed (start, end): the left hand's meet
+    // them (`blades_collide`).
+    let mut right_segments: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut touching = false;
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
         let (Some(grip), Some(grip_at)) = (grips[n], hand.grip) else {
@@ -326,6 +333,38 @@ pub(super) fn hold(
             blade: measured.0.get(&in_hand.root).copied().or(in_hand.blade),
             ..*in_hand
         };
+        // In a lock (`lock_pose`) a blade goes back to the body's hand,
+        // the arms to the game's pose (`body`): the two blades meet as the
+        // flat game's lock has them. The game still has them as drawn.
+        // (Only with the own body shown, its arms found: else the blade
+        // would go with the hidden body.)
+        if lock_at.is_some()
+            && in_hand.gun.is_none()
+            && settings.lock_pose >= 0.5
+            && arms.shown
+            && arms.arms.is_some()
+        {
+            let to_bevy = crate::scene::game_to_bevy();
+            let drawn_blade = |spec: Option<usize>| {
+                let [from, tip] = (*drawn.as_deref()?.0.get(spec?)?)?;
+                let (from, tip) = (to_bevy * from, to_bevy * tip);
+                (from.distance(tip) >= MEASURE_FROM_M)
+                    .then(|| (from, (tip - from).normalize_or_zero()))
+            };
+            let hilt = || {
+                let hilt = globals.get(in_hand.root).ok()?.affine();
+                let start = holding.blade.map_or(Vec3::ZERO, |(from, _)| from);
+                let way = hilt
+                    .transform_vector3(blade_way(&holding))
+                    .normalize_or_zero();
+                Some((hilt.transform_point3(start), way))
+            };
+            held_blades[n] = [
+                drawn_blade(in_hand.blade_spec).or_else(hilt),
+                drawn_blade(in_hand.second_spec),
+            ];
+            continue;
+        }
         let side = if n == 0 { 1.0 } else { -1.0 };
         let Some(mut place) = place_in_hand(&holding, hand, &settings, scale, side) else {
             continue;
@@ -432,6 +471,28 @@ pub(super) fn hold(
                     Some(place.transform_point3(one_handed.inverse().transform_point3(took)));
             }
         }
+        // Two blades of the own (one in each hand): the left's turned about
+        // its hand off the right's rather than through it.
+        if in_hand.gun.is_none() {
+            let drawn = drawn.as_deref();
+            if n == 1
+                && settings.blades_collide >= 0.5
+                && !right_segments.is_empty()
+                && let Some((parted, way)) = parted(
+                    place,
+                    grip_at.translation.into(),
+                    (&blade_segments(&holding, place, drawn), &right_segments),
+                    taken.parted,
+                )
+            {
+                place = parted;
+                taken.parted = Some(way);
+                touching = true;
+            }
+            if n == 0 {
+                right_segments = blade_segments(&holding, place, drawn);
+            }
+        }
         // How it is held, for the body's hand.
         let roll = in_hand.gun.is_none().then(|| {
             let way = place
@@ -507,6 +568,9 @@ pub(super) fn hold(
             let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
             (muzzle, barrel)
         });
+    }
+    if !touching {
+        taken.parted = None;
     }
     let let_go: Vec<Entity> = (taken.weapons.keys())
         .filter(|weapon| !kept.contains(weapon))
@@ -777,6 +841,144 @@ fn place_in_hand(
 }
 
 /// How far `point` is from the line from `from` to `to`.
+/// How near two of the own blades come before they touch (metres, their
+/// middles': a lightsaber's glow, a sword's flat).
+const BLADES_TOUCH_M: f32 = 0.045;
+/// A melee weapon's blade's length from its grip (metres; its model's own
+/// length is not known).
+const MELEE_BLADE_M: f32 = 0.75;
+/// The most a blade is turned off another in a frame (radians).
+const MOST_PARTED: f32 = 0.6;
+
+/// A held weapon's blades placed at `place` (start, end; Bevy's space): a
+/// lit lightsaber's first as long as it was drawn, a staff's second as it
+/// was drawn, a melee weapon's from its grip `MELEE_BLADE_M` along its
+/// longest way. An unlit lightsaber has none.
+fn blade_segments(
+    holding: &InHand,
+    place: Affine3A,
+    drawn: Option<&crate::scene::DrawnBlades>,
+) -> Vec<(Vec3, Vec3)> {
+    let to_bevy = crate::scene::game_to_bevy();
+    let drawn_of = |spec: Option<usize>| {
+        let [from, tip] = (*drawn?.0.get(spec?)?)?;
+        Some((to_bevy * from, to_bevy * tip))
+    };
+    let way = place
+        .transform_vector3(blade_way(holding))
+        .normalize_or_zero();
+    let mut segments = Vec::new();
+    match holding.blade_spec {
+        Some(spec) => {
+            if let Some((from, tip)) = drawn_of(Some(spec)) {
+                let start = place.transform_point3(holding.blade.map_or(Vec3::ZERO, |(at, _)| at));
+                segments.push((start, start + way * from.distance(tip)));
+            }
+        }
+        None => {
+            let start = Vec3::from(place.translation);
+            segments.push((start, start + way * MELEE_BLADE_M));
+        }
+    }
+    segments.extend(drawn_of(holding.second_spec));
+    segments.retain(|(a, b)| a.distance(*b) > 0.05 && a.is_finite() && b.is_finite());
+    segments
+}
+
+/// The left weapon at `place`, held at `pivot`, turned about it so its
+/// blades (`ours`) stand `BLADES_TOUCH_M` off the right's (`theirs`): and
+/// the way they were pushed apart. Once touching, a blade keeps to the side
+/// it met the other from (`was`), not passing through. None when apart.
+fn parted(
+    place: Affine3A,
+    pivot: Vec3,
+    (ours, theirs): (&[(Vec3, Vec3)], &[(Vec3, Vec3)]),
+    was: Option<Vec3>,
+) -> Option<(Affine3A, Vec3)> {
+    // How far the weapon is turned so far (from `place`).
+    let mut turn = Affine3A::IDENTITY;
+    let mut pushed = None;
+    for _ in 0..3 {
+        let mut moved = false;
+        for &(a0, a1) in ours {
+            for &(b0, b1) in theirs {
+                let (a0, a1) = (turn.transform_point3(a0), turn.transform_point3(a1));
+                let (p, q) = closest_between((a0, a1), (b0, b1));
+                let apart = p - q;
+                let distance = apart.length();
+                let mut way = apart
+                    .try_normalize()
+                    .unwrap_or_else(|| (a1 - a0).cross(b1 - b0).try_normalize().unwrap_or(Vec3::Y));
+                // Met from one side: kept on it.
+                let mut short = BLADES_TOUCH_M - distance;
+                if let Some(was) = was.or(pushed)
+                    && way.dot(was) < 0.0
+                {
+                    way = -way;
+                    short = BLADES_TOUCH_M + distance;
+                }
+                if short <= 0.0 {
+                    continue;
+                }
+                let arm = p - pivot;
+                let reach = arm.length();
+                let Some(axis) = arm.cross(way).try_normalize() else {
+                    continue;
+                };
+                if reach < 0.05 {
+                    continue;
+                }
+                let angle = (short / reach).min(MOST_PARTED);
+                turn = Affine3A::from_translation(pivot)
+                    * Affine3A::from_quat(Quat::from_axis_angle(axis, angle))
+                    * Affine3A::from_translation(-pivot)
+                    * turn;
+                pushed = Some(way);
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    pushed.map(|way| (turn * place, way))
+}
+
+/// The nearest points of two segments (on the first, on the second).
+fn closest_between((a0, a1): (Vec3, Vec3), (b0, b1): (Vec3, Vec3)) -> (Vec3, Vec3) {
+    let (d1, d2, r) = (a1 - a0, b1 - b0, a0 - b0);
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let eps = 1e-9;
+    let (s, t) = if a <= eps && e <= eps {
+        (0.0, 0.0)
+    } else if a <= eps {
+        (0.0, (f / e).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(r);
+        if e <= eps {
+            ((-c / a).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = d1.dot(d2);
+            let denom = a * e - b * b;
+            let mut s = if denom > eps {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    (a0 + d1 * s, b0 + d2 * t)
+}
+
 fn from_line(point: Vec3, from: Vec3, to: Vec3) -> f32 {
     let along = to - from;
     let t = ((point - from).dot(along) / along.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
@@ -892,6 +1094,37 @@ pub(super) fn hand_aim(at: Vec3, toward: Vec3, crosshair: [f32; 3]) -> sim::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossing_blades_part() {
+        // The right's blade along x through the origin; the left's held at
+        // (0, -0.5, 0.3) pointing up through it.
+        let theirs = [(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0))];
+        let pivot = Vec3::new(0.0, -0.5, 0.01);
+        let ours = [(pivot, pivot + Vec3::Y * 1.0)];
+        let (place, way) = parted(Affine3A::IDENTITY, pivot, (&ours, &theirs), None).unwrap();
+        let (a0, a1) = (
+            place.transform_point3(ours[0].0),
+            place.transform_point3(ours[0].1),
+        );
+        let (p, q) = closest_between((a0, a1), theirs[0]);
+        assert!(p.distance(q) >= BLADES_TOUCH_M - 1e-3, "{}", p.distance(q));
+        // Pushed toward the side it stood on (+z), and its hand still there.
+        assert!(way.z > 0.9, "{way:?}");
+        assert!(place.transform_point3(pivot).distance(pivot) < 1e-5);
+        // Apart, nothing.
+        let far = [(Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.0, 1.0, 0.5))];
+        assert!(parted(Affine3A::IDENTITY, far[0].0, (&far, &theirs), None).is_none());
+        // Pushed through from the other side, it stays where it met.
+        let (_, kept) = parted(
+            Affine3A::IDENTITY,
+            pivot,
+            (&ours, &theirs),
+            Some(Vec3::NEG_Z),
+        )
+        .unwrap();
+        assert!(kept.z < -0.9, "{kept:?}");
+    }
 
     #[test]
     fn a_held_hilt_ignores_the_left_hand_sliding_along_it() {
