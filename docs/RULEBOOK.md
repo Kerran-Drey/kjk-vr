@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `63977183688c5334`.
+Edition `2114f58c822256f4`.
 
 ## Contents
 
@@ -66,6 +66,17 @@ Edition `63977183688c5334`.
   - [Unarmed Specialist](#feats-unarmed-specialist)
   - [Evasion](#feats-evasion)
   - [Class Skill Feats](#feats-class-skill)
+  - [Ignore Pain and Inner Strength](#feats-damage-reduction)
+  - [Increase Combat and Melee Damage](#feats-increase-damage)
+  - [Superior Weapon Focus Lightsaber](#feats-superior-focus)
+  - [Deflect](#feats-deflect)
+  - [Echani Strike](#feats-echani-strike)
+  - [Repulsor Strike](#feats-repulsor-strike)
+  - [Assassin Protocols](#feats-assassin-protocols)
+  - [Shield Breaker](#feats-shield-breaker)
+  - [Force Immunities and Mandalorian Courage](#feats-immunities)
+  - [Class Defense Feats](#feats-class-defence)
+  - [Armor, Implants, and Droid Upgrades](#feats-equipment-proficiency)
 - [Items](#items)
   - [Using Items in Combat](#items-using)
   - [Medpacs](#items-medpacs)
@@ -163,6 +174,7 @@ Edition `63977183688c5334`.
   - [Haste](#force-effects-haste)
   - [Knockdown](#force-effects-knockdown)
   - [Damage Shield](#force-effects-damage-shield)
+  - [Force Jump Effect](#force-effects-force-jump)
 - [Lightsaber Forms and Force Forms](#forms)
   - [Shii-Cho (Form I)](#forms-shii-cho)
   - [Makashi (Form II)](#forms-makashi)
@@ -242,6 +254,7 @@ Edition `63977183688c5334`.
   - [Triggers](#world-triggers)
   - [Area Map](#world-map)
   - [Combat Arena](#world-arena)
+  - [Console Limits](#world-console)
   - [Force Point Cost](#world-force-costs)
   - [Sniper Bonus](#world-shots)
   - [Healing Over Time](#world-healing)
@@ -376,9 +389,8 @@ Y. A slot contains a Force power, a feat attack, mines, stealth mode, or one
 kind of item: medpacs, stims, energy shields or grenades. Hold [Power wheel]
 to open the power wheel. The wheel lists what the character can use that is
 not on the bar and that the player has not hidden. An item kind on the bar
-stays on the wheel while the character carries two or more different items
-of that kind. The player points at an entry and lets go of [Power wheel] to
-use it. The Action bar button on the
+stays on the wheel while the character carries any item of that kind. The
+player points at an entry and lets go of [Power wheel] to use it. The Action bar button on the
 Abilities page opens the action bar setup screen. On that screen the player
 puts Force powers, feat attacks, items, mines and stealth mode on the bar.
 [Stealth mode] acts at once.
@@ -658,7 +670,7 @@ the item kinds, and the last group of mines, stealth mode and feat attacks.
 
 The wheel leaves out the powers the player hid and what is on the bar. An
 item kind on the bar is the one exception. It stays on the wheel while the
-character carries two or more different items of that kind. Mines show only
+character carries any item of that kind. Mines show only
 while the party carries a mine and the character has at least 1 rank in
 Demolitions. A lower version of a power the character knows, such as Shock
 for a character who knows Force Lightning, is hidden until the player shows
@@ -796,7 +808,7 @@ no key is held then, the key held when [Alt attack] was pressed picks it.
 When no key is held at either moment, the first finisher plays. No key or
 [Forward] punches the enemy and knocks it down. [Strafe left] or
 [Strafe right] catches its kick by the foot, swings it over and slams it to
-the ground. The slam always kills it. [Backward] chokes it and throws it to
+the ground, knocking it down. [Backward] chokes it and throws it to
 the ground. Each blow of a finisher deals the damage of
 a whole round of punches, and it always hits. An enemy that a blow would
 kill dies when the finisher lets it go. After [Backward], such an enemy
@@ -2270,8 +2282,10 @@ Grants +1 to +8 to hit with ranged weapons (Targeting I–VIII).
 ### <a id="feats-finesse"></a>Finesse
 
 Uses your Dexterity modifier instead of Strength to hit if it is higher
-(Strength still sets damage). Finesse: Lightsabers applies to lightsabers;
-Finesse: Melee Weapons applies to all other melee weapons (not unarmed).
+(Strength still sets damage). In KOTOR 1, lightsabers always do this
+without a feat; in KOTOR 2, Finesse: Lightsabers applies to lightsabers.
+In both games, Finesse: Melee Weapons applies to all other melee weapons
+(not unarmed).
 
 ### <a id="feats-precise-shot"></a>Precise Shot
 
@@ -2386,6 +2400,213 @@ cap.
 
 In KOTOR 1, a class can only pick a Class Skill feat for a skill that is
 not already a class skill.
+
+### <a id="feats-damage-reduction"></a>Ignore Pain and Inner Strength
+
+Reduces all weapon, grenade, Force power, and script damage suffered by
+5% (rank I),
+10% (rank II), or
+15% (rank III). Only your highest rank
+across both lines applies.
+
+<a id="feats-damage-reduction-percent"></a>**Prestige Damage Reduction** = **5% / 10% / 15%** (`5 / 10 / 15%`) · `feats.damage_reduction.percent`
+
+Rank I **5%** · Rank II **10%** · Rank III **15%**
+
+Reduces damage suffered by 5% (rank I), 10% (rank II), or 15% (rank III).
+
+<sub>Source: KOTOR 2's feat descriptions (Ignore Pain I to III and Inner Strength I to III). Code: `sim::combat::passive::damage_reduction_percent`.</sub>
+
+### <a id="feats-increase-damage"></a>Increase Combat and Melee Damage
+
+Increase Combat Damage adds +2 /
++4 /
++6 damage to every successful weapon
+attack (ranks I–III). Increase Melee Damage adds
++2 / +4
+/ +6 damage to melee, lightsaber, stun
+baton, and unarmed attacks (ranks I–III).
+
+<a id="feats-increase-damage-combat"></a>**Increase Combat Damage Bonus** = **2 points / 4 points / 6 points** (`2 / 4 / 6 points`) · `feats.increase_damage.combat`
+
+I **2 points** · II **4 points** · III **6 points**
+
+Adds +2 (I), +4 (II), or +6 (III) damage to all weapon attacks.
+
+<sub>Source: KOTOR 2's feat descriptions (Increase Combat Damage I to III). Code: `sim::combat::passive::increase_damage`.</sub>
+
+<a id="feats-increase-damage-melee"></a>**Increase Melee Damage Bonus** = **2 points / 4 points / 6 points** (`2 / 4 / 6 points`) · `feats.increase_damage.melee`
+
+I **2 points** · II **4 points** · III **6 points**
+
+Adds +2 (I), +4 (II), or +6 (III) damage to melee, lightsaber, stun baton, and unarmed attacks.
+
+<sub>Source: KOTOR 2's feat descriptions (Increase Melee Damage I to III). Code: `sim::combat::passive::increase_damage`.</sub>
+
+### <a id="feats-superior-focus"></a>Superior Weapon Focus Lightsaber
+
+Grants +1 (rank I),
++2 (rank II), or
++3 (rank III) to hit with lightsabers,
+stacking with Weapon Focus.
+
+<a id="feats-superior-focus-attack"></a>**Superior Weapon Focus Attack Bonus** = **1 points / 2 points / 3 points** (`1 / 2 / 3 points`) · `feats.superior_focus.attack`
+
+I **1 points** · II **2 points** · III **3 points**
+
+Adds +1 (I), +2 (II), or +3 (III) to hit with lightsabers.
+
+<sub>Source: KOTOR 2's feat descriptions (Superior Weapon Focus Lightsaber I to III). Code: `sim::combat::passive::superior_weapon_focus`.</sub>
+
+### <a id="feats-deflect"></a>Deflect
+
+Adds +1 to blaster bolt deflection when wielding a
+lit lightsaber, plus +1 more for every 2 Jedi
+Weapon Master levels after the first.
+
+<a id="feats-deflect-base"></a>**Deflect Base Bonus** = **1 points** · `feats.deflect.base`
+
+Starts at +1 deflection bonus at Jedi Weapon Master level 1.
+
+<sub>Source: KOTOR 2's feat description (Deflect). Code: `sim::combat::passive::deflect_bonus`.</sub>
+
+<a id="feats-deflect-levels-per-step"></a>**Deflect Levels per Step** = **2 levels** · `feats.deflect.levels_per_step`
+
+Adds +1 more deflection bonus for every 2 Jedi Weapon Master levels after the first.
+
+<sub>Source: KOTOR 2's feat description (Deflect). Code: `sim::combat::passive::deflect_bonus`.</sub>
+
+### <a id="feats-echani-strike"></a>Echani Strike
+
+Adds 1d4 to
+3d4 damage to
+unarmed attacks (stacking with Unarmed Specialist), with a
+10% to 20% chance
+(scaled by attack rate) to knock the target down unless it makes a Fortitude
+save against DC 15 plus the attacker's level.
+
+<a id="feats-echani-strike-dice"></a>**Echani Strike Dice** = **1 dice / 2 dice / 3 dice** (`1 / 2 / 3 dice`) · `feats.echani_strike.dice`
+
+Echani Strike I **1 dice** · Echani Strike II **2 dice** · Echani Strike III **3 dice**
+
+Adds 1 / 2 / 3 extra damage dice to unarmed attacks.
+
+<sub>Source: KOTOR 2's feat descriptions ("1-4", "2-8", "3-12"). Code: `sim::combat::damage::weapon_roll`.</sub>
+
+<a id="feats-echani-strike-die"></a>**Echani Strike Die** = **4** · `feats.echani_strike.die`
+
+Each Echani Strike die rolls 1 to 4.
+
+<sub>Source: KOTOR 2's feat descriptions ("1-4"). Code: `sim::combat::damage::weapon_roll`.</sub>
+
+<a id="feats-echani-strike-chance"></a>**Echani Strike Knockdown Chance** = **10% / 15% / 20%** (`10 / 15 / 20%`) · `feats.echani_strike.chance`
+
+Echani Strike I **10%** · Echani Strike II **15%** · Echani Strike III **20%**
+
+On an unarmed hit, rolls 10% / 15% / 20% scaled by the hit's share of a round to attempt knockdown.
+
+<sub>Source: KOTOR 2's feat descriptions ("10% chance", "15% chance", "20% chance"). Code: `sim::combat::gear::feat_on_hits`.</sub>
+
+<a id="feats-echani-strike-dc-base"></a>**Echani Strike Save Base DC** = **15 points** · `feats.echani_strike.dc_base`
+
+Knockdown Fortitude save DC is 15 plus the attacker's level.
+
+<sub>Source: KOTOR 2's feat descriptions ("DC 15 + character level"). Code: `sim::combat::gear::feat_on_hits`.</sub>
+
+### <a id="feats-repulsor-strike"></a>Repulsor Strike
+
+Adds 1d6 to
+3d6
+electrical damage to unarmed attacks, with a 10%
+to 20% chance (scaled by attack rate) to slow
+the target for 2 rounds unless it makes a Fortitude save
+against DC 15 plus the attacker's level.
+
+<a id="feats-repulsor-strike-dice"></a>**Repulsor Strike Dice** = **1 dice / 2 dice / 3 dice** (`1 / 2 / 3 dice`) · `feats.repulsor_strike.dice`
+
+Repulsor Strike **1 dice** · Electrical Strike **2 dice** · Gravitonic Strike **3 dice**
+
+Adds 1 / 2 / 3 electrical damage dice to unarmed attacks.
+
+<sub>Source: KOTOR 2's feat descriptions ("1-6", "2-12", "3-18" electrical damage). Code: `sim::combat::damage::weapon_damage`.</sub>
+
+<a id="feats-repulsor-strike-die"></a>**Repulsor Strike Die** = **6** · `feats.repulsor_strike.die`
+
+Each Repulsor Strike die rolls 1 to 6.
+
+<sub>Source: KOTOR 2's feat descriptions ("1-6"). Code: `sim::combat::damage::weapon_damage`.</sub>
+
+<a id="feats-repulsor-strike-chance"></a>**Repulsor Strike Slow Chance** = **10% / 15% / 20%** (`10 / 15 / 20%`) · `feats.repulsor_strike.chance`
+
+Repulsor Strike **10%** · Electrical Strike **15%** · Gravitonic Strike **20%**
+
+On an unarmed hit, rolls 10% / 15% / 20% scaled by the hit's share of a round to attempt Slow.
+
+<sub>Source: KOTOR 2's feat descriptions ("10% chance", "15% chance", "20% chance"). Code: `sim::combat::gear::feat_on_hits`.</sub>
+
+<a id="feats-repulsor-strike-dc-base"></a>**Repulsor Strike Save Base DC** = **15 points** · `feats.repulsor_strike.dc_base`
+
+Slow Fortitude save DC is 15 plus the attacker's level.
+
+<sub>Source: KOTOR 2's feat descriptions ("DC 15 + character level"). Code: `sim::combat::gear::feat_on_hits`.</sub>
+
+<a id="feats-repulsor-strike-rounds"></a>**Repulsor Strike Slow Duration** = **2 rounds** · `feats.repulsor_strike.rounds`
+
+Target is slowed for 2 rounds (3 seconds per round) on a failed Fortitude save.
+
+<sub>Source: KOTOR 2's feat descriptions ("for 2 rounds"). Code: `sim::combat::gear::feat_on_hits`.</sub>
+
+### <a id="feats-assassin-protocols"></a>Assassin Protocols
+
+On a critical hit with any weapon, has a 20%
+chance (scaled by attack rate) to remove a fraction of the target's remaining
+vitality unless it makes a Fortitude save against DC
+10 plus the attacker's level.
+
+<a id="feats-assassin-protocols-chance"></a>**Assassin Protocols Trigger Chance** = **20%** · `feats.assassin_protocols.chance`
+
+On a critical hit that leaves the target alive, rolls 20% scaled by the hit's share of a round.
+
+<sub>Source: KOTOR 2's feat descriptions ("20% chance"). Code: `sim::combat::gear::assassin_protocol_loss`.</sub>
+
+<a id="feats-assassin-protocols-dc-base"></a>**Assassin Protocols Save Base DC** = **10 points** · `feats.assassin_protocols.dc_base`
+
+Fortitude save DC is 10 plus the attacker's level.
+
+<sub>Source: KOTOR 2's feat descriptions ("DC 10 + character level"). Code: `sim::combat::gear::assassin_protocol_loss`.</sub>
+
+<a id="feats-assassin-protocols-divisor"></a>**Assassin Protocols Vitality Divisor** = **4 / 3 / 2** · `feats.assassin_protocols.divisor`
+
+Assassin Protocol I **4** · Assassin Protocol II **3** · Assassin Protocol III **2**
+
+Target loses remaining vitality divided by 4 / 3 / 2 on a failed save.
+
+<sub>Source: KOTOR 2's feat descriptions ("1/4", "1/3", "1/2" of target's remaining vitality). Code: `sim::combat::gear::assassin_protocol_loss`.</sub>
+
+### <a id="feats-shield-breaker"></a>Shield Breaker
+
+Once chosen from the power wheel, the action bar or by the combat AI, the
+attacker's next melee or unarmed strike collapses the target's active energy
+shield.
+
+### <a id="feats-immunities"></a>Force Immunities and Mandalorian Courage
+
+The Force Immunity feats protect against fear, stun, and paralysis from Force
+powers and item on-hit effects. Mandalorian Courage grants immunity to
+frightened and horrified fear states.
+
+### <a id="feats-class-defence"></a>Class Defense Feats
+
+Scoundrel's Luck, Jedi Sense, and the droid Logic Upgrades apply the
+character's class Defense bonus from `classes.2da` alongside Dexterity,
+armor, natural, and Dueling bonuses.
+
+### <a id="feats-equipment-proficiency"></a>Armor, Implants, and Droid Upgrades
+
+Armor Proficiency, Implant Level, Droid Upgrade, Blaster Integration, and
+Wrist Mounted Rockets feats satisfy item prerequisite checks when equipping
+gear. In KOTOR 2, implant equip tiers follow Constitution instead of the
+KOTOR 1 implant feats.
 
 ## <a id="items"></a>Items
 
@@ -3821,9 +4042,11 @@ The game places small boxes one after another along each blade, from the hilt to
 
 <a id="sabers-bolts-deflect-per-level"></a>**Deflection Bonus** = **5 points** · `sabers.bolts.deflect_per_level`
 
-Every 5 points of deflection bonus on a lightsaber raises its bolt level by 1. A penalty lowers it.
+Every 5 points of deflection bonus on a lightsaber raises its bolt level by 1 (and a penalty lowers it); any remainder out of 5 points becomes a proportional chance to shift the bolt level by 1.
 
-<sub>Source: ours. Code: `sim::combat::saber::defence::bolt_level`.</sub>
+A positive remainder of r out of 5 points raises the bolt level by 1 for r / 5 points of bolts (for example, +2 raises it for 40% of bolts), and a negative remainder lowers it proportionally, drawn from the authority stream.
+
+<sub>Source: ours. Code: `sim::combat::saber::defence::bolt_level_roll`.</sub>
 
 <a id="sabers-bolts-cooldown-ms"></a>**Deflection Recovery** = **0.35 seconds** (`350 ms`) · `sabers.bolts.cooldown_ms`
 
@@ -4093,9 +4316,19 @@ Flurry **4** · Improved **2** · Master **1**
 
 An attack that uses Flurry has a -4 penalty to hit with Flurry. The penalty is -2 with Improved Flurry and -1 with Master Flurry. Every attack in the fast style uses Flurry. Attacks in the dual or staff style use it when the player has chosen it.
 
-These are KOTOR's numbers. In KOTOR 2, Master Flurry has no penalty.
+These are KOTOR 1's numbers. In KOTOR 2, the penalties are -4, -2, and -0.
 
 <sub>Source: KOTOR's Flurry, Improved Flurry and Master Flurry descriptions. Code: `sim::combat::saber::Kit::swing`.</sub>
+
+<a id="saber-moves-styles-flurry-penalty-tsl"></a>**KOTOR 2 Flurry Penalty** = **4 / 2 / 0** · `saber_moves.styles.flurry_penalty_tsl`
+
+Flurry **4** · Improved **2** · Master **0**
+
+In KOTOR 2, an attack that uses Flurry has a -4 penalty to hit with Flurry, -2 with Improved Flurry, and 0 with Master Flurry.
+
+KOTOR 2 removes the hit penalty at Master Flurry. Every attack in the fast style uses Flurry, and attacks in the dual or staff style use it when the player has chosen it.
+
+<sub>Source: KOTOR 2's Flurry, Improved Flurry and Master Flurry descriptions. Code: `sim::combat::saber::Kit::swing`.</sub>
 
 <a id="saber-moves-styles-flurry-defence"></a>**Flurry Defense Penalty** = **4 / 2 / 1** · `saber_moves.styles.flurry_defence`
 
@@ -4103,9 +4336,19 @@ Flurry **4** · Improved **2** · Master **1**
 
 Each attack that uses Flurry lowers the attacker's Defense by 4 for the next 3 seconds. The penalty is 2 with Improved Flurry and 1 with Master Flurry.
 
-These are KOTOR's numbers. In KOTOR 2, the penalty is 2 with Flurry, 1 with Improved Flurry and none with Master Flurry. A lower Defense makes the attacker easier to hit, so enemies deal more damage to the attacker.
+These are KOTOR 1's numbers. In KOTOR 2, the Defense penalty is 2, 1, and 0. A lower Defense makes the attacker easier to hit, so enemies deal more damage to the attacker.
 
 <sub>Source: KOTOR's Flurry, Improved Flurry and Master Flurry descriptions. Code: `sim::combat::saber::Kit::flurry_defence`.</sub>
+
+<a id="saber-moves-styles-flurry-defence-tsl"></a>**KOTOR 2 Flurry Defense Penalty** = **2 / 1 / 0** · `saber_moves.styles.flurry_defence_tsl`
+
+Flurry **2** · Improved **1** · Master **0**
+
+In KOTOR 2, each attack that uses Flurry lowers the attacker's Defense by 2 for the next 3 seconds, 1 with Improved Flurry, and 0 with Master Flurry.
+
+KOTOR 2 halves the earlier Defense penalties and removes the penalty at Master Flurry.
+
+<sub>Source: KOTOR 2's Flurry, Improved Flurry and Master Flurry descriptions. Code: `sim::combat::saber::Kit::flurry_defence`.</sub>
 
 <a id="saber-moves-styles-flurry-speed"></a>**Flurry Attack Speed** = **140% / 140% / 140%** (`1400 / 1400 / 1400 ‰`) · `saber_moves.styles.flurry_speed`
 
@@ -6593,6 +6836,41 @@ If a script asks for a damage shield of more than 10000 points, or of less than 
 If a script sets a damage shield's damage type above 8192, or below 0, the shield deals universal damage.
 
 <sub>Source: TSL's executable (`EffectDamageShield`: the type against its poison damage flag). Code: `sim::script::engine::Engine::call`.</sub>
+
+### <a id="force-effects-force-jump"></a>Force Jump Effect
+
+Makes a creature leap toward its target along a ballistic arc, stopping
+1.2 m short of it.
+
+<a id="force-effects-force-jump-stop-m"></a>**Landing Clearance** = **1.2 m** · `force_effects.force_jump.stop_m`
+
+Minimum horizontal distance (1.2 m) kept in front of the destination object when a scripted `EffectForceJump` pulls a character toward it.
+
+<sub>Source: Original gameplay tuning for High-Level Force Powers Force Pull. Code: `sim::world::harm`.</sub>
+
+<a id="force-effects-force-jump-speed-mps"></a>**Leap Speed** = **18 m/s** · `force_effects.force_jump.speed_mps`
+
+Horizontal travel speed (18 m/s) used to size the ballistic arc of `EffectForceJump`.
+
+<sub>Source: Original gameplay tuning for High-Level Force Powers Force Pull. Code: `sim::world::harm`.</sub>
+
+<a id="force-effects-force-jump-min-s"></a>**Minimum Flight Time** = **0.25 s** · `force_effects.force_jump.min_s`
+
+Shortest arc duration (0.25 s) used by `EffectForceJump`.
+
+<sub>Source: Original gameplay tuning. Code: `sim::world::harm`.</sub>
+
+<a id="force-effects-force-jump-max-s"></a>**Maximum Flight Time** = **0.85 s** · `force_effects.force_jump.max_s`
+
+Longest arc duration (0.85 s) used by `EffectForceJump`.
+
+<sub>Source: Original gameplay tuning. Code: `sim::world::harm`.</sub>
+
+<a id="force-effects-force-jump-min-lift-mps"></a>**Minimum Upward Lift** = **4.5 m/s** · `force_effects.force_jump.min_lift_mps`
+
+Minimum vertical launch velocity (4.5 m/s) applied by `EffectForceJump` so pulled targets lift clear of the floor.
+
+<sub>Source: Original gameplay tuning. Code: `sim::world::harm`.</sub>
 
 ## <a id="forms"></a>Lightsaber Forms and Force Forms
 
@@ -9700,12 +9978,16 @@ The character's base attack bonus, saving throws and Defense rise as the
 class's tables set out. Every 4th
 level, the character adds +1 to one ability score.
 
-At each level, the character gains skill points equal to the class's skill
-points plus the Intelligence modifier. In KOTOR, this number is divided by
-2. A level always grants at least
-1 skill point. A character's
-first level grants 4 times as
-many skill points.
+At character creation in KOTOR, a character gains skill points equal to the
+class's skill points divided by 2,
+plus the full Intelligence modifier, times
+4. At later levels in KOTOR, the
+class's skill points and the Intelligence modifier are added first and divided
+by 2. In KOTOR 2, each level adds
+the class's skill points and the Intelligence modifier whole, and the first
+level grants 4 times that amount. A
+level always grants at least 1 skill
+point.
 
 One rank in a class skill takes 1
 skill point. One rank in a cross-class skill takes
@@ -9743,7 +10025,7 @@ A character's first level grants 4 times the skill points of a normal level.
 
 <a id="progression-levels-k1-points-divisor"></a>**KOTOR Skill Points** = **2** · `progression.levels.k1_points_divisor`
 
-In KOTOR, the skill points of a level are divided by 2. The skill points of a level are the class's skill points plus the Intelligence modifier.
+In KOTOR, character creation divides the class's skill points by 2 before adding the Intelligence modifier, and later levels divide the sum of the class's skill points and the Intelligence modifier by 2.
 
 <sub>Source: K1's level-up screen. Code: `sim::levels::Classes::skill_points`.</sub>
 
@@ -10153,6 +10435,28 @@ Alignment runs from 0 (dark) to 100 (light).
 The character on the Debug Mode map starts with 10 of each grenade, mine, medical item and stimulant.
 
 <sub>Source: ours. Code: `game::arena::gear`.</sub>
+
+### <a id="world-console"></a>Console Limits
+
+Caps on credits, XP, and item stack counts added through the console.
+
+<a id="world-console-credits-most"></a>**Max Console Credits** = **9999999** · `world.console.credits_most`
+
+Console commands cap party credits at 9999999.
+
+<sub>Source: ours. Code: `sim::world::cheats`.</sub>
+
+<a id="world-console-xp-most"></a>**Max Console XP** = **9999999** · `world.console.xp_most`
+
+Console commands cap party XP at 9999999.
+
+<sub>Source: ours. Code: `sim::world::cheats`.</sub>
+
+<a id="world-console-items-most"></a>**Max Items per Command** = **100** · `world.console.items_most`
+
+giveitem adds at most 100 items per command.
+
+<sub>Source: ours. Code: `sim::world::cheats`.</sub>
 
 ### <a id="world-force-costs"></a>Force Point Cost
 
@@ -13039,7 +13343,7 @@ The first and the third finisher throw the victim back from the grabber at 140 u
 
 <a id="duel-grab-let-go-ms"></a>**Foot Let Go** = **3.5 seconds** (`3500 ms`) · `duel.grab.let_go_ms`
 
-The second finisher ends 3500 ms into its clips, when the grabber's hands leave the victim's foot. The victim dies then, and it falls limp from the pose it is in.
+The second finisher lets the victim go 3500 ms into its clips, when the grabber's hands leave the victim's foot. The victim is knocked down then, or dies and falls limp from the pose it is in if a blow already marked it to die.
 
 <sub>Source: the last touch of Jedi Academy's own pair in the second finisher (the probe foot_let_go_measured), at the owner's request of 19 November 2026. Code: `sim::world::grapples`.</sub>
 

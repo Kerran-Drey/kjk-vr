@@ -275,17 +275,38 @@ fn stamped(folder: &Path, prefix: &str, ext: &str) -> PathBuf {
 }
 
 /// `bytes` kept in `reports` as `kjk-report-<UTC time>.zip`, the newest
-/// `KEPT` kept; its path.
+/// `KEPT` kept; its absolute path, which the desktop uses to select it.
 pub fn save(reports: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(reports)?;
-    let path = stamped(reports, "kjk-report", "zip");
+    let reports = std::path::absolute(reports)?;
+    std::fs::create_dir_all(&reports)?;
+    let path = stamped(&reports, "kjk-report", "zip");
     std::fs::write(&path, bytes)?;
     let mut kept: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(reports)?
         .flatten()
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .filter_map(|entry| {
+            let old = entry.path();
+            let stem = old.file_stem()?.to_str()?.strip_prefix("kjk-report-")?;
+            let (date, rest) = stem.split_once('-')?;
+            let (time, suffix) = rest
+                .split_once('-')
+                .map_or((rest, None), |(t, n)| (t, Some(n)));
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if old == path
+                || old.extension()? != "zip"
+                || date.len() != 8
+                || time.len() != 6
+                || !digits(date)
+                || !digits(time)
+                || suffix.is_some_and(|n| !digits(n))
+                || !entry.file_type().ok()?.is_file()
+            {
+                return None;
+            }
+            Some((entry.metadata().ok()?.modified().ok()?, old))
+        })
         .collect();
     kept.sort();
-    for (_, old) in &kept[..kept.len().saturating_sub(KEPT)] {
+    for (_, old) in &kept[..kept.len().saturating_sub(KEPT - 1)] {
         let _ = std::fs::remove_file(old);
     }
     Ok(path)
@@ -653,6 +674,17 @@ fn make(world: &mut World) {
     let settings = world.get_resource::<crate::settings::Settings>().cloned();
     let me = Identity::here();
     let mut parts = gather(&run, &note, now, settings.as_ref());
+    if crashed.is_none()
+        && !parts.iter().any(|part| part.name == "net.json")
+        && let Some(report) = crate::sim_host::live_net_json(world)
+        && let Ok(bytes) = serde_json::to_vec_pretty(&report)
+    {
+        parts.push(Part {
+            name: "net.json".to_string(),
+            bytes,
+            text: true,
+        });
+    }
     // Where the camera was at F12, else where it is now (a report made
     // without F12, by the console's `ui` commands).
     let camera = world
@@ -668,6 +700,18 @@ fn make(world: &mut World) {
         parts.push(Part {
             name: "camera.txt".into(),
             bytes: camera.into_bytes(),
+            text: true,
+        });
+    }
+    // Whether a console command changed the game shown, and the console's
+    // log: a report of a state normal play cannot reach says so.
+    let cheated = world
+        .get_resource::<crate::sim_host::PresentedSnapshot>()
+        .map(|presented| presented.0.current().cheats.used);
+    if let Some(log) = world.get_resource::<crate::console_view::ConsoleLog>() {
+        parts.push(Part {
+            name: "console.txt".into(),
+            bytes: crate::console_view::report_text(cheated, log).into_bytes(),
             text: true,
         });
     }

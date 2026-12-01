@@ -380,6 +380,10 @@ fn saveload() -> Gui {
                 kind: Kind::Label,
                 ..button("LBL_SCREENSHOT", [317, 90, 272, 200], b"")
             },
+            Control {
+                kind: Kind::Label,
+                ..button("LBL_TIMEPLAYED", [317, 296, 272, 20], b"")
+            },
             linked("BTN_DELETE", 10, 410, -1, -1),
             linked("BTN_SAVELOAD", 11, 410, -1, -1),
             linked("BTN_BACK", 12, 410, -1, -1),
@@ -596,6 +600,50 @@ fn named(stack: &mut Stack) -> (&'static str, String) {
         stack.top().map_or("", |id| id.0),
         String::from_utf8_lossy(&name).into_owned(),
     )
+}
+
+/// A save made after a console command changed the game says "Cheats used"
+/// on the Load Game, Save Game and Solo screens, and no other save does.
+pub(super) fn save_cheats() -> Vec<Check> {
+    let mut assets = Fake::new();
+    assets.layouts.insert("saveload", saveload());
+    let mut vm = saves_vm();
+    vm.saves[0].cheats = true;
+    // Each screen's label on its first row, then on the row under it.
+    let shown = |stack: &Stack| {
+        stack
+            .state_of("LBL_TIMEPLAYED", &vm)
+            .map(|state| (!state.hidden).then(|| state.text.unwrap_or_else(Vec::new)))
+    };
+    // The Solo screen's first key takes the focus to its list.
+    let mut told = |screen: &str, moves: &[Key]| {
+        let mut stack = opened(screen, &mut assets, &vm);
+        let first = shown(&stack);
+        stack.step(&mut assets, &vm, &keys(moves));
+        [first, shown(&stack)]
+    };
+    let used = Some(Some(crate::strings::bytes(crate::strings::CHEATS_USED)));
+    // Saving and on the Solo screen, the list's first row is a new save or
+    // a new game.
+    let down = [Key::Down];
+    let got = [
+        told("load", &down),
+        told("save", &down),
+        told("solo", &[Key::Up, Key::Down]),
+    ];
+    let want = [
+        [used.clone(), Some(None)],
+        [Some(None), used.clone()],
+        [Some(None), used],
+    ];
+    vec![check(
+        "save_cheats",
+        expect(
+            &format!("the label on two rows of load, save, solo: {got:?}"),
+            got == want,
+        )
+        .map(|()| "Cheats used on the marked save alone".into()),
+    )]
 }
 
 /// A save is chosen as the cursor comes to it, so a pad's A on it loads,
@@ -1341,6 +1389,7 @@ pub(super) fn key_rebinding() -> Vec<Check> {
             row("use", "Use", "KeyE", &[]),
         ],
         pad_keys: vec![
+            row("modifier", "Chord modifier", "LeftTrigger", &[]),
             row("report", "Report a bug", "", &[]),
             row("jump", "Jump", "South", &[]),
             row("crouch", "Crouch", "East", &["leave_talk"]),
@@ -1353,6 +1402,8 @@ pub(super) fn key_rebinding() -> Vec<Check> {
             ("West", "X"),
             ("North", "Y"),
             ("LeftTrigger", "LB"),
+            ("LeftTrigger2", "LT"),
+            ("Start", "Menu"),
         ]
         .map(|(button, name)| (button.to_string(), name.to_string()))
         .to_vec(),
@@ -1362,6 +1413,14 @@ pub(super) fn key_rebinding() -> Vec<Check> {
     let pad = |button: &str| UiInput {
         raw: vec![format!("{}{button}", crate::screens::key_mapping::PAD_RAW)],
         keys: vec![Key::Activate],
+        ..keys(&[])
+    };
+    let released = |button: &str| UiInput {
+        raw: vec![format!(
+            "{}{}{button}",
+            crate::screens::key_mapping::RELEASED_RAW,
+            crate::screens::key_mapping::PAD_RAW
+        )],
         ..keys(&[])
     };
     let on = |stack: &Stack, screen: &str| stack.top().map(|id| id.0) == Some(screen);
@@ -1385,8 +1444,12 @@ pub(super) fn key_rebinding() -> Vec<Check> {
                 .collect()
         })
         .unwrap_or_else(Vec::new);
-    // The tab's button keeps the focus; a row is chosen on the list.
+    // The tab's button keeps the focus; row 0 is the chord modifier.
     press(&mut page, &mut assets, &vm, "LST_EventList");
+    let mod_set = page.step(&mut assets, &vm, &pad("LeftTrigger2")).intents;
+    let mod_closed = on(&page, "options_keymap");
+    // Step down to Jump (row 1).
+    page.step(&mut assets, &vm, &keys(&[Key::Down, Key::Activate]));
     let chorded = page.step(&mut assets, &vm, &pad("LB+South")).intents;
     let chord_closed = on(&page, "options_keymap");
     page.step(&mut assets, &vm, &keys(&[Key::Activate]));
@@ -1399,6 +1462,24 @@ pub(super) fn key_rebinding() -> Vec<Check> {
     let swapped = page.step(&mut assets, &vm, &pad("West")).intents;
     page.step(&mut assets, &vm, &keys(&[Key::Down, Key::Activate]));
     let shared = page.step(&mut assets, &vm, &pad("North")).intents;
+    // The modifier (LB here) waits. Holding it and pressing A binds LB+A
+    // across two frames. Holding it and pressing Menu binds LB+Menu instead
+    // of cancelling. Letting it go alone binds LB alone. Any other button,
+    // LT among them, binds alone as soon as it is pressed.
+    page.step(&mut assets, &vm, &keys(&[Key::Activate]));
+    let lb_wait = page.step(&mut assets, &vm, &pad("LeftTrigger")).intents;
+    let lb_chord = page.step(&mut assets, &vm, &pad("South")).intents;
+    let lb_chord_closed = on(&page, "options_keymap");
+    page.step(&mut assets, &vm, &keys(&[Key::Activate]));
+    page.step(&mut assets, &vm, &pad("LeftTrigger"));
+    let lb_alone = page
+        .step(&mut assets, &vm, &released("LeftTrigger"))
+        .intents;
+    page.step(&mut assets, &vm, &keys(&[Key::Activate]));
+    page.step(&mut assets, &vm, &pad("LeftTrigger"));
+    let lb_start = page.step(&mut assets, &vm, &pad("Start")).intents;
+    page.step(&mut assets, &vm, &keys(&[Key::Activate]));
+    let lt_alone = page.step(&mut assets, &vm, &pad("LeftTrigger2")).intents;
     page.step(&mut assets, &vm, &keys(&[Key::Activate]));
     let cancelled = page.step(&mut assets, &vm, &pad("Start")).intents;
     let cancel_closed = on(&page, "options_keymap");
@@ -1407,11 +1488,13 @@ pub(super) fn key_rebinding() -> Vec<Check> {
     press(&mut page, &mut assets, &vm, "LST_EventList");
     let ignored = page.step(&mut assets, &vm, &pad("South")).intents;
     let still_open = on(&page, "key_entry");
+    let shown_lt_chord = crate::screens::key_mapping::chord_name("LeftTrigger2+South", &vm);
     let setting = |key: &str, value: &str| Intent::Setting(key.into(), value.into());
     vec![check("key_rebinding", {
         expect(
             &format!("the pad's tab as its own buttons, the unbound last: {rows:?}"),
             rows == [
+                ("Chord modifier".into(), Some("kjkpad_xbox_lefttrigger".into())),
                 ("Jump".into(), Some("kjkpad_xbox_south".into())),
                 ("Crouch".into(), Some("kjkpad_xbox_east".into())),
                 ("Use".into(), Some("kjkpad_xbox_west".into())),
@@ -1419,6 +1502,12 @@ pub(super) fn key_rebinding() -> Vec<Check> {
                 ("Report a bug".into(), Some("-".into())),
             ],
         )
+        .and_then(|()| {
+            expect(
+                &format!("modifier changed to LT: {mod_set:?} {mod_closed}"),
+                mod_set == vec![setting("pad.modifier", "LeftTrigger2")] && mod_closed,
+            )
+        })
         .and_then(|()| {
             expect(
                 &format!("an LB chord taken: {chorded:?} {chord_closed}"),
@@ -1448,6 +1537,20 @@ pub(super) fn key_rebinding() -> Vec<Check> {
         })
         .and_then(|()| {
             expect(
+                &format!(
+                    "LB chord, LB alone, LB+Menu, LT at once, name: wait {lb_wait:?}, chord {lb_chord:?} {lb_chord_closed}, alone {lb_alone:?}, start {lb_start:?}, LT {lt_alone:?}, shown {shown_lt_chord:?}"
+                ),
+                lb_wait.is_empty()
+                    && lb_chord == vec![setting("pad.crouch", "LB+South")]
+                    && lb_chord_closed
+                    && lb_alone == vec![setting("pad.crouch", "LeftTrigger")]
+                    && lb_start == vec![setting("pad.crouch", "LB+Start")]
+                    && lt_alone == vec![setting("pad.crouch", "LeftTrigger2")]
+                    && shown_lt_chord == "LT+A",
+            )
+        })
+        .and_then(|()| {
+            expect(
                 &format!("Menu cancels: {cancelled:?} {cancel_closed}"),
                 cancelled.is_empty() && cancel_closed,
             )
@@ -1465,7 +1568,7 @@ pub(super) fn key_rebinding() -> Vec<Check> {
             )
         })
         .map(|()| {
-            "pad tab, chord, named clash, swap, shared, cancel, default, devices apart".into()
+            "pad tab, modifier, LB/LT chords, named clash, swap, shared, cancel, default, devices apart".into()
         })
     })]
 }
@@ -1920,7 +2023,7 @@ pub(super) fn options() -> Vec<Check> {
             slid == vec![Intent::Setting("mouse.sensitivity".into(), "0.55".into())],
         )
         .and_then(|()| expect("the slider's thumb drawn", thumb_drawn))
-        .and_then(|()| expect("what is not built yet is greyed", greyed))
+        .and_then(|()| expect("the level-up box stays greyed", greyed))
         .and_then(|()| {
             expect(
                 &format!("the camera inverted: {inverted:?}"),
@@ -1951,7 +2054,7 @@ pub(super) fn options() -> Vec<Check> {
                     && main.top().is_none(),
             )
         })
-        .map(|()| "sliders, check boxes, greyed, stepped choices, keys, Debug".into())
+        .map(|()| "sliders, check boxes, the console, stepped choices, keys, Debug".into())
     })]
 }
 
@@ -2366,6 +2469,44 @@ pub(super) fn interface_options() -> Vec<Check> {
     let mut graphics = opened("options_graphics", &mut assets, &vm);
     press(&mut graphics, &mut assets, &vm, "CB_FORCESPEED");
     let reached = graphics.top().map(|screen| screen.0);
+    // A pre-Aspyr or modded optgraphics layout has no CB_FORCESPEED; the
+    // graphics page adds the Interface button below CB_GRASS and threads
+    // focus between CB_GRASS and BTN_RESOLUTION, while the controller page
+    // on the same layout does not add it.
+    let mut pre_aspyr_assets = Fake::new();
+    pre_aspyr_assets.layouts.insert(
+        "optgraphics",
+        root(
+            800,
+            600,
+            vec![
+                Control {
+                    kind: Kind::CheckBox,
+                    ..linked("CB_SHADOWS", 6, 196, 8, 7)
+                },
+                Control {
+                    kind: Kind::CheckBox,
+                    ..linked("CB_GRASS", 7, 240, 6, 5)
+                },
+                linked("BTN_RESOLUTION", 5, 435, 7, 8),
+                linked("BTN_ADVANCED", 8, 470, 5, 6),
+                super::vm_screens::label("LB_DESC", 134),
+            ],
+        ),
+    );
+    let mut pre_aspyr = opened("options_graphics", &mut pre_aspyr_assets, &vm);
+    let pre_aspyr_label = pre_aspyr.text_of("CB_FORCESPEED", &vm);
+    pre_aspyr.step(&mut pre_aspyr_assets, &vm, &keys(&[Key::Down]));
+    pre_aspyr.step(&mut pre_aspyr_assets, &vm, &keys(&[Key::Down]));
+    let pre_aspyr_help = pre_aspyr
+        .state_of("LB_DESC", &vm)
+        .and_then(|state| state.text);
+    pre_aspyr.step(&mut pre_aspyr_assets, &vm, &keys(&[Key::Down]));
+    pre_aspyr.step(&mut pre_aspyr_assets, &vm, &keys(&[Key::Up]));
+    pre_aspyr.step(&mut pre_aspyr_assets, &vm, &keys(&[Key::Activate]));
+    let pre_aspyr_reached = pre_aspyr.top().map(|screen| screen.0);
+    let controller = opened("options_controller", &mut pre_aspyr_assets, &vm);
+    let controller_has_forcespeed = controller.state_of("CB_FORCESPEED", &vm).is_some();
     let mut page = opened("options_interface", &mut assets, &vm);
     let title = page
         .text_of("LBL_TITLE", &vm)
@@ -2484,6 +2625,32 @@ pub(super) fn interface_options() -> Vec<Check> {
             &format!("the graphics page opens the Interface page: {reached:?}"),
             reached == Some("options_interface"),
         )
+        .and_then(|()| {
+            expect(
+                &format!("pre-Aspyr optgraphics adds Interface button: {pre_aspyr_label:?}"),
+                pre_aspyr_label == Some(crate::strings::bytes(crate::strings::INTERFACE)),
+            )
+        })
+        .and_then(|()| {
+            expect(
+                "pre-Aspyr optgraphics shows Interface help on focus",
+                pre_aspyr_help == Some(crate::strings::bytes(crate::strings::INTERFACE_HELP)),
+            )
+        })
+        .and_then(|()| {
+            expect(
+                &format!(
+                    "pre-Aspyr optgraphics navigates Down/Up to Interface and opens it: {pre_aspyr_reached:?}"
+                ),
+                pre_aspyr_reached == Some("options_interface"),
+            )
+        })
+        .and_then(|()| {
+            expect(
+                "options_controller does not synthesize CB_FORCESPEED",
+                !controller_has_forcespeed,
+            )
+        })
         .and_then(|()| {
             expect(
                 &format!("the page's title is its own: {title:?}"),

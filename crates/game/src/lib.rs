@@ -47,6 +47,7 @@ pub mod cast;
 pub mod character;
 pub mod clip_events;
 mod combat_fx;
+pub mod console_view;
 pub mod course;
 pub mod crash;
 pub mod dangly;
@@ -86,6 +87,7 @@ pub mod grunts;
 mod gui_scene;
 pub mod headgear;
 mod heat_haze;
+pub mod hilt_stow;
 pub mod hitmarker_view;
 pub mod holdings;
 pub mod holo_view;
@@ -121,6 +123,7 @@ mod motion_proxy;
 pub mod movie_verbs;
 mod movie_view;
 pub mod net_feel;
+mod net_graph;
 pub mod net_join;
 mod net_thread;
 pub mod own_fx;
@@ -190,10 +193,10 @@ pub mod shots;
 mod sim_blades;
 pub mod sim_host;
 mod sim_view;
-mod sim_worker;
+pub mod sim_worker;
 pub mod skeleton;
 mod skin_once;
-mod solo;
+pub mod solo;
 #[cfg(feature = "probes")]
 pub use solo::reload_probes as solo_reload_probes;
 pub mod sound;
@@ -220,6 +223,7 @@ mod ui_view;
 pub mod upscale;
 mod use_view;
 pub mod video_effect;
+pub mod view_clock;
 mod view_rng;
 pub mod viewer;
 pub mod viewer_ja;
@@ -355,7 +359,16 @@ pub fn listen_socket(
     address: std::net::SocketAddr,
     steam: bool,
 ) -> Result<net::io::Socket, String> {
-    let udp = net::io::Udp::bind(address, solo::clock())
+    listen_socket_for(address, steam, 3)
+}
+
+/// Like `listen_socket`, sizing socket buffers for `seats`.
+pub fn listen_socket_for(
+    address: std::net::SocketAddr,
+    steam: bool,
+    seats: u8,
+) -> Result<net::io::Socket, String> {
+    let udp = net::io::Udp::bind_with(address, solo::clock(), net::io::SocketConfig::host(seats))
         .map_err(|error| format!("listen on {address}: {error}"))?;
     // A host no IPv4 player can reach would wait for players who all time
     // out (issue 340).
@@ -381,7 +394,7 @@ pub fn host_session(
     let socket = match spec.lobby {
         Some(open) => solo::Listening::Lobby(Box::new(open)),
         None => solo::Listening::Socket(Box::new(net::netem::Netem::new(
-            listen_socket(spec.address, spec.steam)?,
+            listen_socket_for(spec.address, spec.steam, spec.seats)?,
             spec.conditions,
         ))),
     };
@@ -490,7 +503,7 @@ fn beside_steam(socket: net::io::Socket) -> net::io::Socket {
 /// (`world_fingerprint`). The fingerprint cache is used: the first time
 /// hashes them (seconds on a fast disk, minutes on a slow one, which
 /// `status` tells as it goes), later only what changed.
-fn world_data(
+pub fn world_data(
     discovery: &vfs::Discovery,
     games: &[Game],
     status: &dyn Fn(String),
