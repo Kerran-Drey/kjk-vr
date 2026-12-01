@@ -659,11 +659,24 @@ pub(super) fn reach(
                         .unwrap_or(free);
                     // On a staff turned `staff_left_turn` about it (180: from
                     // above, as the right hand, not from below as in flat).
+                    // Then turned `staff_left_flip` about the palm's facing
+                    // (across both the staff and the hand), the thumb toward
+                    // the middle at 180, mirroring the right hand.
                     let turned = match right_hilt.filter(|_| places.left_staff) {
                         Some((_, way)) => {
-                            (Quat::from_axis_angle(way, settings.staff_left_turn.to_radians())
-                                * turned)
-                                .normalize()
+                            let turned =
+                                (Quat::from_axis_angle(way, settings.staff_left_turn.to_radians())
+                                    * turned)
+                                    .normalize();
+                            let hand = -(turned * Vec3::from(off.translation));
+                            match way.cross(hand).try_normalize() {
+                                Some(palm) => (Quat::from_axis_angle(
+                                    palm,
+                                    settings.staff_left_flip.to_radians(),
+                                ) * turned)
+                                    .normalize(),
+                                None => turned,
+                            }
                         }
                         None => turned,
                     };
@@ -859,7 +872,11 @@ fn reach_arm(
     // The elbow pulled down, back and out, and toward where the forearm
     // runs from the held hand (the held frame's +Z, back from the fingers).
     let forearm_guess = target + hold.turn * Vec3::Z * lower;
-    let follow = hold.follow.clamp(0.0, 1.0);
+    // Near full reach (an arm hanging, an arm held out) the controller's
+    // angle says little of where the elbow should be: the pose's pull takes
+    // over.
+    let out = shoulder.distance(target) / (upper + lower).max(1e-4);
+    let follow = hold.follow.clamp(0.0, 1.0) * (1.0 - smoothstep(0.85, 0.98, out));
     let pole = hold.posed.normalize_or_zero() * (1.0 - follow)
         + (forearm_guess - shoulder).normalize_or_zero() * follow;
     // Steadied: the pull kept against the body (its right, up and back),
@@ -873,6 +890,17 @@ fn reach_arm(
     };
     *pulled = against.is_finite().then_some(against);
     let pole = right * against.x + up * against.y + back * against.z;
+    // A pull along the arm's own line (an arm hanging, pulled down) leaves
+    // the elbow free to fall any way: its level part (back and out) added
+    // the more, the more nearly along the line it lies.
+    let pole = match ((target - shoulder).try_normalize(), pole.try_normalize()) {
+        (Some(line), Some(way)) => {
+            let across = (way - line * way.dot(line)).length();
+            let level = (hold.posed - up * hold.posed.dot(up)).normalize_or_zero();
+            way + level * (1.0 - smoothstep(0.2, 0.5, across)) * 2.0
+        }
+        _ => pole,
+    };
     let (elbow, wrist) = solve(shoulder, upper, lower, target, pole)?;
     // Each bone turned so the next joint goes where it should, from where
     // the bones above now have it.
@@ -909,6 +937,12 @@ fn reach_arm(
     let over = over_of(arm.hand, transforms)?;
     transforms.get_mut(arm.hand).ok()?.rotation = (turn_of(&over).inverse() * hand).normalize();
     Some(())
+}
+
+/// 0 below `from`, 1 above `to`, eased between.
+fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The part of `turn` about `axis` (both in one space; the swing-twist

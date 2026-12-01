@@ -1500,7 +1500,9 @@ fn feed_panel(
         // nowhere (the menu button opens them all); the portraits, the
         // action bar and the minimap where they were, only a while; the
         // own bars also copied on the left forearm.
-        let crosshair = (settings.crosshair_distance > 0.0)
+        // Off (`crosshair` 0): the middle cut out all the same, shown nowhere.
+        let shows_crosshair = settings.crosshair >= 0.5;
+        let crosshair = (settings.crosshair_distance > 0.0 || !shows_crosshair)
             .then(|| crosshair_rect(aspect, settings.crosshair_size));
         let holes: Vec<Rect> = [map, bar, portraits, quick]
             .into_iter()
@@ -1524,7 +1526,7 @@ fn feed_panel(
             (
                 vitality.filter(|_| !two_handed.0),
                 force.filter(|_| !two_handed.0),
-                crosshair.filter(|_| armed),
+                crosshair.filter(|_| armed && shows_crosshair),
             ),
             aspect,
             &settings,

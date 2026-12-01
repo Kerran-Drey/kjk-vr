@@ -47,6 +47,7 @@ pub struct VrSettings {
     pub wrist_back: f32,
     pub wrist_up: f32,
     pub wrist_tilt: f32,
+    pub crosshair: f32,
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
@@ -70,6 +71,7 @@ pub struct VrSettings {
     pub left_grip_turn: f32,
     pub staff_single_slide: f32,
     pub staff_left_turn: f32,
+    pub staff_left_flip: f32,
     pub staff_grip_in: f32,
     pub melee_hilt_turn: f32,
     pub hilt_turn: f32,
@@ -146,6 +148,7 @@ impl Default for VrSettings {
             wrist_back: 0.0,
             wrist_up: 0.0,
             wrist_tilt: 0.0,
+            crosshair: 0.0,
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
@@ -169,6 +172,7 @@ impl Default for VrSettings {
             left_grip_turn: 0.0,
             staff_single_slide: 0.0,
             staff_left_turn: 0.0,
+            staff_left_flip: 0.0,
             staff_grip_in: 0.0,
             melee_hilt_turn: 0.0,
             hilt_turn: 0.0,
@@ -237,7 +241,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 94] = [
+const KEYS: [Key; 96] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -377,6 +381,13 @@ const KEYS: [Key; 94] = [
         default: 10.0,
         range: (-90.0, 180.0),
         field: |s| &mut s.wrist_tilt,
+    },
+    Key {
+        name: "crosshair",
+        about: "1 shows the crosshair with a gun in hand; 0 never shows it, with any weapon, one hand or two.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.crosshair,
     },
     Key {
         name: "crosshair_distance",
@@ -848,6 +859,13 @@ const KEYS: [Key; 94] = [
         field: |s| &mut s.staff_left_turn,
     },
     Key {
+        name: "staff_left_flip",
+        about: "With both hands on a lightsaber staff, your left hand then turned this far (degrees) about the way its palm faces: 180 points its thumb toward the middle, mirroring the right hand; 0 points it outward.",
+        default: 180.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.staff_left_flip,
+    },
+    Key {
         name: "eye_offset",
         about: "How much higher (metres; negative lower) your view stands than the character's standing eye height, in first person.",
         default: 0.0,
@@ -937,6 +955,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "hud_edge",
             "hud_shift",
             "bark_height",
+            "crosshair",
             "crosshair_distance",
             "crosshair_size",
             "portraits_shown",
@@ -1002,6 +1021,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "melee_hilt_turn",
             "staff_grip_in",
             "staff_left_turn",
+            "staff_left_flip",
         ],
     ),
     (
