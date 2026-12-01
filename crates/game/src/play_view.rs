@@ -289,8 +289,24 @@ pub struct OwnHeld {
     pub doubles: [bool; 2],
 }
 
-fn own_held(view: Res<View>, eyes: Res<first_person::Eyes>, mut held: ResMut<OwnHeld>) {
-    let me = eyes.0;
+fn own_held(
+    view: Res<View>,
+    eyes: Res<first_person::Eyes>,
+    (presented, seat): (
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+    ),
+    mut held: ResMut<OwnHeld>,
+) {
+    // A minigame (a swoop race, the Hawk's turret) takes the view: the
+    // party parked, no body or weapons for a headset's hands.
+    let minigame = presented
+        .as_deref()
+        .zip(seat.as_deref())
+        .is_some_and(|(presented, seat)| {
+            crate::minigame_view::takes_view(presented.0.current(), seat.0)
+        });
+    let me = eyes.0.filter(|_| !minigame);
     held.who = me;
     let drawn = me.and_then(|me| view.cast.drawn_body(me));
     held.body = drawn.as_ref().map(|drawn| drawn.root);

@@ -93,6 +93,7 @@ pub struct VrSettings {
     pub force_gestures: f32,
     pub gesture_distance: f32,
     pub flat_scenes: f32,
+    pub swoop_view: f32,
     pub lock_push: f32,
     pub lock_foe_rate: f32,
     pub lock_delay: f32,
@@ -100,6 +101,7 @@ pub struct VrSettings {
     pub lock_chance: f32,
     pub lock_pose: f32,
     pub blades_collide: f32,
+    pub blades_collide_speed: f32,
     pub lock_pull: f32,
     pub terminal_width: f32,
     pub terminal_angle: f32,
@@ -198,6 +200,7 @@ impl Default for VrSettings {
             force_gestures: 0.0,
             gesture_distance: 0.0,
             flat_scenes: 0.0,
+            swoop_view: 0.0,
             lock_push: 0.0,
             lock_foe_rate: 0.0,
             lock_delay: 0.0,
@@ -205,6 +208,7 @@ impl Default for VrSettings {
             lock_chance: 0.0,
             lock_pose: 0.0,
             blades_collide: 0.0,
+            blades_collide_speed: 0.0,
             lock_pull: 0.0,
             terminal_width: 0.0,
             terminal_angle: 0.0,
@@ -249,7 +253,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 100] = [
+const KEYS: [Key; 102] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -608,6 +612,13 @@ const KEYS: [Key; 100] = [
         field: |s| &mut s.blades_collide,
     },
     Key {
+        name: "blades_collide_speed",
+        about: "With blades_collide 1: up to how fast (metres a second) your two blades may swing into each other and still meet rather than pass through between frames. Higher catches faster swings, but blades held near each other may then catch where they did not touch.",
+        default: 10.0,
+        range: (0.0, 40.0),
+        field: |s| &mut s.blades_collide_speed,
+    },
+    Key {
         name: "lock_pose",
         about: "1: in a saber lock your blades (and the body's arms) go to the flat game's lock pose, meeting the foe's, until it ends; 0: they stay in your hands, drawn onto the foe's blade by lock_pull.",
         default: 1.0,
@@ -669,6 +680,13 @@ const KEYS: [Key; 100] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.flat_scenes,
+    },
+    Key {
+        name: "swoop_view",
+        about: "1: in a swoop race (and the Ebon Hawk's turret) you ride where its camera is, the start lights and gears before you, looking around; 0: the race is shown flat on the panel, as the window shows it.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.swoop_view,
     },
     Key {
         name: "own_hand",
@@ -978,6 +996,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "smooth_turn",
             "snap_degrees",
             "flat_scenes",
+            "swoop_view",
         ],
     ),
     ("Menu panel", &["panel_distance", "panel_width"]),
@@ -1090,6 +1109,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "blade_marks",
             "hit_rumble",
             "blades_collide",
+            "blades_collide_speed",
         ],
     ),
     (

@@ -71,7 +71,20 @@ const LOCK_BLADE_M: f32 = 1.5;
 /// points along the line through both hands, and the grips show no action
 /// bar or minimap meanwhile.
 #[derive(Resource, Default)]
-pub(crate) struct TwoHanded(pub bool, pub Grip);
+pub(crate) struct TwoHanded(pub bool, pub Grip, pub SecondLit);
+
+/// Whether the right hand's weapon's second blade is lit, as kept: a change
+/// of what is drawn holds only after `SECOND_LIT_S`, so a blade drawn short
+/// or missing for a frame in a swing does not throw the left hand off a
+/// staff's grip.
+#[derive(Default)]
+pub(crate) struct SecondLit {
+    lit: bool,
+    /// How long what is drawn has said otherwise (s).
+    against: f32,
+}
+
+const SECOND_LIT_S: f32 = 0.25;
 
 /// The right hand's gun's barrel this frame, in the right aim's space (its
 /// muzzle, looking along it): with both hands on it, its way is theirs,
@@ -132,6 +145,11 @@ pub(super) struct Taken {
     /// The way the left hand's blade was pushed off the right's while they
     /// touch (`blades_collide`): it stays on the side it met it from.
     parted: Option<Vec3>,
+    /// The way from the right hand's blade to the left's last frame, while
+    /// they were near (within what `blades_collide_speed` covers in a
+    /// frame): a blade passing through between frames is caught by the side
+    /// it came from.
+    near: Option<Vec3>,
 }
 
 /// A weapon hung from a controller's grip pose (`grip`): the hand node it
@@ -285,6 +303,7 @@ pub(super) fn hold(
     // them (`blades_collide`).
     let mut right_segments: Vec<(Vec3, Vec3)> = Vec::new();
     let mut touching = false;
+    let mut near = None;
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
         let (Some(grip), Some(grip_at)) = (grips[n], hand.grip) else {
@@ -409,10 +428,23 @@ pub(super) fn hold(
             // A blade of one end (a lightsaber's, a sword's, a vibroblade's),
             // or a staff with only one of its blades lit; not a double-bladed
             // melee weapon, which is held along both hands as a staff is.
-            let second_lit = in_hand
+            let drawn_lit = in_hand
                 .second_spec
                 .and_then(|spec| drawn.as_deref()?.0.get(spec).copied().flatten())
                 .is_some();
+            let kept = &mut two_handed.2;
+            if drawn_lit == kept.lit || in_hand.second_spec.is_none() {
+                kept.against = 0.0;
+                kept.lit = drawn_lit;
+            } else {
+                kept.against += time.delta_secs();
+                if kept.against >= SECOND_LIT_S {
+                    kept.lit = drawn_lit;
+                    kept.against = 0.0;
+                    info!("vr: the staff's second blade lit: {drawn_lit}");
+                }
+            }
+            let second_lit = kept.lit;
             let double = doubles[0];
             let single_saber =
                 in_hand.gun.is_none() && !second_lit && !(double && in_hand.second_spec.is_none());
@@ -475,19 +507,31 @@ pub(super) fn hold(
         // its hand off the right's rather than through it.
         if in_hand.gun.is_none() {
             let drawn = drawn.as_deref();
-            if n == 1
-                && settings.blades_collide >= 0.5
-                && !right_segments.is_empty()
-                && let Some((parted, way)) = parted(
+            if n == 1 && settings.blades_collide >= 0.5 && !right_segments.is_empty() {
+                let ours = blade_segments(&holding, place, drawn);
+                // Near enough to have passed through since last frame at
+                // up to `blades_collide_speed`.
+                let reach = BLADES_TOUCH_M + settings.blades_collide_speed * time.delta_secs();
+                let nearest = nearest_between(&ours, &right_segments);
+                let was = taken.parted.or(taken
+                    .near
+                    .filter(|_| nearest.is_some_and(|(distance, _)| distance < reach)));
+                if let Some((parted, way)) = parted(
                     place,
                     grip_at.translation.into(),
-                    (&blade_segments(&holding, place, drawn), &right_segments),
-                    taken.parted,
-                )
-            {
-                place = parted;
-                taken.parted = Some(way);
-                touching = true;
+                    (&ours, &right_segments),
+                    was,
+                ) {
+                    place = parted;
+                    taken.parted = Some(way);
+                    touching = true;
+                }
+                near =
+                    match nearest_between(&blade_segments(&holding, place, drawn), &right_segments)
+                    {
+                        Some((distance, way)) if distance < reach => Some(way),
+                        _ => None,
+                    };
             }
             if n == 0 {
                 right_segments = blade_segments(&holding, place, drawn);
@@ -508,11 +552,16 @@ pub(super) fn hold(
             local: in_hand.local.compute_affine(),
             roll: roll.filter(|(_, way)| *way != Vec3::ZERO),
             melee: in_hand.gun.is_none() && in_hand.blade_spec.is_none(),
+            // (The right hand's as kept steady, `SecondLit`.)
             single_staff: in_hand.second_spec.is_some_and(|spec| {
-                drawn
-                    .as_deref()
-                    .and_then(|drawn| drawn.0.get(spec).copied().flatten())
-                    .is_none()
+                if n == 0 {
+                    !two_handed.2.lit
+                } else {
+                    drawn
+                        .as_deref()
+                        .and_then(|drawn| drawn.0.get(spec).copied().flatten())
+                        .is_none()
+                }
             }),
         });
         taken.weapons.insert(
@@ -572,6 +621,7 @@ pub(super) fn hold(
     if !touching {
         taken.parted = None;
     }
+    taken.near = near;
     let let_go: Vec<Entity> = (taken.weapons.keys())
         .filter(|weapon| !kept.contains(weapon))
         .copied()
@@ -942,6 +992,15 @@ fn parted(
         }
     }
     pushed.map(|way| (turn * place, way))
+}
+
+/// How near two sets of blades come, and the way from the second's to the
+/// first's there.
+fn nearest_between(ours: &[(Vec3, Vec3)], theirs: &[(Vec3, Vec3)]) -> Option<(f32, Vec3)> {
+    ours.iter()
+        .flat_map(|&a| theirs.iter().map(move |&b| closest_between(a, b)))
+        .filter_map(|(p, q)| Some(((p - q).length(), (p - q).try_normalize()?)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// The nearest points of two segments (on the first, on the second).

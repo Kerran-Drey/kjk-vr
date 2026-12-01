@@ -345,6 +345,42 @@ impl Ui {
         ])
     }
 
+    /// Where the area transition panel stands in a window of `window`
+    /// pixels while it shows (`transition_layer`), as shares of the window
+    /// (left, top, right, bottom): for the VR fork's panel, which keeps it
+    /// whole.
+    pub fn transition_rect(&mut self, window: (f32, f32)) -> Option<[f32; 4]> {
+        self.vm.transition.as_ref()?;
+        if self.hud_hidden {
+            return None;
+        }
+        let (physical, text) = physical_window(self, window);
+        let under = bark_bottom(self, window).max(top_block_bottom(self, window));
+        let Ui {
+            assets, transition, ..
+        } = self;
+        let assets = assets.as_mut()?;
+        let panel = transition
+            .get_or_insert_with(|| ui::screens::transition::Panel::read(assets))
+            .as_ref()?;
+        let gui = ui::screens::transition::place(&panel.gui, physical, text, under);
+        let extents: Vec<_> = (gui.controls.iter())
+            .map(|control| control.extent)
+            .filter(|e| e.width > 0 && e.height > 0)
+            .collect();
+        let left = extents.iter().map(|e| e.left).min()?;
+        let top = extents.iter().map(|e| e.top).min()?;
+        let right = extents.iter().map(|e| e.left + e.width).max()?;
+        let bottom = extents.iter().map(|e| e.top + e.height).max()?;
+        let (w, h) = (physical.0.max(1) as f32, physical.1.max(1) as f32);
+        Some([
+            left as f32 / w,
+            top as f32 / h,
+            right as f32 / w,
+            bottom as f32 / h,
+        ])
+    }
+
     /// Where KOTOR's HUD draws the minimap, the action bar and the
     /// portraits in a window of `window` pixels, each as shares of the
     /// window (left, top, right, bottom), while the HUD shows and its layout
@@ -355,8 +391,9 @@ impl Ui {
     /// buttons and their backing; the player's own vitality bar and Force
     /// bar, each as drawn inside its control (`PB_VIT1`, `PB_FORCE1`: the
     /// art's bar, `ui::screens::hud::BarArt`, not the control's width, which
-    /// reaches over the portrait).
-    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 6]> {
+    /// reaches over the portrait); the stealth and solo mode toggles while
+    /// lit (`TB_STEALTH`, `TB_SOLO`).
+    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 8]> {
         self.vm.hud.as_ref()?;
         let (gui, ..) = hud_gui(self, window)?;
         let (width, height) = gui.frame();
@@ -433,7 +470,12 @@ impl Ui {
             [16.0 / 64.0, 3.0 / 128.0, 34.0 / 64.0, 125.0 / 128.0],
         )
         .filter(|_| self.vm.hud.as_ref().is_some_and(|hud| hud.fp.1 > 0));
-        Some([map, bar, portraits, menu, vitality, force])
+        let lit = |tag: &str, on: fn(&ui::vm::HudView) -> bool| {
+            extent(&|t| t == tag).filter(|_| self.vm.hud.as_ref().is_some_and(on))
+        };
+        let stealth = lit("TB_STEALTH", |hud| hud.stealth);
+        let solo = lit(ui::screens::hud::SOLO, |hud| hud.solo);
+        Some([map, bar, portraits, menu, vitality, force, stealth, solo])
     }
 
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's

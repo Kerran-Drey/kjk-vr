@@ -237,10 +237,11 @@ fn play_scheme(
     claim: Res<vr::PointerClaim>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     settings: Res<VrSettings>,
-    (presented, own, swap): (
+    (presented, own, swap, showing): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
+        Option<Res<crate::movie_view::Showing>>,
     ),
     time: Res<Time>,
     (heads, right_aims): (
@@ -250,7 +251,7 @@ fn play_scheme(
     mut actions: ResMut<Actions>,
     mut shown: ResMut<crate::pad::ShownAs>,
     (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
-    (mut pad_held, mut start_left): (ResMut<vr::PadHeld>, Local<f32>),
+    (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
     (mut flash, mut trigger, two_handed): (
         ResMut<HudFlash>,
         ResMut<TriggerHeld>,
@@ -298,7 +299,31 @@ fn play_scheme(
     }
     let start = *start_left > 0.0;
     *start_left -= dt;
-    let wanted: &[GamepadButton] = if start { &[GamepadButton::Start] } else { &[] };
+    // A skips: a movie, or a line of a conversation the player has no
+    // reply to pick in (a cutscene's), as a pad's A does (`movie_view`,
+    // `dialogue_view`): the pad's A held a moment.
+    let movie = showing.is_some_and(|showing| showing.0);
+    let cutscene = presented
+        .as_deref()
+        .zip(own.as_deref())
+        .and_then(|(presented, own)| presented.0.current().talk_for(own.0))
+        .is_some_and(|talk| {
+            !(talk.until_ms == u64::MAX
+                && !talk.auto
+                && !talk.replies.is_empty()
+                && talk.chosen.is_none())
+        });
+    if (movie || cutscene) && controls.pressed(vr::Control::A) {
+        *skip_left = scheme::PULSE_S;
+    }
+    let skip = *skip_left > 0.0;
+    *skip_left -= dt;
+    let wanted: &[GamepadButton] = match (start, skip) {
+        (true, true) => &[GamepadButton::Start, GamepadButton::South],
+        (true, false) => &[GamepadButton::Start],
+        (false, true) => &[GamepadButton::South],
+        (false, false) => &[],
+    };
     if pad_held.0 != wanted {
         pad_held.0 = wanted.to_vec();
     }
@@ -307,6 +332,17 @@ fn play_scheme(
         *shown = labels;
     }
 
+    // A minigame: the right trigger (as the scheme has it) and A fire, a
+    // swoop's gear shift; no blade's rules.
+    if in_minigame(presented.as_deref(), own.as_deref()) {
+        if controls.held(vr::Control::A) {
+            actions.set_held(crate::settings::Action::Attack, true);
+        }
+        if controls.pressed(vr::Control::A) {
+            actions.set_pressed(crate::settings::Action::Attack);
+        }
+        return;
+    }
     // A grenade readied: the right trigger throws it (`gestures`), whatever
     // is in hand.
     let fighter = presented
@@ -807,6 +843,10 @@ fn theatre(
         Option<Res<crate::play_view::CameraTaken>>,
         Option<Res<crate::movie_view::Showing>>,
     ),
+    (presented, own): (
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+    ),
     movies: Query<
         (&Projection, &Transform, &RenderLayers),
         (
@@ -841,10 +881,12 @@ fn theatre(
     mut theatre: ResMut<Theatre>,
 ) {
     let movie = showing.is_some_and(|showing| showing.0);
-    let scene = settings.flat_scenes >= 0.5
+    let minigame = in_minigame(presented.as_deref(), own.as_deref());
+    let scene = (settings.flat_scenes >= 0.5
         && anchor.present
         && !anchor.first_person
-        && taken.is_some_and(|taken| taken.0);
+        && taken.is_some_and(|taken| taken.0))
+        || (minigame && settings.swoop_view < 0.5);
     let source = if movie {
         movies
             .iter()
@@ -987,7 +1029,7 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
 fn hud_pieces(
     images: &[Handle<Image>],
     settings: &VrSettings,
-    bubble: Option<Rect>,
+    (bubble, label): (Option<Rect>, Option<Rect>),
     holes: &[Rect],
 ) -> Vec<vr::Piece> {
     let scale = settings.hud_scale;
@@ -1000,6 +1042,7 @@ fn hud_pieces(
             // what hangs elsewhere (`holes`) both images leave out.
             let cut: Vec<Rect> = (holes.iter().copied())
                 .chain(bubble.filter(|_| Some(image) == screens))
+                .chain(label)
                 .collect();
             columns.iter().flat_map(move |(column, shift)| {
                 without_all(*column, &cut)
@@ -1011,6 +1054,15 @@ fn hud_pieces(
     // The bubble whole, where the middle column would draw it.
     if let (Some(bubble), Some(screens)) = (bubble, screens) {
         pieces.push(column_piece(screens, columns[1].0, 0.0, scale, bubble));
+    }
+    // The area transition panel whole, so too (from both images, as the
+    // columns are).
+    if let Some(label) = label {
+        pieces.extend(
+            images
+                .iter()
+                .map(|image| column_piece(image, columns[1].0, 0.0, scale, label)),
+        );
     }
     pieces
 }
@@ -1143,15 +1195,21 @@ fn mounts(settings: &VrSettings) -> [Transform; 4] {
 
 /// The gap between the vitality and the Force bar on the forearm (metres).
 const VITALS_GAP: f32 = 0.006;
+/// A lit toggle on the forearm (stealth, solo mode): its side, as a share of
+/// the bars' length.
+const TOGGLE_SHARE: f32 = 0.3;
 
 /// The HUD's parts hung from the controllers: on the left forearm copies
 /// of the vitality and Force bars, `vitals_length` long, side by side
 /// (the vitality bar on the left as the face is turned); along the right
-/// hand's aim the crosshair, as large to the eye as on the panel. Each from
-/// both images.
+/// hand's aim the crosshair, as large to the eye as on the panel; the lit
+/// `toggles` (stealth, solo mode) further up the forearm than the bars, one
+/// after the other towards the elbow, `TOGGLE_SHARE` of the bars' length
+/// across. Each from both images.
 fn hung_pieces(
     images: &[Handle<Image>],
     (vitality, force, crosshair): (Option<Rect>, Option<Rect>, Option<Rect>),
+    toggles: &[Rect],
     aspect: f32,
     settings: &VrSettings,
 ) -> Vec<vr::Piece> {
@@ -1166,6 +1224,19 @@ fn hung_pieces(
             let at = Vec2::new(side * (size.x + VITALS_GAP) / 2.0, 0.0);
             placed.push((part, Mount::LeftWrist, at, size));
         }
+    }
+    // Towards the elbow is down the bars' face (their top towards the hand).
+    let side = settings.vitals_length * TOGGLE_SHARE;
+    let mut from = -settings.vitals_length / 2.0 - VITALS_GAP;
+    for &toggle in toggles {
+        let size = shape(toggle) * (side / shape(toggle).y.max(1e-4));
+        placed.push((
+            toggle,
+            Mount::LeftWrist,
+            Vec2::new(0.0, from - size.y / 2.0),
+            size,
+        ));
+        from -= size.y + VITALS_GAP;
     }
     if let Some(crosshair) = crosshair {
         // As tall to the eye as on the panel (`panel_width` across at
@@ -1440,6 +1511,15 @@ fn feed_panel(
                 .inflate(BUBBLE_MARGIN)
                 .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
         });
+    // The area transition panel's, kept whole as the bubble is (it stands
+    // across the middle column's edges), in the HUD's image.
+    let label = window
+        .and_then(|window| ui_state.as_deref_mut()?.transition_rect(window))
+        .map(|[left, top, right, bottom]| {
+            Rect::new(left, top, right, bottom)
+                .inflate(BUBBLE_MARGIN)
+                .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+        });
     let aspect = size.x as f32 / size.y.max(1) as f32;
     // Where the HUD draws its minimap, action bar, portraits, quick menu
     // and the own bars (none on a menu's screen or with `wrist_hud` off).
@@ -1451,7 +1531,7 @@ fn feed_panel(
                 part.map(|[left, top, right, bottom]| Rect::new(left, top, right, bottom))
             })
         })
-        .unwrap_or([None; 6]);
+        .unwrap_or([None; 8]);
     // A margin round what is cut out of the panel; the bars copied to the
     // forearm taken exactly (a margin would show the portrait beside them).
     let grown = |part: Option<Rect>| {
@@ -1460,7 +1540,9 @@ fn feed_panel(
                 .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
         })
     };
-    let [map, bar, portraits, quick, vitality, force] = parts;
+    let [map, bar, portraits, quick, vitality, force, stealth, solo] = parts;
+    // The lit stealth and solo toggles, on the forearm past the bars.
+    let toggles: Vec<Rect> = [stealth, solo].into_iter().flatten().collect();
     let [map, bar, portraits, quick] = [map, bar, portraits, quick].map(grown);
     // A menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
@@ -1508,9 +1590,13 @@ fn feed_panel(
             .into_iter()
             .flatten()
             .chain(crosshair)
+            .chain(toggles.iter().copied())
             .collect();
-        let mut pieces = hud_pieces(&images, &settings, bubble, &holes);
-        let cut: Vec<Rect> = crosshair.into_iter().collect();
+        let mut pieces = hud_pieces(&images, &settings, (bubble, label), &holes);
+        let cut: Vec<Rect> = crosshair
+            .into_iter()
+            .chain(toggles.iter().copied())
+            .collect();
         for (part, grow, alpha) in [
             (portraits, settings.portraits_scale, portraits_alpha),
             (bar, 1.0, bar_alpha),
@@ -1528,6 +1614,7 @@ fn feed_panel(
                 force.filter(|_| !two_handed.0),
                 crosshair.filter(|_| armed && shows_crosshair),
             ),
+            &toggles,
             aspect,
             &settings,
         ));
@@ -1702,6 +1789,7 @@ fn anchor_to_camera(
         Option<Res<crate::ui_view::Ui>>,
         Option<Res<crate::sim_host::PresentedSnapshot>>,
     ),
+    own: Option<Res<crate::sim_host::OwnSeat>>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     (places, parents): (Query<&Transform>, Query<&ChildOf>),
     time: Res<Time>,
@@ -1715,19 +1803,25 @@ fn anchor_to_camera(
     anchor.present = true;
     // A lock turns the character to its foe whatever the head does.
     let who = held.as_deref().and_then(|held| held.who);
-    let locked = presented.zip(who).is_some_and(|(presented, who)| {
-        presented
-            .0
-            .current()
-            .get(who)
-            .and_then(|body| body.fighter.as_ref())
-            .is_some_and(|f| f.saber.lock.is_some())
-    });
+    let locked = presented
+        .as_deref()
+        .zip(who)
+        .is_some_and(|(presented, who)| {
+            presented
+                .0
+                .current()
+                .get(who)
+                .and_then(|body| body.fighter.as_ref())
+                .is_some_and(|f| f.saber.lock.is_some())
+        });
     anchor.held = open.is_some_and(|open| open.0)
         || locked
         || ui.is_some_and(|ui| ui.vm.computer.is_some() || ui.vm.camera_feed);
     anchor.rotation = camera.rotation;
-    anchor.first_person = eyes.is_some_and(|eyes| eyes.0.is_some());
+    // A minigame's camera (a swoop's rig) is no character's eyes: the play
+    // space rides and turns with it, as with a cutscene's.
+    let minigame = in_minigame(presented.as_deref(), own.as_deref());
+    anchor.first_person = eyes.is_some_and(|eyes| eyes.0.is_some()) && !minigame;
     if *was_first != Some(anchor.first_person) {
         info!("vr: through the character's eyes: {}", anchor.first_person);
         *was_first = Some(anchor.first_person);
@@ -1767,6 +1861,17 @@ fn anchor_to_camera(
             camera.translation
         }
     };
+}
+
+/// Whether a minigame (a swoop race, the Hawk's turret) has the view now
+/// (`minigame_view::takes_view`).
+fn in_minigame(
+    presented: Option<&crate::sim_host::PresentedSnapshot>,
+    own: Option<&crate::sim_host::OwnSeat>,
+) -> bool {
+    presented.zip(own).is_some_and(|(presented, own)| {
+        crate::minigame_view::takes_view(presented.0.current(), own.0)
+    })
 }
 
 /// The eye's place off the body's root (Bevy's space, metres), kept at the
@@ -1837,10 +1942,22 @@ mod piece_tests {
         let hung = hung_pieces(
             &[image.clone()],
             (Some(vitality), Some(force), Some(crosshair)),
+            &[],
             aspect,
             &settings,
         );
         assert_eq!(hung.len(), 3);
+        // A lit toggle, past the bars towards the elbow.
+        let stealth = Rect::new(0.80, 0.9, 0.82, 0.94);
+        let with = hung_pieces(
+            &[image.clone()],
+            (Some(vitality), None, None),
+            &[stealth],
+            aspect,
+            &settings,
+        );
+        assert_eq!(with.len(), 2);
+        assert!(with[1].at.y + with[1].size.y / 2.0 < -settings.vitals_length / 2.0);
         let bars: Vec<_> = hung
             .iter()
             .filter(|piece| piece.mount == vr::Mount::LeftWrist)
@@ -1855,7 +1972,7 @@ mod piece_tests {
         // The panel keeps none of the holes.
         let map = Rect::new(0.02, 0.02, 0.2, 0.3);
         let holes = [map, crosshair];
-        let pieces = hud_pieces(&[image.clone()], &settings, None, &holes);
+        let pieces = hud_pieces(&[image.clone()], &settings, (None, None), &holes);
         for piece in &pieces {
             assert_eq!(piece.mount, vr::Mount::Panel);
             for hole in holes {

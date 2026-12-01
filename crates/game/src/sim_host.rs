@@ -153,7 +153,11 @@ impl Default for StepPolicy {
 impl StepPolicy {
     pub fn from_env() -> Self {
         let batch = env_switch("KJK_STEP_BATCH", true);
-        let async_queue = batch && env_switch("KJK_STEP_ASYNC", true);
+        // The VR fork's: off unless asked for. The queue shows the world a
+        // frame and a tick behind the input and slews to catch up when it
+        // stops, which in a headset reads as sluggish moves and a swaying
+        // view.
+        let async_queue = batch && env_switch("KJK_STEP_ASYNC", !cfg!(feature = "vr"));
         Self { batch, async_queue }
     }
 }
