@@ -98,6 +98,8 @@ impl Plugin for VrViewPlugin {
             .init_resource::<TriggerHeld>()
             .init_resource::<own_hand::HasOwnHand>()
             .init_resource::<body::BodyArms>()
+            .init_resource::<body::LockNudge>()
+            .init_resource::<hands::OwnClash>()
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -148,6 +150,9 @@ impl Plugin for VrViewPlugin {
                 // `Update`), which never moves in play.
                 anchor_to_camera
                     .after(crate::play_view::Drawn)
+                    // A minigame places the camera at its rig after the play
+                    // view placed it at the parked character's eyes.
+                    .after(crate::minigame_view::draw)
                     .after(crate::play_view::OwnHeldSet)
                     .before(vr::FollowAnchor)
                     .before(TransformSystems::Propagate),
@@ -159,6 +164,7 @@ impl Plugin for VrViewPlugin {
                 (
                     body::find_arms.before(hands::hold),
                     hands::hold,
+                    hands::own_clash_fx.after(hands::hold),
                     hands::open_hand,
                     own_hand::own_hand,
                     hands::feedback,
@@ -1794,7 +1800,8 @@ fn anchor_to_camera(
     (places, parents): (Query<&Transform>, Query<&ChildOf>),
     time: Res<Time>,
     mut anchor: ResMut<vr::VrAnchor>,
-    (mut steady, mut was_first): (Local<Steady>, Local<Option<bool>>),
+    (mut steady, mut was_first, mut in_lock): (Local<Steady>, Local<Option<bool>>, Local<f32>),
+    nudge: Res<body::LockNudge>,
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
@@ -1844,9 +1851,20 @@ fn anchor_to_camera(
             };
             (own, (wanted + settings.eye_offset).max(0.1))
         });
+    // In a lock (`lock_view`, with the body the game's, `lock_pose`), the
+    // eyes go where the lock's animation has the head (and the body's
+    // nudge), not kept standing: else the body leans out before them.
+    let step = time.delta_secs() / LOCK_VIEW_S;
+    let leaning = locked && settings.lock_view >= 0.5 && settings.lock_pose >= 0.5;
+    *in_lock = if leaning {
+        (*in_lock + step).min(1.0)
+    } else {
+        (*in_lock - step).max(0.0)
+    };
     anchor.eye = match root {
         Some((body, root)) => {
-            let off = upright(camera.translation - root, standing);
+            let raw = camera.translation - root;
+            let off = upright(raw, standing).lerp(raw + nudge.0, *in_lock);
             let kept = match steady.0 {
                 Some((was, kept)) if was == body && kept.distance(off) < STEADY_JUMP_M => {
                     kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
@@ -1862,6 +1880,9 @@ fn anchor_to_camera(
         }
     };
 }
+
+/// How long the view takes to go to the head in a lock, and back (s).
+const LOCK_VIEW_S: f32 = 0.3;
 
 /// Whether a minigame (a swoop race, the Hawk's turret) has the view now
 /// (`minigame_view::takes_view`).

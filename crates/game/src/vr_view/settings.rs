@@ -100,7 +100,9 @@ pub struct VrSettings {
     pub eye_height: f32,
     pub lock_chance: f32,
     pub lock_pose: f32,
+    pub lock_view: f32,
     pub blades_collide: f32,
+    pub hands_collide: f32,
     pub blades_collide_speed: f32,
     pub lock_pull: f32,
     pub terminal_width: f32,
@@ -207,7 +209,9 @@ impl Default for VrSettings {
             eye_height: 0.0,
             lock_chance: 0.0,
             lock_pose: 0.0,
+            lock_view: 0.0,
             blades_collide: 0.0,
+            hands_collide: 0.0,
             blades_collide_speed: 0.0,
             lock_pull: 0.0,
             terminal_width: 0.0,
@@ -253,7 +257,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 102] = [
+const KEYS: [Key; 104] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -612,6 +616,13 @@ const KEYS: [Key; 102] = [
         field: |s| &mut s.blades_collide,
     },
     Key {
+        name: "hands_collide",
+        about: "1: your body's hands (empty, or holding a blade) stop at walls and at other characters rather than passing into them; 0: they go where your controllers are.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.hands_collide,
+    },
+    Key {
         name: "blades_collide_speed",
         about: "With blades_collide 1: up to how fast (metres a second) your two blades may swing into each other and still meet rather than pass through between frames. Higher catches faster swings, but blades held near each other may then catch where they did not touch.",
         default: 10.0,
@@ -624,6 +635,13 @@ const KEYS: [Key; 102] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.lock_pose,
+    },
+    Key {
+        name: "lock_view",
+        about: "With lock_pose 1: 1 puts your view in the lock where the lock's animation has your character's head (leaning into the lock); 0 keeps it standing where you stand.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.lock_view,
     },
     Key {
         name: "lock_pull",
@@ -1110,6 +1128,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "hit_rumble",
             "blades_collide",
             "blades_collide_speed",
+            "hands_collide",
         ],
     ),
     (
@@ -1126,6 +1145,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         &[
             "lock_chance",
             "lock_pose",
+            "lock_view",
             "lock_pull",
             "lock_push",
             "lock_foe_rate",

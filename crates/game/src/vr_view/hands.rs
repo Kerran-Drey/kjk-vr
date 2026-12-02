@@ -104,6 +104,13 @@ pub(crate) struct HeldPlaces {
     /// Both hands on a two-ended blade with both its blades lit, held as a
     /// staff (else as a one-ended blade).
     pub left_staff: bool,
+    /// In a lock (`lock_pose`): from the own blade's nearest point to the
+    /// nearest other blade's (the foe's), as drawn last frame; the body is
+    /// nudged along it until they meet (`body::reach`).
+    pub lock_gap: Option<Vec3>,
+    /// The right hand's gun from its grip to its muzzle (the world): the
+    /// free left hand keeps out of it (`body::reach`).
+    pub gun: Option<(Vec3, Vec3)>,
 }
 
 /// A weapon held in a hand this frame: the hook it hangs from (under the
@@ -152,6 +159,25 @@ pub(super) struct Taken {
     near: Option<Vec3>,
     /// Since the lock's blade gap was last logged (s).
     lock_logged: f32,
+    /// Each hand's blades last frame (start, end): how fast they met.
+    last_segments: [Vec<(Vec3, Vec3)>; 2],
+}
+
+/// Where the own two held blades touch this frame (`blades_collide`), for
+/// the sparks and the clang (`own_clash_fx`).
+#[derive(Resource, Default)]
+pub(crate) struct OwnClash(pub Option<Clash>);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Clash {
+    /// Between the two blades where they touch (Bevy's space).
+    pub at: Vec3,
+    /// From the right's blade toward the left's there.
+    pub normal: Vec3,
+    /// Whether each (right, left) is a lightsaber's.
+    pub sabers: [bool; 2],
+    /// How fast they came together there (metres a second).
+    pub speed: f32,
 }
 
 /// A weapon hung from a controller's grip pose (`grip`): the hand node it
@@ -224,7 +250,12 @@ pub(super) fn hold(
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
     mut commands: Commands,
-    (time, mut places, mut gun_line): (Res<Time>, ResMut<HeldPlaces>, ResMut<GunLine>),
+    (time, mut places, mut gun_line, mut clash): (
+        Res<Time>,
+        ResMut<HeldPlaces>,
+        ResMut<GunLine>,
+        ResMut<OwnClash>,
+    ),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
     let (who, body, held_hands, doubles) = held
@@ -307,6 +338,9 @@ pub(super) fn hold(
     let mut touching = false;
     let mut lock_gaps: Vec<(usize, Option<f32>)> = Vec::new();
     let mut near = None;
+    let mut clashed = None;
+    let mut right_saber = false;
+    let mut segments_now: [Vec<(Vec3, Vec3)>; 2] = Default::default();
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
         let (Some(grip), Some(grip_at)) = (grips[n], hand.grip) else {
@@ -403,12 +437,15 @@ pub(super) fn hold(
                             .filter_map(segment)
                             .map(move |other| {
                                 let (p, q) = closest_between(own, other);
-                                p.distance(q)
+                                q - p
                             })
                             .collect::<Vec<_>>()
                     })
-                    .min_by(f32::total_cmp);
-                lock_gaps.push((n, nearest));
+                    .min_by(|a, b| a.length().total_cmp(&b.length()));
+                if n == 0 || placed.lock_gap.is_none() {
+                    placed.lock_gap = nearest.or(placed.lock_gap);
+                }
+                lock_gaps.push((n, nearest.map(Vec3::length)));
             }
             continue;
         }
@@ -554,15 +591,40 @@ pub(super) fn hold(
                     taken.parted = Some(way);
                     touching = true;
                 }
-                near =
-                    match nearest_between(&blade_segments(&holding, place, drawn), &right_segments)
-                    {
-                        Some((distance, way)) if distance < reach => Some(way),
-                        _ => None,
+                let ours = blade_segments(&holding, place, drawn);
+                near = match nearest_between(&ours, &right_segments) {
+                    Some((distance, way)) if distance < reach => Some(way),
+                    _ => None,
+                };
+                // Touching: where, and how fast they came together there
+                // (each blade's point there against last frame's blade).
+                if let Some((p, q)) = nearest_points(&ours, &right_segments)
+                    .filter(|(p, q)| p.distance(*q) <= BLADES_TOUCH_M + 0.005)
+                {
+                    let dt = time.delta_secs().max(1e-3);
+                    let moved = |point: Vec3, was: &[(Vec3, Vec3)]| {
+                        was.iter()
+                            .map(|&segment| point - closest_between(segment, (point, point)).0)
+                            .min_by(|a, b| a.length().total_cmp(&b.length()))
+                            .unwrap_or(Vec3::ZERO)
                     };
+                    let speed = (moved(p, &taken.last_segments[1])
+                        - moved(q, &taken.last_segments[0]))
+                    .length()
+                        / dt;
+                    clashed = Some(Clash {
+                        at: (p + q) / 2.0,
+                        normal: (p - q).normalize_or_zero(),
+                        sabers: [right_saber, holding.blade_spec.is_some()],
+                        speed,
+                    });
+                }
+                segments_now[1] = ours;
             }
             if n == 0 {
                 right_segments = blade_segments(&holding, place, drawn);
+                right_saber = holding.blade_spec.is_some();
+                segments_now[0] = right_segments.clone();
             }
         }
         // How it is held, for the body's hand.
@@ -645,11 +707,21 @@ pub(super) fn hold(
             let barrel = place.transform_vector3(axes.barrel).normalize_or_zero();
             (muzzle, barrel)
         });
+        if n == 0 {
+            placed.gun = guns[0].map(|(muzzle, barrel)| {
+                let grip = Vec3::from(place.translation);
+                // From a little behind the grip (the stock, the hand).
+                let back = grip - barrel * (muzzle - grip).dot(barrel).abs().max(0.1) * 0.25;
+                (back, muzzle)
+            });
+        }
     }
     if !touching {
         taken.parted = None;
     }
     taken.near = near;
+    taken.last_segments = segments_now;
+    clash.0 = clashed;
     let let_go: Vec<Entity> = (taken.weapons.keys())
         .filter(|weapon| !kept.contains(weapon))
         .copied()
@@ -1040,6 +1112,85 @@ fn nearest_between(ours: &[(Vec3, Vec3)], theirs: &[(Vec3, Vec3)]) -> Option<(f3
         .flat_map(|&a| theirs.iter().map(move |&b| closest_between(a, b)))
         .filter_map(|(p, q)| Some(((p - q).length(), (p - q).try_normalize()?)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The nearest points of two sets of blades (on the first's, the second's).
+fn nearest_points(ours: &[(Vec3, Vec3)], theirs: &[(Vec3, Vec3)]) -> Option<(Vec3, Vec3)> {
+    ours.iter()
+        .flat_map(|&a| theirs.iter().map(move |&b| closest_between(a, b)))
+        .min_by(|(p1, q1), (p2, q2)| p1.distance(*q1).total_cmp(&p2.distance(*q2)))
+}
+
+/// The wall's sparks a lightsaber makes (`blade_fx`), where the own blades
+/// touch.
+const CLASH_SPARKS: &str = "sparks/spark_nosnd";
+/// Sparks again at most this often while the blades touch (s).
+const SPARK_EVERY_S: f32 = 0.05;
+/// Two melee blades clang when they come together at least this fast
+/// (metres a second), and again only after `CLANG_GAP_S`.
+const CLANG_SPEED: f32 = 2.0;
+const CLANG_GAP_S: f32 = 0.4;
+
+/// The own two held blades touching (`OwnClash`): a lightsaber among them
+/// sparks there as on a wall; two melee blades meeting fast clang, as a
+/// parry does (the weapon's `clash` sound), not again for a moment.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn own_clash_fx(
+    clash: Res<OwnClash>,
+    held: Option<Res<OwnHeld>>,
+    presented: Option<Res<crate::sim_host::PresentedSnapshot>>,
+    swap: Option<Res<crate::sim_host::SceneSwap>>,
+    kotor: Option<Res<crate::weapon_sounds::WeaponSounds>>,
+    time: Res<Time>,
+    (bursts, cues): (
+        Option<ResMut<crate::combat_fx::Bursts>>,
+        Option<ResMut<crate::sound::Cues>>,
+    ),
+    mut since: Local<(f32, f32)>,
+) {
+    since.0 += time.delta_secs();
+    since.1 += time.delta_secs();
+    let (Some(clash), Some(presented)) = (clash.0, presented) else {
+        return;
+    };
+    let at = crate::scene::game_to_bevy().inverse() * clash.at;
+    let normal = crate::scene::game_to_bevy().inverse() * clash.normal;
+    let ms = crate::sim_host::view_ms(&presented.0) as f32;
+    if clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
+        since.0 = 0.0;
+        if let Some(mut bursts) = bursts {
+            bursts.0.push(crate::combat_fx::Burst {
+                effect: CLASH_SPARKS,
+                at,
+                normal: normal.try_normalize().unwrap_or(Vec3::Z),
+                ms,
+                times: 1,
+                axis: None,
+            });
+        }
+    }
+    if !clash.sabers.contains(&true) && clash.speed >= CLANG_SPEED && since.1 >= CLANG_GAP_S {
+        since.1 = 0.0;
+        let current = presented.0.current();
+        let name = held
+            .as_deref()
+            .and_then(|held| held.who)
+            .zip(kotor.as_deref())
+            .zip(swap.as_deref())
+            .and_then(|((who, kotor), swap)| {
+                let entity = crate::cast::entity(current, who)?;
+                let objects = sim::Instances::in_snapshot(&swap.level, current);
+                let row = kotor.row(entity, current, &objects)?;
+                let mut rng = asset_ja::fx::Rng((ms as i32).wrapping_mul(31));
+                kotor.clash(row, &mut rng)
+            });
+        if let (Some(name), Some(mut cues)) = (name, cues) {
+            cues.0.push(crate::sound::Cue {
+                channel: audio::Channel::Weapon,
+                ..crate::sound::Cue::at(name, at, ms)
+            });
+        }
+    }
 }
 
 /// The nearest points of two segments (on the first, on the second).

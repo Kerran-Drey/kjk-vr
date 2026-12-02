@@ -664,7 +664,7 @@ pub fn takes_view(snapshot: &sim::Snapshot, seat: Seat) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw(
+pub(crate) fn draw(
     mut view: ResMut<MinigameView>,
     presented: Res<PresentedSnapshot>,
     swap: Res<SceneSwap>,

@@ -83,6 +83,22 @@ pub(super) struct BodyIr {
     fingers: Vec<(usize, Quat)>,
 }
 
+/// How far the drawn body moves in a lock to bring its blade onto the
+/// foe's (`LockNudge`), at most (metres).
+const LOCK_NUDGE_M: f32 = 0.4;
+/// How near the two blades are brought (metres): touching.
+const LOCK_TOUCH_M: f32 = 0.02;
+/// How quickly the nudge closes the gap, and lets go after (s).
+const LOCK_NUDGE_S: f32 = 0.2;
+
+/// How far the own body is drawn moved in a saber lock so its blade meets
+/// the foe's as the two lock animations mean (Bevy's space): the view
+/// moves with it (`anchor_to_camera`). The two animations meet only with
+/// both bodies just where the game stands them; the drawn own body is not
+/// quite there, by up to a quarter metre as logged.
+#[derive(Resource, Default)]
+pub(crate) struct LockNudge(pub Vec3);
+
 /// The upper torso's names: the skin's bone, else the torso's.
 const TORSO: [&str; 3] = ["torsoupr_g", "torso_g", "torso"];
 
@@ -392,13 +408,31 @@ pub(super) fn reach(
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
     (mut changed, mut blend, mut pulled): (Local<Changed>, Local<f32>, Local<[Option<Vec3>; 2]>),
+    mut nudge: ResMut<LockNudge>,
+    (swap, doors, heights): (
+        Option<Res<crate::sim_host::SceneSwap>>,
+        Option<Res<crate::sim_host::PresentedDoors>>,
+        Option<Res<crate::cast::BodyHeights>>,
+    ),
 ) {
     changed.put_back(&mut transforms);
     let who = held.as_deref().and_then(|held| held.who);
     let body = held.as_deref().and_then(|held| held.body);
     let (Some(body), Some(both), true) = (body, arms.arms, arms.shown) else {
         *blend = 0.0;
+        nudge.0 = Vec3::ZERO;
         return;
+    };
+    // In a lock, the body moved along what still parts the blades, a share
+    // a frame, until they touch; after, back.
+    let rate = (time.delta_secs() / LOCK_NUDGE_S).min(1.0);
+    nudge.0 = match places.lock_gap {
+        Some(gap) => {
+            let short = gap.length() - LOCK_TOUCH_M;
+            let step = gap.normalize_or_zero() * short.max(0.0) * rate;
+            (nudge.0 + step).clamp_length_max(LOCK_NUDGE_M)
+        }
+        None => nudge.0 * (1.0 - rate),
     };
     let wanted = if the_games(presented.as_deref(), who, settings.lock_pose >= 0.5) {
         0.0
@@ -460,7 +494,7 @@ pub(super) fn reach(
         let wanted = head_at + back * settings.body_back - shoulders;
         let wanted = Vec3::new(wanted.x, 0.0, wanted.z)
             .clamp_length_max(settings.body_follow + settings.body_back.abs());
-        let moved = over.inverse().transform_vector3(wanted * w);
+        let moved = over.inverse().transform_vector3(wanted * w + nudge.0);
         if let Ok(mut root) = transforms.get_mut(body) {
             root.translation += moved;
         }
@@ -669,6 +703,30 @@ pub(super) fn reach(
                         }
                         None => on,
                     };
+                    // Beyond the left arm's reach (a wheel strike brings the
+                    // staff's far end up and away), the hand slides along the
+                    // staff toward the shoulder, rather than leaving it.
+                    let on = match right_hilt.filter(|_| places.left_staff) {
+                        Some((_, way)) => {
+                            let joint = |bone| {
+                                world(bone, &transforms).map(|at| Vec3::from(at.translation))
+                            };
+                            match (joint(arm.bicep), joint(arm.forearm), joint(arm.hand)) {
+                                (Some(shoulder), Some(elbow), Some(wrist)) => {
+                                    let own = shoulder.distance(elbow) + elbow.distance(wrist);
+                                    let length = if settings.arm_length > 0.0 {
+                                        settings.arm_length / settings.world_scale.max(0.1)
+                                    } else {
+                                        own
+                                    };
+                                    let most = length * settings.arm_stretch.max(1.0) * REACH_SHARE;
+                                    on + way * within_reach(on - shoulder, way, most)
+                                }
+                                _ => on,
+                            }
+                        }
+                        None => on,
+                    };
                     let (hand_at, off) = hooked(hook, &transforms)?;
                     let (size, _, _) = hand_at.to_scale_rotation_translation();
                     let turned = right_held
@@ -725,11 +783,71 @@ pub(super) fn reach(
         }
         let (wrist, hand, scale) = match holding.map(|(at, turned, ..)| (at, turned)).or(gripping) {
             Some((at, turned)) => (at, turned, 1.0),
-            None => (
-                aim_at + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back),
-                free,
-                settings.arm_scale,
-            ),
+            None => {
+                let wrist = aim_at
+                    + aim_turn * Vec3::new(0.0, settings.hand_up, WRIST_M + settings.hand_back);
+                // The free left hand kept out of the right hand's gun.
+                let wrist = match places.gun.filter(|_| left) {
+                    Some(gun) => wrist + out_of(gun, [wrist, aim_at], right),
+                    None => wrist,
+                };
+                (wrist, free, settings.arm_scale)
+            }
+        };
+        // A free hand, or one holding a blade (which is placed from it),
+        // kept out of walls and other characters (`hands_collide`); not a
+        // gun's (its aim is the controller's) nor a hand on another's grip.
+        let blade_or_free = match places.hooks[side] {
+            Some(held) => held.roll.is_some(),
+            None => gripping.is_none(),
+        };
+        let wrist = match (
+            settings.hands_collide >= 0.5 && blade_or_free,
+            world(arm.bicep, &transforms).map(|at| Vec3::from(at.translation)),
+            presented.as_deref(),
+        ) {
+            (true, Some(shoulder), Some(presented)) => {
+                let middle = wrist + hand * arm.offset.inverse() * Vec3::NEG_Z * WRIST_M;
+                let mut push = Vec3::ZERO;
+                if let Some(swap) = swap.as_ref() {
+                    let states = doors
+                        .as_deref()
+                        .and_then(|doors| doors.of(&presented.0, swap));
+                    let hit = |from: Vec3, to: Vec3| {
+                        let to_game = crate::scene::game_to_bevy().inverse();
+                        let (from, to) = (to_game * from, to_game * to);
+                        let trace = swap.level.with_unremembered(states.as_deref(), |world| {
+                            world.trace(
+                                (from * UNIT).to_array(),
+                                (to * UNIT).to_array(),
+                                &collision::Extents::POINT,
+                                collision::Contents::SOLID,
+                            )
+                        });
+                        (trace.fraction < 1.0 && !trace.start_solid).then_some(trace.fraction)
+                    };
+                    push += short_of_walls(shoulder, middle, hit);
+                }
+                let others = presented
+                    .0
+                    .current()
+                    .entities
+                    .iter()
+                    .filter(|entity| {
+                        Some(entity.id) != who && entity.fighter.as_ref().is_some_and(|f| f.alive())
+                    })
+                    .map(|entity| {
+                        let height = heights
+                            .as_deref()
+                            .and_then(|heights| heights.0.get(&entity.id).copied())
+                            .unwrap_or(1.8);
+                        let foot = crate::scene::game_to_bevy() * Vec3::from(entity.position);
+                        (foot, height)
+                    });
+                push += out_of_bodies(middle + push, others);
+                wrist + push
+            }
+            _ => wrist,
         };
         let outward = right * -mirror;
         let posed = -up + outward * settings.elbow_out + back * ELBOW_BACK;
@@ -971,6 +1089,112 @@ fn mirrored_grip(right: Quat, way: Vec3, offset: Quat) -> Option<Quat> {
     left.is_finite().then(|| (left * offset).normalize())
 }
 
+/// A hand's reach into a wall: its middle is kept this far short of it
+/// (metres).
+const WALL_MARGIN_M: f32 = 0.05;
+/// Another character, to a hand: a standing column this wide (metres) as
+/// tall as it is.
+const BODY_RADIUS_M: f32 = 0.18;
+/// Game units a metre (`asset_ja::UNIT`).
+const UNIT: f32 = asset_ja::UNIT;
+
+/// How far a hand whose middle is at `middle` must come back toward the
+/// shoulder to stay `WALL_MARGIN_M` short of a wall between them: `hit`
+/// traces the level from one to the other (a little past) and says how far
+/// along it met it.
+fn short_of_walls(shoulder: Vec3, middle: Vec3, hit: impl Fn(Vec3, Vec3) -> Option<f32>) -> Vec3 {
+    let way = middle - shoulder;
+    let Some(along) = way.try_normalize() else {
+        return Vec3::ZERO;
+    };
+    let past = middle + along * WALL_MARGIN_M;
+    match hit(shoulder, past) {
+        Some(fraction) => {
+            let wall = shoulder + (past - shoulder) * fraction;
+            let wanted = wall - along * WALL_MARGIN_M;
+            // Never back past the shoulder.
+            let back = (middle - wanted).dot(along).clamp(0.0, way.length());
+            -along * back
+        }
+        None => Vec3::ZERO,
+    }
+}
+
+/// How far a hand at `middle` must move to keep out of other characters
+/// (`(feet, height)`, Bevy's space, Y up): straight out of each one's
+/// column it is inside, by the deepest.
+fn out_of_bodies(middle: Vec3, others: impl Iterator<Item = (Vec3, f32)>) -> Vec3 {
+    let clear = BODY_RADIUS_M + HAND_RADIUS_M;
+    others
+        .filter(|(feet, height)| middle.y >= feet.y && middle.y <= feet.y + height)
+        .map(|(feet, _)| {
+            let off = Vec3::new(middle.x - feet.x, 0.0, middle.z - feet.z);
+            let distance = off.length();
+            off.try_normalize().unwrap_or(Vec3::X) * (clear - distance).max(0.0)
+        })
+        .max_by(|a, b| a.length().total_cmp(&b.length()))
+        .unwrap_or(Vec3::ZERO)
+}
+
+/// How much of the arm's whole reach a hand on a staff may ask for.
+const REACH_SHARE: f32 = 0.95;
+/// How far along a staff a hand slides to stay in reach, at most (metres).
+const MOST_SLIDE_M: f32 = 0.3;
+/// A held gun's thickness about its barrel, and a hand's (metres).
+const GUN_RADIUS_M: f32 = 0.04;
+const HAND_RADIUS_M: f32 = 0.045;
+
+/// How far along `way` from a point `off` from the shoulder a hand must
+/// slide to be within `most` of it: none when it is; else the nearer of
+/// the two places at `most`, or the nearest place there is when none is
+/// that near; at most `MOST_SLIDE_M` either way.
+fn within_reach(off: Vec3, way: Vec3, most: f32) -> f32 {
+    let way = way.normalize_or_zero();
+    if off.length() <= most || way == Vec3::ZERO {
+        return 0.0;
+    }
+    let along = off.dot(way);
+    let spare = along * along - off.length_squared() + most * most;
+    let slide = if spare < 0.0 {
+        -along
+    } else {
+        let root = spare.sqrt();
+        let (a, b) = (-along - root, -along + root);
+        if a.abs() < b.abs() { a } else { b }
+    };
+    slide.clamp(-MOST_SLIDE_M, MOST_SLIDE_M)
+}
+
+/// How far the hand at `points` (its wrist, its middle) must move to keep
+/// out of a gun lying from `gun.0` to `gun.1`: the deepest of them pushed
+/// straight off its barrel (toward the body's left when it is on it).
+fn out_of(gun: (Vec3, Vec3), points: [Vec3; 2], right: Vec3) -> Vec3 {
+    let clear = GUN_RADIUS_M + HAND_RADIUS_M;
+    points
+        .into_iter()
+        .filter(|point| point.is_finite())
+        .map(|point| {
+            let on = nearest_on(gun, point);
+            let off = point - on;
+            let distance = off.length();
+            let way = off.try_normalize().unwrap_or(-right);
+            way * (clear - distance).max(0.0)
+        })
+        .max_by(|a, b| a.length().total_cmp(&b.length()))
+        .unwrap_or(Vec3::ZERO)
+}
+
+/// The point of the segment `(a, b)` nearest `p`.
+fn nearest_on((a, b): (Vec3, Vec3), p: Vec3) -> Vec3 {
+    let ab = b - a;
+    let t = if ab.length_squared() > 1e-9 {
+        ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    a + ab * t
+}
+
 /// 0 below `from`, 1 above `to`, eased between.
 fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
@@ -1114,6 +1338,64 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn a_hand_stops_short_of_a_wall() {
+        // A wall half way from the shoulder to past the hand.
+        let shoulder = Vec3::ZERO;
+        let middle = Vec3::new(0.0, 0.0, -0.6);
+        let back = short_of_walls(shoulder, middle, |_, _| Some(0.5));
+        let ended = middle + back;
+        let wall = -(0.6 + WALL_MARGIN_M) * 0.5;
+        assert!((ended.z - (wall + WALL_MARGIN_M)).abs() < 1e-5, "{ended:?}");
+        // No wall: nothing.
+        assert_eq!(short_of_walls(shoulder, middle, |_, _| None), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_hand_keeps_out_of_another_body() {
+        let feet = Vec3::new(0.1, 0.0, 0.0);
+        let push = out_of_bodies(Vec3::new(0.0, 1.0, 0.0), [(feet, 1.8)].into_iter());
+        assert!(push.x < 0.0);
+        assert!((push.length() - (BODY_RADIUS_M + HAND_RADIUS_M - 0.1)).abs() < 1e-5);
+        // Above its head: nothing.
+        assert_eq!(
+            out_of_bodies(Vec3::new(0.0, 2.0, 0.0), [(feet, 1.8)].into_iter()),
+            Vec3::ZERO
+        );
+    }
+
+    #[test]
+    fn a_hand_slides_along_a_staff_into_reach() {
+        // In reach: stays.
+        assert_eq!(within_reach(Vec3::new(0.0, 0.0, -0.5), Vec3::X, 0.6), 0.0);
+        // 0.7 m out along the staff's line, the shoulder 0.3 off it: slides
+        // back toward the shoulder until 0.6 away.
+        let off = Vec3::new(0.7, 0.0, -0.3);
+        let slide = within_reach(off, Vec3::X, 0.6);
+        assert!(slide < 0.0);
+        assert!(((off + Vec3::X * slide).length() - 0.6).abs() < 1e-4);
+        // Never further than MOST_SLIDE_M.
+        assert!(within_reach(Vec3::new(2.0, 0.0, -0.3), Vec3::X, 0.6) >= -MOST_SLIDE_M);
+    }
+
+    #[test]
+    fn a_free_hand_keeps_out_of_a_gun() {
+        let gun = (Vec3::ZERO, Vec3::new(0.0, 0.0, -0.3));
+        // A hand 2 cm off the barrel: pushed out to clear it, sideways.
+        let push = out_of(
+            gun,
+            [Vec3::new(0.02, 0.0, -0.15), Vec3::new(0.5, 0.0, 0.0)],
+            Vec3::X,
+        );
+        assert!((push.length() - (GUN_RADIUS_M + HAND_RADIUS_M - 0.02)).abs() < 1e-5);
+        assert!(push.x > 0.0);
+        // Clear of it: nothing.
+        assert_eq!(
+            out_of(gun, [Vec3::new(0.3, 0.0, 0.0); 2], Vec3::X),
+            Vec3::ZERO
+        );
     }
 
     #[test]
