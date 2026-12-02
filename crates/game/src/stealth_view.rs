@@ -68,6 +68,11 @@ impl Default for Cloaks {
     }
 }
 
+/// Weapons hung away from their character's model (the VR fork's: in the
+/// headset's hands), covered with it while it is in stealth.
+#[derive(Resource, Default)]
+pub struct HeldAway(pub Vec<(SimId, Entity)>);
+
 /// Each frame: the look on those newly in stealth, and on a weapon one of
 /// them has drawn since; none on those out of it.
 #[allow(clippy::too_many_arguments)]
@@ -79,6 +84,7 @@ pub fn cloaks(
     (odyssey, mut materials): (Res<Assets<OdysseyMaterial>>, ResMut<Assets<GlowMaterial>>),
     mut cloaks: ResMut<Cloaks>,
     mut commands: Commands,
+    away: Option<Res<HeldAway>>,
 ) {
     let stealthed: Vec<SimId> = presented
         .0
@@ -124,6 +130,18 @@ pub fn cloaks(
             (&odyssey, &mut materials),
             &mut commands,
         );
+        for &(_, weapon) in away
+            .iter()
+            .flat_map(|away| &away.0)
+            .filter(|(by, _)| *by == id)
+        {
+            glow.cover(
+                weapon,
+                (&children, &meshes),
+                (&odyssey, &mut materials),
+                &mut commands,
+            );
+        }
         glow.play((now - *since) as f32, &mut materials);
     }
 }

@@ -56,6 +56,52 @@ use crate::sim_host::{OwnSeat, PresentedSnapshot, SceneSwap};
 use crate::sound::{Added, Cue, Cues, Forget, Hold, Loops};
 use crate::viewer;
 
+/// The VR fork's: how far the camera rig's nodes stand from its camera
+/// hook up and down, times their own (its HUD: the start lights over the
+/// view, the gear under it, nearer the middle than a headset shows well).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct HudSpread(pub f32);
+
+/// The rig's nodes moved `spread` times as far above and below its camera
+/// hook (the hook's up), each keeping its turn and size; the hook stays.
+/// After `animate`, which poses every node afresh each frame.
+fn spread_from_hook(rig: &Spawned, spread: f32, transforms: &mut Query<&mut Transform>) {
+    let ir = &rig.model.placed.ir;
+    let Some(hook) = ir.node_index(hooks::CAMERA_HOOK) else {
+        return;
+    };
+    let was: Vec<Mat4> = (0..rig.nodes.len())
+        .map(|k| node_matrix(rig, k, |e| transforms.get(e).ok().map(|t| t.to_matrix())))
+        .collect();
+    let Some(&at_hook) = was.get(hook) else {
+        return;
+    };
+    let from_hook = at_hook.inverse();
+    let moved: Vec<Vec3> = was
+        .iter()
+        .map(|matrix| {
+            let off = from_hook.transform_point3(matrix.w_axis.truncate());
+            at_hook.transform_point3(Vec3::new(off.x, off.y * spread, off.z))
+        })
+        .collect();
+    for (k, &entity) in rig.nodes.iter().enumerate() {
+        let over = match ir.nodes.get(k).and_then(|node| node.parent) {
+            Some(parent) if parent < was.len() => {
+                let mut over = was[parent];
+                over.w_axis = moved[parent].extend(1.0);
+                over
+            }
+            _ => Mat4::IDENTITY,
+        };
+        let at = over.inverse().transform_point3(moved[k]);
+        if at.is_finite()
+            && let Ok(mut transform) = transforms.get_mut(entity)
+        {
+            transform.translation = at;
+        }
+    }
+}
+
 /// The rig node the camera stands at.
 /// Bullets of one model drawn at once, at most.
 const BULLETS_DRAWN: usize = 48;
@@ -663,7 +709,7 @@ pub fn takes_view(snapshot: &sim::Snapshot, seat: Seat) -> bool {
     snapshot.minigame.is_some() && snapshot.talk_for(seat).is_none()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn draw(
     mut view: ResMut<MinigameView>,
     presented: Res<PresentedSnapshot>,
@@ -672,10 +718,11 @@ pub(crate) fn draw(
     mut transforms: Query<&mut Transform>,
     mut visibility: Query<&mut Visibility>,
     mut cameras: Query<(Entity, &mut Projection), SceneCamera>,
-    (mut facts, dump_due, own): (
+    (mut facts, dump_due, own, spread): (
         ResMut<console::DumpFacts>,
         Res<console::DumpDue>,
         Option<Res<OwnSeat>>,
+        Option<Res<HudSpread>>,
     ),
 ) {
     let view = &mut *view;
@@ -860,6 +907,12 @@ pub(crate) fn draw(
             Vec::new(),
             &mut transforms,
         );
+        if let Some(spread) = spread
+            .as_deref()
+            .filter(|spread| (spread.0 - 1.0).abs() > 1e-3)
+        {
+            spread_from_hook(rig, spread.0, &mut transforms);
+        }
     }
     // The guns, where their nodes are on their followers' models.
     for gun in &mut drawn.guns {

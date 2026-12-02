@@ -387,6 +387,21 @@ fn the_games(
         || (fighter.blasted_ms > 0 && snapshot.time_ms < fighter.blasted_ms + THROWN_MS)
 }
 
+/// Whether the own character is in a saber lock now.
+fn in_lock(
+    presented: Option<&crate::sim_host::PresentedSnapshot>,
+    who: Option<sim::SimId>,
+) -> bool {
+    presented.zip(who).is_some_and(|(presented, who)| {
+        presented
+            .0
+            .current()
+            .get(who)
+            .and_then(|body| body.fighter.as_ref())
+            .is_some_and(|fighter| fighter.saber.lock.is_some())
+    })
+}
+
 /// The body scaled, moved under the head, its torso turned, its arms
 /// reaching for the controllers (`full_body`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -554,14 +569,29 @@ pub(super) fn reach(
     }
     let mut right_held: Option<Quat> = None;
     let mut right_holds = false;
+    // In a lock (`lock_pose`) with one weapon, a blade, in the right hand:
+    // the left hand on its hilt as the flat stance holds it with two, the
+    // right hand (and the blade) the lock's animation's.
+    let lock_grip = settings.lock_pose >= 0.5
+        && in_lock(presented.as_deref(), who)
+        && held.as_deref().is_some_and(|held| {
+            held.hands[1].is_none()
+                && held.hands[0]
+                    .as_ref()
+                    .is_some_and(|hand| hand.gun.is_none())
+        });
     // The right hand's blade as it is placed: a point on its hilt's axis,
     // and its way.
     let mut right_hilt: Option<(Vec3, Vec3)> = None;
     for side in 0..2 {
         let left = side == 1;
-        let Some((aim_turn, aim_at)) = controllers[side].filter(|_| w > 0.0) else {
+        // How much of the arm is ours: the left's wholly on the hilt in a
+        // lock.
+        let weight = if left && lock_grip { 1.0 } else { w };
+        let Some((aim_turn, aim_at)) = controllers[side].filter(|_| weight > 0.0) else {
             continue;
         };
+        let on_blade = two_handed.1.blade || lock_grip;
         let arm = both[side];
         let mirror = if left { 1.0 } else { -1.0 };
         let turn = aim_turn * Quat::from_rotation_z(mirror * settings.hand_roll.to_radians());
@@ -644,16 +674,14 @@ pub(super) fn reach(
         // measured on an odd body, not).
         let stance = held
             .as_deref()
-            .filter(|_| right_holds && !(two_handed.1.blade && places.left_staff))
-            .and_then(|held| held.two_handed_grip[usize::from(!two_handed.1.blade)])
+            .filter(|_| (right_holds || lock_grip) && !(on_blade && places.left_staff))
+            .and_then(|held| held.two_handed_grip[usize::from(!on_blade)])
             .filter(|(_, place)| place.length() < MAX_GRIP_M);
         let as_flat = stance.and_then(|(turn, place)| {
             let right_at = world(both[0].hand, &transforms)?;
             let mut left_at = right_at * Affine3A::from_rotation_translation(turn, place);
             // On a blade turned `left_grip_turn` about the hilt.
-            if two_handed.1.blade
-                && let Some((point, way)) = right_hilt
-            {
+            if on_blade && let Some((point, way)) = right_hilt {
                 left_at = Affine3A::from_translation(point)
                     * Affine3A::from_quat(Quat::from_axis_angle(
                         way,
@@ -686,7 +714,7 @@ pub(super) fn reach(
                 at.is_finite() && turned.is_finite() && at.distance(shoulder) <= reach * 1.25;
             sane.then_some((at, turned))
         });
-        let gripping = (left && two_handed.0 && holding.is_none())
+        let gripping = (left && (two_handed.0 || lock_grip) && holding.is_none())
             .then_some(())
             .and_then(|()| {
                 as_flat.or_else(|| {
@@ -767,7 +795,7 @@ pub(super) fn reach(
         let fingers = match (holding.is_some(), gripping.is_some()) {
             (false, false) => Some(&arms.fingers),
             // On a gun, as the game holds the hand.
-            (false, true) if !two_handed.1.blade => None,
+            (false, true) if !on_blade => None,
             // On a blade, the flat view's (`g4r1`'s on a one-ended blade,
             // `g3r1`'s on a staff).
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
@@ -777,7 +805,7 @@ pub(super) fn reach(
             for (finger, turn) in fingers {
                 changed.note(*finger, &transforms);
                 if let Ok(mut local) = transforms.get_mut(*finger) {
-                    local.rotation = local.rotation.slerp(*turn, w);
+                    local.rotation = local.rotation.slerp(*turn, weight);
                 }
             }
         }
@@ -800,6 +828,14 @@ pub(super) fn reach(
         let blade_or_free = match places.hooks[side] {
             Some(held) => held.roll.is_some(),
             None => gripping.is_none(),
+        };
+        // A hand on a staff's grip may stretch further than another (a
+        // strike far to one side takes the staff out of the other arm's
+        // reach): the upper arm, out of sight, takes it.
+        let stretch = if gripping.is_some() && places.left_staff {
+            settings.arm_stretch.max(STAFF_STRETCH)
+        } else {
+            settings.arm_stretch
         };
         let wrist = match (
             settings.hands_collide >= 0.5 && blade_or_free,
@@ -867,7 +903,7 @@ pub(super) fn reach(
             follow: settings.elbow_follow,
             scale,
             twist: settings.forearm_twist,
-            stretch: settings.arm_stretch,
+            stretch,
             // The player's arm in the world (drawn 1 / `world_scale` as
             // large as it is).
             length: (settings.arm_length > 0.0)
@@ -885,10 +921,10 @@ pub(super) fn reach(
             continue;
         }
         // Part of the way, blending in or out.
-        if w < 1.0 {
+        if weight < 1.0 {
             for (bone, was) in bones.into_iter().zip(before) {
                 if let Ok(mut local) = transforms.get_mut(bone) {
-                    local.rotation = was.slerp(local.rotation, w);
+                    local.rotation = was.slerp(local.rotation, weight);
                 }
             }
         }
@@ -996,17 +1032,19 @@ fn reach_arm(
         }
     }
     let (upper, lower) = (upper * fit, lower * fit);
-    // Out of reach: the arm drawn out to it, as far as it may.
+    // Out of reach: the arm drawn out to it, as far as it may; the upper
+    // arm takes all of it (the forearm and hand, in sight, keep theirs).
     let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
         .clamp(1.0, hold.stretch.max(1.0));
-    if stretch > 1.0 {
-        for bone in [arm.forearm, arm.hand] {
-            if let Ok(mut local) = transforms.get_mut(bone) {
-                local.translation *= stretch;
-            }
+    let upper = if stretch > 1.0 && upper > 1e-4 {
+        let longer = upper + (stretch - 1.0) * (upper + lower);
+        if let Ok(mut local) = transforms.get_mut(arm.forearm) {
+            local.translation *= longer / upper;
         }
-    }
-    let (upper, lower) = (upper * stretch, lower * stretch);
+        longer
+    } else {
+        upper
+    };
     // The elbow pulled down, back and out, and toward where the forearm
     // runs from the held hand (the held frame's +Z, back from the fingers).
     let forearm_guess = target + hold.turn * Vec3::Z * lower;
@@ -1136,10 +1174,14 @@ fn out_of_bodies(middle: Vec3, others: impl Iterator<Item = (Vec3, f32)>) -> Vec
         .unwrap_or(Vec3::ZERO)
 }
 
+/// How far a hand on a staff's grip may draw its arm out at least (times
+/// its length).
+const STAFF_STRETCH: f32 = 2.0;
+
 /// How much of the arm's whole reach a hand on a staff may ask for.
 const REACH_SHARE: f32 = 0.95;
 /// How far along a staff a hand slides to stay in reach, at most (metres).
-const MOST_SLIDE_M: f32 = 0.3;
+const MOST_SLIDE_M: f32 = 0.6;
 /// A held gun's thickness about its barrel, and a hand's (metres).
 const GUN_RADIUS_M: f32 = 0.04;
 const HAND_RADIUS_M: f32 = 0.045;

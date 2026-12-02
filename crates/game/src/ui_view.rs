@@ -393,7 +393,7 @@ impl Ui {
     /// art's bar, `ui::screens::hud::BarArt`, not the control's width, which
     /// reaches over the portrait); the stealth and solo mode toggles while
     /// lit (`TB_STEALTH`, `TB_SOLO`).
-    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 8]> {
+    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 9]> {
         self.vm.hud.as_ref()?;
         let (gui, ..) = hud_gui(self, window)?;
         let (width, height) = gui.frame();
@@ -475,7 +475,17 @@ impl Ui {
         };
         let stealth = lit("TB_STEALTH", |hud| hud.stealth);
         let solo = lit(ui::screens::hud::SOLO, |hud| hud.solo);
-        Some([map, bar, portraits, menu, vitality, force, stealth, solo])
+        // The status icons lit (the journal's, an experience gain's), by
+        // the minimap: kept whole.
+        let lit_now: Vec<&'static str> = self
+            .vm
+            .hud
+            .as_ref()
+            .map_or(Vec::new(), |hud| hud.lit.clone());
+        let status = extent(&|tag| lit_now.contains(&tag));
+        Some([
+            map, bar, portraits, menu, vitality, force, stealth, solo, status,
+        ])
     }
 
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's

@@ -87,9 +87,27 @@ const FOLLOW: f32 = 0.6;
 const SWING: f32 = 0.12;
 
 /// A standard material drawn over everything: no depth test, no depth
-/// written (as Bevy's forward decals turn the test off).
+/// written (as Bevy's forward decals turn the test off). `tested`, behind
+/// what is nearer (a forearm's HUD behind the arm), still writing none.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-pub struct OnTop {}
+#[bind_group_data(OnTopKey)]
+pub struct OnTop {
+    pub tested: bool,
+}
+
+/// What an `OnTop`'s pipeline depends on: whether it is depth tested.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OnTopKey {
+    tested: bool,
+}
+
+impl From<&OnTop> for OnTopKey {
+    fn from(material: &OnTop) -> OnTopKey {
+        OnTopKey {
+            tested: material.tested,
+        }
+    }
+}
 
 impl MaterialExtension for OnTop {
     fn enable_shadows() -> bool {
@@ -104,10 +122,12 @@ impl MaterialExtension for OnTop {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_compare = Some(CompareFunction::Always);
+            if !key.bind_group_data.tested {
+                depth.depth_compare = Some(CompareFunction::Always);
+            }
             depth.depth_write_enabled = Some(false);
         }
         Ok(())
@@ -119,7 +139,15 @@ pub(crate) type PanelMaterial = ExtendedMaterial<StandardMaterial, OnTop>;
 pub(crate) fn on_top(base: StandardMaterial) -> PanelMaterial {
     ExtendedMaterial {
         base,
-        extension: OnTop {},
+        extension: OnTop { tested: false },
+    }
+}
+
+/// `on_top`, or depth tested (`Piece::tested`).
+fn on_top_or_tested(base: StandardMaterial, tested: bool) -> PanelMaterial {
+    ExtendedMaterial {
+        base,
+        extension: OnTop { tested },
     }
 }
 
@@ -142,6 +170,9 @@ pub struct Piece {
     /// Shown whole whatever its alpha (a camera's view of the world, whose
     /// alpha is not coverage), under every piece that is not.
     pub opaque: bool,
+    /// Hidden behind what stands nearer (a forearm's HUD behind the arm),
+    /// not drawn over everything.
+    pub tested: bool,
 }
 
 impl Piece {
@@ -154,6 +185,7 @@ impl Piece {
             alpha: 1.0,
             mount: Mount::Panel,
             opaque: false,
+            tested: false,
         }
     }
 
@@ -193,6 +225,7 @@ impl Piece {
             alpha: 1.0,
             mount: Mount::Panel,
             opaque: false,
+            tested: false,
         }
     }
 }
@@ -439,6 +472,7 @@ fn make(
                 quad.piece.image == piece.image
                     && quad.piece.mount == piece.mount
                     && quad.piece.opaque == piece.opaque
+                    && quad.piece.tested == piece.tested
             })
     {
         let changed: Vec<(usize, Piece)> = current
@@ -514,18 +548,21 @@ fn make(
         .iter()
         .enumerate()
         .map(|(i, piece)| {
-            let material = materials.add(on_top(StandardMaterial {
-                base_color: tint(piece.alpha),
-                base_color_texture: Some(piece.image.clone()),
-                unlit: true,
-                alpha_mode: if piece.opaque {
-                    AlphaMode::Opaque
-                } else {
-                    AlphaMode::Premultiplied
+            let material = materials.add(on_top_or_tested(
+                StandardMaterial {
+                    base_color: tint(piece.alpha),
+                    base_color_texture: Some(piece.image.clone()),
+                    unlit: true,
+                    alpha_mode: if piece.opaque {
+                        AlphaMode::Opaque
+                    } else {
+                        AlphaMode::Premultiplied
+                    },
+                    cull_mode: None,
+                    ..default()
                 },
-                cull_mode: None,
-                ..default()
-            }));
+                piece.tested,
+            ));
             let mesh = meshes.add(piece_mesh(piece.uv));
             let entity = commands
                 .spawn((

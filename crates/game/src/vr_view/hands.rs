@@ -250,11 +250,12 @@ pub(super) fn hold(
     camera_aim: Option<ResMut<crate::sim_host::CameraAim>>,
     mut laser: ResMut<vr::VrLaser>,
     mut commands: Commands,
-    (time, mut places, mut gun_line, mut clash): (
+    (time, mut places, mut gun_line, mut clash, away): (
         Res<Time>,
         ResMut<HeldPlaces>,
         ResMut<GunLine>,
         ResMut<OwnClash>,
+        Option<ResMut<crate::stealth_view::HeldAway>>,
     ),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
 ) {
@@ -599,7 +600,7 @@ pub(super) fn hold(
                 // Touching: where, and how fast they came together there
                 // (each blade's point there against last frame's blade).
                 if let Some((p, q)) = nearest_points(&ours, &right_segments)
-                    .filter(|(p, q)| p.distance(*q) <= BLADES_TOUCH_M + 0.005)
+                    .filter(|(p, q)| touching || p.distance(*q) <= BLADES_TOUCH_M * 1.5)
                 {
                     let dt = time.delta_secs().max(1e-3);
                     let moved = |point: Vec3, was: &[(Vec3, Vec3)]| {
@@ -720,6 +721,16 @@ pub(super) fn hold(
         taken.parted = None;
     }
     taken.near = near;
+    // The weapons in the headset's hands, away from the model: covered
+    // with it in stealth (`stealth_view`).
+    if let Some(mut away) = away {
+        let now: Vec<(sim::SimId, Entity)> = who
+            .map(|who| kept.iter().map(|&root| (who, root)).collect())
+            .unwrap_or_else(Vec::new);
+        if away.0 != now {
+            away.0 = now;
+        }
+    }
     taken.last_segments = segments_now;
     clash.0 = clashed;
     let let_go: Vec<Entity> = (taken.weapons.keys())
@@ -1121,9 +1132,13 @@ fn nearest_points(ours: &[(Vec3, Vec3)], theirs: &[(Vec3, Vec3)]) -> Option<(Vec
         .min_by(|(p1, q1), (p2, q2)| p1.distance(*q1).total_cmp(&p2.distance(*q2)))
 }
 
-/// The wall's sparks a lightsaber makes (`blade_fx`), where the own blades
-/// touch.
+/// The sparks of two blades meeting, where the own blades touch: KOTOR's
+/// (`visualeffects` row, as `combat_fx` draws a clash; `script_fx`), else
+/// the wall's a lightsaber makes in JA (`blade_fx`).
+const CLASH_SPARKS_ROW: u16 = 4003;
 const CLASH_SPARKS: &str = "sparks/spark_nosnd";
+/// Game units a metre.
+const UNIT: f32 = asset_ja::UNIT;
 /// Sparks again at most this often while the blades touch (s).
 const SPARK_EVERY_S: f32 = 0.05;
 /// Two melee blades clang when they come together at least this fast
@@ -1134,7 +1149,7 @@ const CLANG_GAP_S: f32 = 0.4;
 /// The own two held blades touching (`OwnClash`): a lightsaber among them
 /// sparks there as on a wall; two melee blades meeting fast clang, as a
 /// parry does (the weapon's `clash` sound), not again for a moment.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn own_clash_fx(
     clash: Res<OwnClash>,
     held: Option<Res<OwnHeld>>,
@@ -1142,9 +1157,10 @@ pub(super) fn own_clash_fx(
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     kotor: Option<Res<crate::weapon_sounds::WeaponSounds>>,
     time: Res<Time>,
-    (bursts, cues): (
+    (bursts, cues, visuals): (
         Option<ResMut<crate::combat_fx::Bursts>>,
         Option<ResMut<crate::sound::Cues>>,
+        Option<ResMut<crate::script_fx::HookVisuals>>,
     ),
     mut since: Local<(f32, f32)>,
 ) {
@@ -1158,7 +1174,12 @@ pub(super) fn own_clash_fx(
     let ms = crate::sim_host::view_ms(&presented.0) as f32;
     if clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
         since.0 = 0.0;
-        if let Some(mut bursts) = bursts {
+        if let (Some(mut visuals), Some(_)) = (visuals, kotor.as_deref()) {
+            visuals.0.push(crate::script_fx::HookVisual {
+                row: CLASH_SPARKS_ROW,
+                place: crate::script_fx::Place::At(at * UNIT),
+            });
+        } else if let Some(mut bursts) = bursts {
             bursts.0.push(crate::combat_fx::Burst {
                 effect: CLASH_SPARKS,
                 at,
@@ -1182,8 +1203,15 @@ pub(super) fn own_clash_fx(
                 let objects = sim::Instances::in_snapshot(&swap.level, current);
                 let row = kotor.row(entity, current, &objects)?;
                 let mut rng = asset_ja::fx::Rng((ms as i32).wrapping_mul(31));
-                kotor.clash(row, &mut rng)
+                kotor
+                    .clash(row, &mut rng)
+                    .or_else(|| kotor.parry(row, &mut rng))
             });
+        info!(
+            "vr: the own blades met at {:.1} m/s: {}",
+            clash.speed,
+            name.as_deref().unwrap_or("(no clash sound for the weapon)")
+        );
         if let (Some(name), Some(mut cues)) = (name, cues) {
             cues.0.push(crate::sound::Cue {
                 channel: audio::Channel::Weapon,

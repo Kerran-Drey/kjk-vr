@@ -703,7 +703,14 @@ impl Move<'_, '_> {
             self.ps.torso.timer = 0;
         }
         if arms.fighter.weapon_wait_ms < 1 && wants {
-            self.light(arms);
+            // Blades in tracked hands (the VR fork's) light where they are
+            // held: no draw flourish of the body (its legs would take the
+            // stance a moment).
+            if self.tracked_blades() {
+                self.ignite(arms);
+            } else {
+                self.light(arms);
+            }
         }
         if arms.fighter.weapon_wait_ms > 0 {
             arms.fighter.weapon_wait_ms -= self.ms;

@@ -100,6 +100,8 @@ impl Plugin for VrViewPlugin {
             .init_resource::<body::BodyArms>()
             .init_resource::<body::LockNudge>()
             .init_resource::<hands::OwnClash>()
+            .init_resource::<crate::stealth_view::HeldAway>()
+            .insert_resource(crate::minigame_view::HudSpread(1.0))
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -108,7 +110,7 @@ impl Plugin for VrViewPlugin {
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
-            .add_systems(Update, tune_combat)
+            .add_systems(Update, (tune_combat, minigame_tuning))
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
             .init_resource::<hands::GunLine>()
@@ -365,8 +367,14 @@ fn play_scheme(
         });
     // 1:1 blades cut where they are held: no attack of the character's own
     // (the right trigger's or a swing's) with a blade in the right hand.
+    // Unlit, the right trigger held lights it (the sim drops a lit tracked
+    // blade's attack, `world::command`): held, not pressed only, so a staff
+    // whose draw waits a moment still lights.
+    let lit = fighter.is_some_and(|f| f.saber.on);
     if blade && settings.one_to_one >= 0.5 && !locked {
-        actions.set_held(crate::settings::Action::Attack, false);
+        if lit {
+            actions.set_held(crate::settings::Action::Attack, false);
+        }
         return;
     }
     let at = right_aims
@@ -601,6 +609,7 @@ fn gestures(
         ResMut<vr::VrHaptics>,
         Option<ResMut<crate::sound::ClipLengths>>,
     ),
+    (body_arms, bones): (Res<body::BodyArms>, Query<&GlobalTransform>),
     time: Res<Time>,
     (mut motion, mut tips, mut whooshes): (
         Local<gestures::Motion>,
@@ -646,7 +655,21 @@ fn gestures(
     // and launches a throw from there).
     if let Some(mut grenade_hand) = grenade_hand {
         let to_game = crate::scene::game_to_bevy().inverse();
+        // With the body shown, in its right hand as the game hangs a
+        // readied grenade from a hand (its hand bone, as the arm reached
+        // last frame); else at the controller.
+        let body_hand = body_arms
+            .arms
+            .filter(|_| body_arms.shown)
+            .and_then(|both| bones.get(both[0].hand).ok())
+            .map(|hand| {
+                let (_, turn, at) = hand.to_scale_rotation_translation();
+                (at, turn)
+            });
         let wanted = who.filter(|_| !menu).and_then(|who| {
+            if let Some((at, turn)) = body_hand {
+                return Some((who, to_game * at, to_game * turn));
+            }
             let (grip, tracked) = grips.iter().next()?;
             tracked.0.then(|| {
                 let (_, turn, at) = grip.to_scale_rotation_translation();
@@ -772,8 +795,11 @@ fn gestures(
         if readied && settings.grenade_full_speed > 0.0 {
             let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
             let pointing = global.rotation() * Vec3::NEG_Z;
-            let (way, strength) =
-                gestures::grenade_throw(swing, pointing, settings.grenade_full_speed);
+            let (way, strength) = gestures::grenade_throw(
+                swing,
+                pointing,
+                (settings.grenade_full_speed, settings.grenade_most),
+            );
             if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
                 camera_aim.3 = Some(sim::Throw {
                     aim: hands::hand_aim(global.translation(), way, crosshair),
@@ -1035,7 +1061,7 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
 fn hud_pieces(
     images: &[Handle<Image>],
     settings: &VrSettings,
-    (bubble, label): (Option<Rect>, Option<Rect>),
+    (bubble, kept): (Option<Rect>, &[Rect]),
     holes: &[Rect],
 ) -> Vec<vr::Piece> {
     let scale = settings.hud_scale;
@@ -1048,7 +1074,7 @@ fn hud_pieces(
             // what hangs elsewhere (`holes`) both images leave out.
             let cut: Vec<Rect> = (holes.iter().copied())
                 .chain(bubble.filter(|_| Some(image) == screens))
-                .chain(label)
+                .chain(kept.iter().copied())
                 .collect();
             columns.iter().flat_map(move |(column, shift)| {
                 without_all(*column, &cut)
@@ -1061,13 +1087,18 @@ fn hud_pieces(
     if let (Some(bubble), Some(screens)) = (bubble, screens) {
         pieces.push(column_piece(screens, columns[1].0, 0.0, scale, bubble));
     }
-    // The area transition panel whole, so too (from both images, as the
-    // columns are).
-    if let Some(label) = label {
+    // The kept whole, so too, each where the column its middle stands in
+    // would draw it (from both images, as the columns are).
+    for &part in kept {
+        let (column, shift) = columns
+            .iter()
+            .copied()
+            .find(|(column, _)| (column.min.x..=column.max.x).contains(&part.center().x))
+            .unwrap_or(columns[1]);
         pieces.extend(
             images
                 .iter()
-                .map(|image| column_piece(image, columns[1].0, 0.0, scale, label)),
+                .map(|image| column_piece(image, column, shift, scale, part)),
         );
     }
     pieces
@@ -1257,7 +1288,12 @@ fn hung_pieces(
         .iter()
         .flat_map(|image| {
             placed.iter().map(|(uv, mount, at, size)| {
-                vr::Piece::part(image.clone(), *uv, Vec2::ZERO).hung(*mount, *at, *size)
+                // On a forearm, behind the body's arm (`wrist_hidden`).
+                let tested = settings.wrist_hidden >= 0.5 && *mount != Mount::RightAim;
+                vr::Piece {
+                    tested,
+                    ..vr::Piece::part(image.clone(), *uv, Vec2::ZERO).hung(*mount, *at, *size)
+                }
             })
         })
         .collect()
@@ -1355,6 +1391,7 @@ fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> V
                 alpha,
                 mount: vr::Mount::Panel,
                 opaque: false,
+                tested: false,
             })
         })
         .collect()
@@ -1537,7 +1574,7 @@ fn feed_panel(
                 part.map(|[left, top, right, bottom]| Rect::new(left, top, right, bottom))
             })
         })
-        .unwrap_or([None; 8]);
+        .unwrap_or([None; 9]);
     // A margin round what is cut out of the panel; the bars copied to the
     // forearm taken exactly (a margin would show the portrait beside them).
     let grown = |part: Option<Rect>| {
@@ -1546,7 +1583,17 @@ fn feed_panel(
                 .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
         })
     };
-    let [map, bar, portraits, quick, vitality, force, stealth, solo] = parts;
+    let [
+        map,
+        bar,
+        portraits,
+        quick,
+        vitality,
+        force,
+        stealth,
+        solo,
+        status,
+    ] = parts;
     // The lit stealth and solo toggles, on the forearm past the bars.
     let toggles: Vec<Rect> = [stealth, solo].into_iter().flatten().collect();
     let [map, bar, portraits, quick] = [map, bar, portraits, quick].map(grown);
@@ -1598,7 +1645,11 @@ fn feed_panel(
             .chain(crosshair)
             .chain(toggles.iter().copied())
             .collect();
-        let mut pieces = hud_pieces(&images, &settings, (bubble, label), &holes);
+        // Kept whole, each in the column it stands in: the area
+        // transition panel (across the middle column's edges), the status
+        // icons (over the minimap's corner, which hangs elsewhere).
+        let kept: Vec<Rect> = label.into_iter().chain(status).collect();
+        let mut pieces = hud_pieces(&images, &settings, (bubble, &kept), &holes);
         let cut: Vec<Rect> = crosshair
             .into_iter()
             .chain(toggles.iter().copied())
@@ -1800,7 +1851,12 @@ fn anchor_to_camera(
     (places, parents): (Query<&Transform>, Query<&ChildOf>),
     time: Res<Time>,
     mut anchor: ResMut<vr::VrAnchor>,
-    (mut steady, mut was_first, mut in_lock): (Local<Steady>, Local<Option<bool>>, Local<f32>),
+    (mut steady, mut was_first, mut in_lock, mut lock_head): (
+        Local<Steady>,
+        Local<Option<bool>>,
+        Local<f32>,
+        Local<Option<Vec3>>,
+    ),
     nudge: Res<body::LockNudge>,
 ) {
     let Ok(camera) = cameras.single() else {
@@ -1864,7 +1920,16 @@ fn anchor_to_camera(
     anchor.eye = match root {
         Some((body, root)) => {
             let raw = camera.translation - root;
-            let off = upright(raw, standing).lerp(raw + nudge.0, *in_lock);
+            // The head's place held steady (`LOCK_HEAD_S`): the lock's push
+            // and give is seen, not ridden.
+            let head = match *lock_head {
+                Some(was) if *in_lock > 0.0 => {
+                    was.lerp(raw, (time.delta_secs() / LOCK_HEAD_S).min(1.0))
+                }
+                _ => raw,
+            };
+            *lock_head = Some(head);
+            let off = upright(raw, standing).lerp(head + nudge.0, *in_lock);
             let kept = match steady.0 {
                 Some((was, kept)) if was == body && kept.distance(off) < STEADY_JUMP_M => {
                     kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
@@ -1881,8 +1946,37 @@ fn anchor_to_camera(
     };
 }
 
+/// A minigame's controls and its HUD for a headset: the left stick's
+/// across `swoop_steer` times (a swoop's steering), the rig's HUD
+/// `swoop_hud_spread` times as far from the middle; else as they are.
+fn minigame_tuning(
+    settings: Res<VrSettings>,
+    (presented, own): (
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+    ),
+    mut gain: ResMut<vr::LeftStickGain>,
+    mut spread: ResMut<crate::minigame_view::HudSpread>,
+) {
+    let minigame = in_minigame(presented.as_deref(), own.as_deref());
+    let (steer, hud) = if minigame {
+        (settings.swoop_steer, settings.swoop_hud_spread)
+    } else {
+        (1.0, 1.0)
+    };
+    if gain.0 != steer {
+        gain.0 = steer;
+    }
+    if spread.0 != hud {
+        spread.0 = hud;
+    }
+}
+
 /// How long the view takes to go to the head in a lock, and back (s).
 const LOCK_VIEW_S: f32 = 0.3;
+/// How slowly the view follows the head in a lock (s): its lean, not the
+/// lock's back and forth.
+const LOCK_HEAD_S: f32 = 1.2;
 
 /// Whether a minigame (a swoop race, the Hawk's turret) has the view now
 /// (`minigame_view::takes_view`).
@@ -1993,7 +2087,7 @@ mod piece_tests {
         // The panel keeps none of the holes.
         let map = Rect::new(0.02, 0.02, 0.2, 0.3);
         let holes = [map, crosshair];
-        let pieces = hud_pieces(&[image.clone()], &settings, (None, None), &holes);
+        let pieces = hud_pieces(&[image.clone()], &settings, (None, &[]), &holes);
         for piece in &pieces {
             assert_eq!(piece.mount, vr::Mount::Panel);
             for hole in holes {
@@ -2041,6 +2135,7 @@ mod piece_tests {
         check(play_scheme);
         check(gestures);
         check(tune_combat);
+        check(minigame_tuning);
         check(force_gestures);
         check(dress_eyes);
         check(feed_panel);

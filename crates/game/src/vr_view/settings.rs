@@ -48,6 +48,7 @@ pub struct VrSettings {
     pub wrist_up: f32,
     pub wrist_tilt: f32,
     pub crosshair: f32,
+    pub wrist_hidden: f32,
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
@@ -94,6 +95,8 @@ pub struct VrSettings {
     pub gesture_distance: f32,
     pub flat_scenes: f32,
     pub swoop_view: f32,
+    pub swoop_steer: f32,
+    pub swoop_hud_spread: f32,
     pub lock_push: f32,
     pub lock_foe_rate: f32,
     pub lock_delay: f32,
@@ -122,6 +125,7 @@ pub struct VrSettings {
     pub foe_rest_min: f32,
     pub saber_throw_speed: f32,
     pub grenade_full_speed: f32,
+    pub grenade_most: f32,
     pub hit_rumble: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
@@ -157,6 +161,7 @@ impl Default for VrSettings {
             wrist_up: 0.0,
             wrist_tilt: 0.0,
             crosshair: 0.0,
+            wrist_hidden: 0.0,
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
@@ -203,6 +208,8 @@ impl Default for VrSettings {
             gesture_distance: 0.0,
             flat_scenes: 0.0,
             swoop_view: 0.0,
+            swoop_steer: 0.0,
+            swoop_hud_spread: 0.0,
             lock_push: 0.0,
             lock_foe_rate: 0.0,
             lock_delay: 0.0,
@@ -231,6 +238,7 @@ impl Default for VrSettings {
             foe_rest_min: 0.0,
             saber_throw_speed: 0.0,
             grenade_full_speed: 0.0,
+            grenade_most: 0.0,
             hit_rumble: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
@@ -257,7 +265,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 104] = [
+const KEYS: [Key; 108] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -397,6 +405,13 @@ const KEYS: [Key; 104] = [
         default: 10.0,
         range: (-90.0, 180.0),
         field: |s| &mut s.wrist_tilt,
+    },
+    Key {
+        name: "wrist_hidden",
+        about: "1: the bars and toggles on your forearm hide behind the body's arms (and anything else nearer) like things in the world; 0: they are drawn over everything. If the forearm hides them where it should not, raise wrist_up a little.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.wrist_hidden,
     },
     Key {
         name: "crosshair",
@@ -617,8 +632,8 @@ const KEYS: [Key; 104] = [
     },
     Key {
         name: "hands_collide",
-        about: "1: your body's hands (empty, or holding a blade) stop at walls and at other characters rather than passing into them; 0: they go where your controllers are.",
-        default: 1.0,
+        about: "1: your body's hands (empty, or holding a blade) stop at walls and at other characters rather than passing into them; 0: they go where your controllers are. Off by default: the level's collision is too coarse for it yet.",
+        default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.hands_collide,
     },
@@ -705,6 +720,20 @@ const KEYS: [Key; 104] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.swoop_view,
+    },
+    Key {
+        name: "swoop_steer",
+        about: "In a swoop race, how much more the left stick steers than it is pushed (1 = as pushed; 1.6 = full steering at a little over half way).",
+        default: 1.6,
+        range: (0.5, 4.0),
+        field: |s| &mut s.swoop_steer,
+    },
+    Key {
+        name: "swoop_hud_spread",
+        about: "In a swoop race, how far its HUD (the start lights above, the gear below) stands from the middle of your view, times the game's.",
+        default: 1.6,
+        range: (0.5, 4.0),
+        field: |s| &mut s.swoop_hud_spread,
     },
     Key {
         name: "own_hand",
@@ -981,10 +1010,17 @@ const KEYS: [Key; 104] = [
     },
     Key {
         name: "grenade_full_speed",
-        about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as far as a full throw when your hand moves this fast (m/s) (0 = the old way: how long the trigger is held).",
+        about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as hard as your hand moved as you let go, in step with it, up to grenade_most when it moved this fast (m/s) (0 = the old way: how long the trigger is held).",
         default: 9.0,
         range: (0.0, 30.0),
         field: |s| &mut s.grenade_full_speed,
+    },
+    Key {
+        name: "grenade_most",
+        about: "The hardest a grenade is thrown, as a share of the game's full throw (1 = the game's).",
+        default: 0.6,
+        range: (0.1, 1.0),
+        field: |s| &mut s.grenade_most,
     },
 ];
 
@@ -1015,6 +1051,8 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "snap_degrees",
             "flat_scenes",
             "swoop_view",
+            "swoop_steer",
+            "swoop_hud_spread",
         ],
     ),
     ("Menu panel", &["panel_distance", "panel_width"]),
@@ -1049,6 +1087,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "wrist_hud",
             "wrist_back",
             "wrist_up",
+            "wrist_hidden",
             "wrist_tilt",
             "vitals_roll",
             "vitals_turn",
@@ -1115,6 +1154,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "aim_laser",
             "saber_throw_speed",
             "grenade_full_speed",
+            "grenade_most",
         ],
     ),
     (

@@ -55,6 +55,17 @@ pub struct VrSticks {
     pub right: Vec2,
 }
 
+/// How much the left stick's across is made more of, for the pad (the
+/// game's: a swoop's steering), at most full.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct LeftStickGain(pub f32);
+
+impl Default for LeftStickGain {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
 /// How far across the right stick must be pushed to turn smoothly.
 const SMOOTH_DEAD: f32 = 0.2;
 
@@ -381,6 +392,7 @@ pub(crate) struct ControlsPlugin;
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrSticks>()
+            .init_resource::<LeftStickGain>()
             .init_resource::<PointerClaim>()
             .init_resource::<VrTriggers>()
             .init_resource::<VrBindings>()
@@ -593,7 +605,7 @@ fn read(
     pad: Option<Res<VirtualPad>>,
     hold: Res<SnapHold>,
     claim: Res<PointerClaim>,
-    (bindings, held): (Res<VrBindings>, Res<PadHeld>),
+    (bindings, held, gain): (Res<VrBindings>, Res<PadHeld>, Res<LeftStickGain>),
     mut controls: ResMut<VrControls>,
     mut triggers: ResMut<VrTriggers>,
     mut sticks: ResMut<VrSticks>,
@@ -656,7 +668,10 @@ fn read(
         }
     }
     for (i, (axis, value)) in [
-        (GamepadAxis::LeftStickX, sticks.left.x),
+        (
+            GamepadAxis::LeftStickX,
+            (sticks.left.x * gain.0).clamp(-1.0, 1.0),
+        ),
         (GamepadAxis::LeftStickY, sticks.left.y),
     ]
     .into_iter()
