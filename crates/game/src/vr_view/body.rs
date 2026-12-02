@@ -1032,19 +1032,18 @@ fn reach_arm(
         }
     }
     let (upper, lower) = (upper * fit, lower * fit);
-    // Out of reach: the arm drawn out to it, as far as it may; the upper
-    // arm takes all of it (the forearm and hand, in sight, keep theirs).
+    // Out of reach: the arm drawn out to it, as far as it may, each part
+    // in step (the upper arm alone drawn out bent it inward oddly).
     let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
         .clamp(1.0, hold.stretch.max(1.0));
-    let upper = if stretch > 1.0 && upper > 1e-4 {
-        let longer = upper + (stretch - 1.0) * (upper + lower);
-        if let Ok(mut local) = transforms.get_mut(arm.forearm) {
-            local.translation *= longer / upper;
+    if stretch > 1.0 {
+        for bone in [arm.forearm, arm.hand] {
+            if let Ok(mut local) = transforms.get_mut(bone) {
+                local.translation *= stretch;
+            }
         }
-        longer
-    } else {
-        upper
-    };
+    }
+    let (upper, lower) = (upper * stretch, lower * stretch);
     // The elbow pulled down, back and out, and toward where the forearm
     // runs from the held hand (the held frame's +Z, back from the fingers).
     let forearm_guess = target + hold.turn * Vec3::Z * lower;
@@ -1176,7 +1175,7 @@ fn out_of_bodies(middle: Vec3, others: impl Iterator<Item = (Vec3, f32)>) -> Vec
 
 /// How far a hand on a staff's grip may draw its arm out at least (times
 /// its length).
-const STAFF_STRETCH: f32 = 2.0;
+const STAFF_STRETCH: f32 = 3.0;
 
 /// How much of the arm's whole reach a hand on a staff may ask for.
 const REACH_SHARE: f32 = 0.95;

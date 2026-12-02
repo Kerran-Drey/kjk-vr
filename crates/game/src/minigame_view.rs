@@ -62,20 +62,36 @@ use crate::viewer;
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct HudSpread(pub f32);
 
-/// The rig's nodes moved `spread` times as far above and below its camera
-/// hook (the hook's up), each keeping its turn and size; the hook stays.
-/// After `animate`, which poses every node afresh each frame.
-fn spread_from_hook(rig: &Spawned, spread: f32, transforms: &mut Query<&mut Transform>) {
+/// Whether a model of the player's is its HUD (`mgf_hud01`, the swoop's
+/// gear and timer models): by its name.
+fn is_hud(model: &Spawned) -> bool {
+    model
+        .model
+        .placed
+        .ir
+        .name
+        .to_ascii_lowercase()
+        .contains("hud")
+}
+
+/// A model's nodes moved `spread` times as far above and below the camera
+/// hook (`hook`, the scene root's space; its up), each keeping its turn and
+/// size. After `animate`, which poses every node afresh each frame.
+fn spread_from_hook(
+    rig: &Spawned,
+    hook: Mat4,
+    spread: f32,
+    transforms: &mut Query<&mut Transform>,
+) {
     let ir = &rig.model.placed.ir;
-    let Some(hook) = ir.node_index(hooks::CAMERA_HOOK) else {
+    let Some(root) = transforms.get(rig.root).ok().map(|t| t.to_matrix()) else {
         return;
     };
     let was: Vec<Mat4> = (0..rig.nodes.len())
         .map(|k| node_matrix(rig, k, |e| transforms.get(e).ok().map(|t| t.to_matrix())))
         .collect();
-    let Some(&at_hook) = was.get(hook) else {
-        return;
-    };
+    // The hook in the model's own space.
+    let at_hook = root.inverse() * hook;
     let from_hook = at_hook.inverse();
     let moved: Vec<Vec3> = was
         .iter()
@@ -498,6 +514,16 @@ fn spawn(
         .map(|models| models.into_iter().map(|model| one(model, false)).collect())
         .collect();
     let camera = camera.map(|model| one(model, false));
+    // Which models the player's thing and its rig are (the HUD's among
+    // them), for the VR fork's `HudSpread`.
+    info!(
+        "minigame: the player's models: {:?}; its camera rig: {:?}",
+        things.first().map(|models| models
+            .iter()
+            .map(|m| m.model.placed.ir.name.clone())
+            .collect::<Vec<_>>()),
+        camera.as_ref().map(|m| m.model.placed.ir.name.clone()),
+    );
     let bullets = bullets
         .into_iter()
         .map(|(name, model)| {
@@ -907,12 +933,6 @@ pub(crate) fn draw(
             Vec::new(),
             &mut transforms,
         );
-        if let Some(spread) = spread
-            .as_deref()
-            .filter(|spread| (spread.0 - 1.0).abs() > 1e-3)
-        {
-            spread_from_hook(rig, spread.0, &mut transforms);
-        }
     }
     // The guns, where their nodes are on their followers' models.
     for gun in &mut drawn.guns {
@@ -966,6 +986,24 @@ pub(crate) fn draw(
             }),
         )
     });
+    // The VR fork's: the player's HUD models spread up and down from the
+    // camera hook (`HudSpread`).
+    if let (Some(hook), Some(spread)) = (
+        hook,
+        spread
+            .as_deref()
+            .filter(|spread| (spread.0 - 1.0).abs() > 1e-3),
+    ) {
+        let huds = drawn
+            .things
+            .first()
+            .into_iter()
+            .flatten()
+            .filter(|model| is_hud(model));
+        for model in huds.chain(&drawn.camera) {
+            spread_from_hook(model, hook, spread.0, &mut transforms);
+        }
+    }
     let takes = takes_view(current, Seat(seat));
     for (entity, mut projection) in cameras.iter_mut() {
         let Projection::Perspective(perspective) = &mut *projection else {

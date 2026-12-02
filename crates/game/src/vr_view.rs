@@ -655,13 +655,13 @@ fn gestures(
     // and launches a throw from there).
     if let Some(mut grenade_hand) = grenade_hand {
         let to_game = crate::scene::game_to_bevy().inverse();
-        // With the body shown, in its right hand as the game hangs a
-        // readied grenade from a hand (its hand bone, as the arm reached
-        // last frame); else at the controller.
+        // With the body shown, in its right hand where weapons hang (its
+        // `rhand` hook, as the arm reached last frame; else its hand bone);
+        // else at the controller.
         let body_hand = body_arms
             .arms
             .filter(|_| body_arms.shown)
-            .and_then(|both| bones.get(both[0].hand).ok())
+            .and_then(|both| bones.get(both[0].hook.unwrap_or(both[0].hand)).ok())
             .map(|hand| {
                 let (_, turn, at) = hand.to_scale_rotation_translation();
                 (at, turn)

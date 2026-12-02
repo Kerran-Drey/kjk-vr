@@ -16,7 +16,7 @@
 //!   `PEAK_S` before the trigger went up: a lightsaber is thrown (a staff
 //!   with both blades lit; `sim::Command::throw`) when that swing went sideways at
 //!   `saber_throw_speed` or more; a readied grenade flies the way the hand
-//!   moved as it let go (`RELEASE_S`), at most `MOST_LOFT_DEGREES` up, its
+//!   moved as it let go (`RELEASE_S`), as high as it went (an overhead arc), its
 //!   strength in step with the hand's speed as it let go, `grenade_most`
 //!   of the game's full throw at `grenade_full_speed` or faster
 //!   (`sim::Command::throw`).
@@ -42,8 +42,6 @@ const FAST_SHARE: f32 = 3.0;
 const NEIGHBOURS: f32 = 3.0;
 /// The hand's way as it lets go: its motion over this long (seconds).
 const RELEASE_S: f32 = 0.08;
-/// A grenade's throw goes at most this far up from level (degrees).
-const MOST_LOFT_DEGREES: f32 = 40.0;
 /// How long before the trigger is let go the swing counts (seconds).
 const PEAK_S: f32 = 0.3;
 /// How long a grenade's throw is sent after the trigger goes up (seconds),
@@ -240,7 +238,7 @@ pub(super) fn throws_saber(swing: Vec3, least: f32) -> bool {
 
 /// A grenade's way and strength (0 to 1) from the swing (Bevy's axes, +Y
 /// up): the way the hand moved as it let go, else at its fastest, else
-/// where it points (`pointing`); at most `MOST_LOFT_DEGREES` up. Its
+/// where it points (`pointing`), however high. Its
 /// strength as fast as the hand moved as it let go, in step with it, `cap`
 /// (of the game's full throw) when it moved `full` (m/s) or faster.
 pub(super) fn grenade_throw(swing: Swing, pointing: Vec3, (full, cap): (f32, f32)) -> (Vec3, f32) {
@@ -249,14 +247,6 @@ pub(super) fn grenade_throw(swing: Swing, pointing: Vec3, (full, cap): (f32, f32
         .find(|velocity| velocity.length() >= AIMED_BELOW)
         .unwrap_or(pointing)
         .normalize_or(Vec3::NEG_Z);
-    let level = Vec2::new(way.x, way.z);
-    let most = MOST_LOFT_DEGREES.to_radians();
-    let way = if way.y.atan2(level.length()) > most && level.length() > 1e-3 {
-        let across = level.normalize();
-        Vec3::new(across.x * most.cos(), most.sin(), across.y * most.cos())
-    } else {
-        way
-    };
     let strength = (swing.release.length() / full.max(0.1)).clamp(0.0, 1.0) * cap.clamp(0.0, 1.0);
     (way, strength)
 }
@@ -374,13 +364,10 @@ mod tests {
             (6.0, 0.6),
         );
         assert!((capped - 0.6).abs() < 1e-5, "{capped}");
-        // Thrown straight up: lofted no more than `MOST_LOFT_DEGREES`.
-        let up = swing(Vec3::new(0.0, 6.0, -0.5), Vec3::ZERO);
+        // Thrown steeply up (an overhead arc): as steep as it went.
+        let up = swing(Vec3::new(0.0, 6.0, -1.0), Vec3::ZERO);
         let (way, _) = grenade_throw(up, Vec3::NEG_Z, (9.0, 1.0));
-        assert!(
-            (way.y.asin().to_degrees() - MOST_LOFT_DEGREES).abs() < 0.1,
-            "{way:?}"
-        );
+        assert!(way.y.asin().to_degrees() > 75.0, "{way:?}");
         let slow = swing(Vec3::X * 0.2, Vec3::X * 0.3);
         let (way, strength) = grenade_throw(slow, Vec3::NEG_Z, (5.0, 1.0));
         assert_eq!(way, Vec3::NEG_Z);

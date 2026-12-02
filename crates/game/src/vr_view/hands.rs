@@ -575,6 +575,9 @@ pub(super) fn hold(
             let drawn = drawn.as_deref();
             if n == 1 && settings.blades_collide >= 0.5 && !right_segments.is_empty() {
                 let ours = blade_segments(&holding, place, drawn);
+                // Where the hand would have it, before it is turned off the
+                // other: how fast it came at it.
+                let wanted = ours.clone();
                 // Near enough to have passed through since last frame at
                 // up to `blades_collide_speed`.
                 let reach = BLADES_TOUCH_M + settings.blades_collide_speed * time.delta_secs();
@@ -609,7 +612,8 @@ pub(super) fn hold(
                             .min_by(|a, b| a.length().total_cmp(&b.length()))
                             .unwrap_or(Vec3::ZERO)
                     };
-                    let speed = (moved(p, &taken.last_segments[1])
+                    let p_wanted = nearest_points(&wanted, &[(q, q)]).map_or(p, |(p, _)| p);
+                    let speed = (moved(p_wanted, &taken.last_segments[1])
                         - moved(q, &taken.last_segments[0]))
                     .length()
                         / dt;
@@ -620,7 +624,7 @@ pub(super) fn hold(
                         speed,
                     });
                 }
-                segments_now[1] = ours;
+                segments_now[1] = wanted;
             }
             if n == 0 {
                 right_segments = blade_segments(&holding, place, drawn);
@@ -767,6 +771,24 @@ pub(super) fn hold(
                 gap.map_or("(none drawn)".to_string(), |gap| format!("{gap:.3} m"))
             );
         }
+        // The two lock frames as the game has them, and where the body's
+        // right hand is drawn: whether the own pose follows the lock.
+        let frames = presented
+            .as_deref()
+            .zip(own.as_deref())
+            .and_then(|(presented, own)| {
+                let snapshot = presented.0.current();
+                let mine = snapshot.body(own.0)?.fighter.as_ref()?.saber.lock?;
+                let theirs = snapshot.get(mine.enemy)?.fighter.as_ref()?.saber.lock?;
+                Some((mine.anim, mine.frame, theirs.anim, theirs.frame))
+            });
+        let hand = arms
+            .arms
+            .and_then(|both| globals.get(both[0].hand).ok())
+            .map(|hand| hand.translation());
+        info!(
+            "vr: in a lock, frames (own anim, frame, foe anim, frame) {frames:?}; the body's right hand at {hand:?}"
+        );
     }
     if log_now && !blades.is_empty() {
         for (n, way) in &blades {
@@ -1173,6 +1195,18 @@ pub(super) fn own_clash_fx(
     let normal = crate::scene::game_to_bevy().inverse() * clash.normal;
     let ms = crate::sim_host::view_ms(&presented.0) as f32;
     if clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
+        // Logged at most once a second while they touch.
+        if since.0 >= 1.0 {
+            info!(
+                "vr: the own blades touch at {:?} (game space): sparks asked ({})",
+                at,
+                if visuals.is_some() && kotor.is_some() {
+                    "KOTOR's"
+                } else {
+                    "JA's"
+                }
+            );
+        }
         since.0 = 0.0;
         if let (Some(mut visuals), Some(_)) = (visuals, kotor.as_deref()) {
             visuals.0.push(crate::script_fx::HookVisual {
