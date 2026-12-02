@@ -423,10 +423,11 @@ pub(super) fn reach(
         let right = at(both[0].bicep, transforms)? - at(both[1].bicep, transforms)?;
         Vec3::new(right.x, 0.0, right.z).try_normalize()
     };
-    // Its size.
+    // Its size; the character's own while the game has it (a lock's
+    // animations meet only at the size they were made for).
     changed.note(body, &transforms);
     if let Ok(mut root) = transforms.get_mut(body) {
-        root.scale *= settings.body_scale;
+        root.scale *= 1.0 + (settings.body_scale - 1.0) * w;
     }
     // Under the head, as the head stands (the eyes' middle).
     let head: Vec<_> = eyes
@@ -481,7 +482,8 @@ pub(super) fn reach(
         }
     }
     // The shoulders as far apart as asked.
-    if (settings.shoulder_width - 1.0).abs() > 1e-3
+    let shoulder_width = 1.0 + (settings.shoulder_width - 1.0) * w;
+    if (shoulder_width - 1.0).abs() > 1e-3
         && let (Some(r), Some(l)) = (
             at(both[0].bicep, &transforms),
             at(both[1].bicep, &transforms),
@@ -496,7 +498,7 @@ pub(super) fn reach(
             else {
                 continue;
             };
-            let wanted = middle + (shoulder - middle) * settings.shoulder_width;
+            let wanted = middle + (shoulder - middle) * shoulder_width;
             changed.note(arm.bicep, &transforms);
             if let Ok(mut local) = transforms.get_mut(arm.bicep) {
                 local.translation = over.inverse().transform_point3(wanted);
@@ -627,6 +629,18 @@ pub(super) fn reach(
                     * left_at;
             }
             let (_, turned, at) = left_at.to_scale_rotation_translation();
+            // A staff lit at one end (held as a one-ended blade): the left
+            // hand `staff_single_left_slide` further from its lit blade,
+            // `staff_single_left_out` further out in front.
+            let single = places.hooks[0].is_some_and(|held| held.single_staff);
+            let at = match right_hilt.filter(|_| single) {
+                Some((_, way)) => {
+                    let forward = Vec3::new(-back.x, 0.0, -back.z).normalize_or_zero();
+                    at - way * settings.staff_single_left_slide
+                        + forward * settings.staff_single_left_out
+                }
+                None => at,
+            };
             // Nothing out of reach or not a number (the stance measured on an
             // odd body): the hand where it took the weapon instead.
             let joint = |bone: Entity| Some(Vec3::from(world(bone, &transforms)?.translation));
@@ -652,18 +666,6 @@ pub(super) fn reach(
                             let along = (middle - on).dot(way);
                             let step = settings.staff_grip_in.min(along.abs());
                             on + way * along.signum() * step
-                        }
-                        None => on,
-                    };
-                    // A staff lit at one end: the left hand
-                    // `staff_single_left_slide` further from its lit blade,
-                    // `staff_single_left_out` further from the body.
-                    let single = places.hooks[0].is_some_and(|held| held.single_staff);
-                    let on = match right_hilt.filter(|_| places.left_staff && single) {
-                        Some((_, way)) => {
-                            let forward = Vec3::new(-back.x, 0.0, -back.z).normalize_or_zero();
-                            on - way * settings.staff_single_left_slide
-                                + forward * settings.staff_single_left_out
                         }
                         None => on,
                     };

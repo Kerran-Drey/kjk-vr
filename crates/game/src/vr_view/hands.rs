@@ -150,6 +150,8 @@ pub(super) struct Taken {
     /// frame): a blade passing through between frames is caught by the side
     /// it came from.
     near: Option<Vec3>,
+    /// Since the lock's blade gap was last logged (s).
+    lock_logged: f32,
 }
 
 /// A weapon hung from a controller's grip pose (`grip`): the hand node it
@@ -303,6 +305,7 @@ pub(super) fn hold(
     // them (`blades_collide`).
     let mut right_segments: Vec<(Vec3, Vec3)> = Vec::new();
     let mut touching = false;
+    let mut lock_gaps: Vec<(usize, Option<f32>)> = Vec::new();
     let mut near = None;
     for (n, (in_hand, hand)) in held_hands.iter().zip(hands).enumerate() {
         let Some(in_hand) = in_hand else { continue };
@@ -382,6 +385,31 @@ pub(super) fn hold(
                 drawn_blade(in_hand.blade_spec).or_else(hilt),
                 drawn_blade(in_hand.second_spec),
             ];
+            // How near the own blade comes to another's (the foe's), for
+            // the log: in a lock they should meet.
+            if let Some(drawn) = drawn.as_deref() {
+                let ours = [in_hand.blade_spec, in_hand.second_spec];
+                let segment = |spec: usize| {
+                    let [from, tip] = (*drawn.0.get(spec)?)?;
+                    Some((to_bevy * from, to_bevy * tip))
+                };
+                let nearest = ours
+                    .iter()
+                    .flatten()
+                    .filter_map(|&spec| segment(spec))
+                    .flat_map(|own| {
+                        (0..drawn.0.len())
+                            .filter(|spec| !ours.contains(&Some(*spec)))
+                            .filter_map(segment)
+                            .map(move |other| {
+                                let (p, q) = closest_between(own, other);
+                                p.distance(q)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .min_by(f32::total_cmp);
+                lock_gaps.push((n, nearest));
+            }
             continue;
         }
         let side = if n == 0 { 1.0 } else { -1.0 };
@@ -645,6 +673,17 @@ pub(super) fn hold(
     let log_now = logged.0 >= LOG_EVERY_S;
     if log_now {
         logged.0 = 0.0;
+    }
+    taken.lock_logged += time.delta_secs();
+    if !lock_gaps.is_empty() && taken.lock_logged >= 0.5 {
+        taken.lock_logged = 0.0;
+        for (n, gap) in &lock_gaps {
+            info!(
+                "vr: in a lock, the {} hand's blade comes {} from the nearest other blade",
+                ["right", "left"][*n],
+                gap.map_or("(none drawn)".to_string(), |gap| format!("{gap:.3} m"))
+            );
+        }
     }
     if log_now && !blades.is_empty() {
         for (n, way) in &blades {
