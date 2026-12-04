@@ -136,7 +136,7 @@ pub(crate) struct Holding {
 }
 
 /// How the left hand took the weapon: how far along it from the right
-/// grip (metres), and whether it holds a blade (the open hand hides then).
+/// grip (metres), and whether it holds a blade (the own hand hides then).
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(crate) struct Grip {
     pub along: f32,
@@ -869,103 +869,6 @@ pub(super) fn hold(
         laser.aims = lasers;
     }
     *places = placed;
-}
-
-/// The open left hand: a plain hand model (`hand_parts`) on the left
-/// controller's aim, shown while the player looks through its own eyes
-/// with nothing in the left hand and no menu up, and not while it holds a
-/// blade's hilt with the right.
-#[derive(Component)]
-pub(super) struct OpenHand;
-
-/// Its skin.
-const SKIN: Color = Color::srgb(0.78, 0.6, 0.5);
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn open_hand(
-    mut commands: Commands,
-    held: Option<Res<OwnHeld>>,
-    claim: Res<vr::PointerClaim>,
-    open: Option<Res<crate::ui_view::UiOpen>>,
-    aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
-    mut hands: Query<&mut Visibility, With<OpenHand>>,
-    (two_handed, own, arms): (
-        Res<TwoHanded>,
-        Res<super::own_hand::HasOwnHand>,
-        Res<super::body::BodyArms>,
-    ),
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let Some((aim, tracked)) = aims.iter().next() else {
-        return;
-    };
-    if hands.is_empty() {
-        let skin = materials.add(StandardMaterial {
-            base_color: SKIN,
-            perceptual_roughness: 0.8,
-            ..default()
-        });
-        let hand = commands
-            .spawn((
-                OpenHand,
-                Transform::IDENTITY,
-                Visibility::Hidden,
-                ChildOf(aim),
-            ))
-            .id();
-        for (size, at, turn) in hand_parts() {
-            commands.spawn((
-                Mesh3d(meshes.add(Cuboid::from_size(size))),
-                MeshMaterial3d(skin.clone()),
-                Transform::from_translation(at).with_rotation(turn),
-                ChildOf(hand),
-            ));
-        }
-        return;
-    }
-    let menu = claim.0 || open.is_some_and(|open| open.0);
-    let empty = held.is_some_and(|held| held.body.is_some() && held.hands[1].is_none());
-    // Both hands on a blade's hilt: the hand hides (it would stand through
-    // the hilt).
-    let gripping = two_handed.0 && two_handed.1.blade;
-    // The character's own hand drawn instead (`own_hand`).
-    let shown = if empty && tracked.0 && !menu && !gripping && !own.0 && !arms.shown {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut visibility in &mut hands {
-        visibility.set_if_neq(shown);
-    }
-}
-
-/// A plain open left hand in the controller's aim space (metres; -Z where
-/// it points, +Y its top, +X to the right): the palm upright and facing
-/// right (inward), the fingers reaching forward to the aim's point, the
-/// thumb above. Each part's size, centre and turn.
-fn hand_parts() -> Vec<(Vec3, Vec3, Quat)> {
-    let mut parts = vec![(
-        Vec3::new(0.025, 0.085, 0.09),
-        Vec3::new(0.0, -0.01, 0.045),
-        Quat::IDENTITY,
-    )];
-    // Four fingers, index on top, a little shorter towards the little one.
-    for (n, length) in [0.075, 0.08, 0.075, 0.06].into_iter().enumerate() {
-        let y = 0.025 - 0.02 * n as f32;
-        parts.push((
-            Vec3::new(0.02, 0.017, length),
-            Vec3::new(0.0, y, -length / 2.0),
-            Quat::IDENTITY,
-        ));
-    }
-    // The thumb, out above the palm and forward, turned inward.
-    parts.push((
-        Vec3::new(0.022, 0.02, 0.06),
-        Vec3::new(0.012, 0.045, 0.02),
-        Quat::from_rotation_y(-0.5) * Quat::from_rotation_x(0.3),
-    ));
-    parts
 }
 
 /// Whether the body we hid for `whose` eyes is shown again, now that the

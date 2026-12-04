@@ -1,5 +1,5 @@
 //! The character's own left hand on the left controller (the VR fork's),
-//! in place of the plain one (`hands::open_hand`): cut from the body's own
+//! drawn while the body itself is not: cut from the body's own
 //! skinned meshes at the left wrist, so it is the outfit's hand (a glove
 //! with gloved armour) and changes as the outfit or the character does.
 //!
@@ -13,7 +13,8 @@
 //! along the forearm reaching forward (-Z), the palm inward (+X), the back
 //! of the hand up (+Y), the wrist `WRIST_M` behind the aim's point. It is
 //! cut again when the body's meshes change (an outfit, another character).
-//! No hand bone, or nothing of the skin on it: the plain hand stays.
+//! No hand bone, or nothing of the skin on it (a droid's body): no hand
+//! is drawn.
 
 use std::collections::BTreeSet;
 
@@ -34,7 +35,7 @@ const WOUND_REACH: f32 = 0.12;
 #[derive(Component)]
 pub(super) struct OwnHand;
 
-/// Whether an own hand is drawn now: the plain one hides then.
+/// Whether the body had a hand to cut.
 #[derive(Resource, Default)]
 pub(crate) struct HasOwnHand(pub bool);
 
@@ -141,12 +142,12 @@ pub(super) fn own_hand(
                     has.0 = true;
                     info!("vr: the character's own left hand cut from its body ({count} meshes)");
                 }
-                None => info!("vr: no left hand to cut from the body: the plain hand"),
+                None => info!("vr: no left hand to cut from the body: none drawn"),
             }
         }
         *cut_from = now;
     }
-    // Shown as the plain hand would be.
+    // Shown with an empty left hand, no menu up and no hilt in both hands.
     let menu = claim.0 || open.is_some_and(|open| open.0);
     let empty = held
         .as_deref()

@@ -737,7 +737,7 @@ const KEYS: [Key; 108] = [
     },
     Key {
         name: "own_hand",
-        about: "Without full_body, 1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: the plain hand.",
+        about: "Without full_body, 1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: no hand drawn.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.own_hand,

@@ -42,7 +42,8 @@
 //!
 //! In first person the body is hidden and the weapons in hand hang from
 //! the controllers; a gun in either hand aims its shots; an empty left
-//! hand shows as a plain hand and casts the Force (`hands`).
+//! hand shows as the character's own (`own_hand`; none for a droid) and
+//! casts the Force (`hands`).
 //!
 //! The controllers follow the agreed scheme (`scheme`): in play they press
 //! the game's actions (grip layers, long presses, a Force slot for the
@@ -167,7 +168,6 @@ impl Plugin for VrViewPlugin {
                     body::find_arms.before(hands::hold),
                     hands::hold,
                     hands::own_clash_fx.after(hands::hold),
-                    hands::open_hand,
                     own_hand::own_hand,
                     hands::feedback,
                     body::reach.after(hands::hold).after(own_hand::own_hand),
@@ -2146,7 +2146,6 @@ mod piece_tests {
         check(free_cursor);
         check(anchor_to_camera);
         check(hands::hold);
-        check(hands::open_hand);
         check(own_hand::own_hand);
         check(hands::feedback);
         check(body::find_arms);
