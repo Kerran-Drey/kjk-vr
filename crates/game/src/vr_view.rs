@@ -676,7 +676,10 @@ fn gestures(
                         .and_then(|hand| (at - hand.translation()).try_normalize())
                         .map_or(Vec3::ZERO, |way| {
                             turn.inverse() * way * settings.grenade_out / size.x.max(1e-3)
-                        });
+                        })
+                        // And `grenade_side` along the hook's own X (off the
+                        // palm's face).
+                        + Vec3::X * settings.grenade_side / size.x.max(1e-3);
                     (hook, out)
                 });
                 Some((at, turn, hook))
@@ -1092,10 +1095,22 @@ fn light_eyes(
         ),
         With<vr::XrCamera>,
     >,
+    (window, settings): (
+        Query<&Msaa, crate::lifecycle_view::SceneCamera>,
+        Res<VrSettings>,
+    ),
     mut commands: Commands,
     mut seen: Local<Option<(Option<crate::rolloff::LightingMode>, Vec<EyeLit>)>>,
 ) {
     let enhanced = lighting.as_deref().is_some_and(|lighting| lighting.enhanced());
+    // The shaders write linear light or gamma-encoded values for every
+    // camera at once, as the window's camera has it (`rolloff::
+    // linear_main_active`: single-sample, linear). The eyes follow that: a
+    // linear main pass is not decoded again (with MSAA it was, which
+    // darkened and saturated the headset's picture); without MSAA
+    // (`eye_msaa` 0) they blend the old transparents as the window does.
+    let linear = crate::rolloff::linear_main_active(lighting.as_deref(), &window);
+    let keep_msaa = settings.eye_msaa >= 0.5 || !linear;
     let visual = crate::visual_settings::active(visual.as_deref());
     // What the eyes are lit for, and with what, as either changes.
     let states: Vec<EyeLit> = eyes
@@ -1113,8 +1128,14 @@ fn light_eyes(
         *seen = Some(now);
     }
     for (eye, msaa, (hdr, rolled, bloomed, decoded, legacy)) in &eyes {
-        let multi = msaa.is_some_and(|msaa| *msaa != Msaa::Off);
         let mut eye = commands.entity(eye);
+        // MSAA off only for `eye_msaa` 0 under a linear main pass; back on
+        // (4x, the eyes' own) otherwise.
+        let wanted_msaa = if keep_msaa { Msaa::Sample4 } else { Msaa::Off };
+        if msaa.copied() != Some(wanted_msaa) {
+            eye.try_insert(wanted_msaa);
+        }
+        let multi = wanted_msaa != Msaa::Off;
         if enhanced != hdr {
             info!("vr: the eyes lit for Enhanced lighting: {enhanced}");
         }
@@ -1146,7 +1167,7 @@ fn light_eyes(
             }
             _ => {}
         }
-        match (enhanced && multi, decoded) {
+        match (enhanced && multi && !linear, decoded) {
             (true, false) => {
                 eye.try_insert(crate::rolloff::DecodeBeforeBloom);
             }

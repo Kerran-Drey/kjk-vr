@@ -585,11 +585,15 @@ pub(super) fn hold(
                 let was = taken.parted.or(taken
                     .near
                     .filter(|_| nearest.is_some_and(|(distance, _)| distance < reach)));
+                // Pushed through to the other side, still held back within
+                // `blades_part_speed` of it.
+                let part_reach =
+                    BLADES_TOUCH_M + settings.blades_part_speed * time.delta_secs().max(1.0 / 90.0);
                 if let Some((parted, way)) = parted(
                     place,
                     grip_at.translation.into(),
                     (&ours, &right_segments),
-                    (was, reach),
+                    (was, part_reach.max(reach)),
                 ) {
                     place = parted;
                     taken.parted = Some(way);
@@ -941,6 +945,9 @@ fn place_in_hand(
 /// How near two of the own blades come before they touch (metres, their
 /// middles': a lightsaber's glow, a sword's flat).
 const BLADES_TOUCH_M: f32 = 0.045;
+/// A nearest point this share of a blade's length from either end is at
+/// its end (`parted`: gone round it, not through it).
+const END_SHARE: f32 = 0.02;
 /// A melee weapon's blade's length from its grip (metres; its model's own
 /// length is not known).
 const MELEE_BLADE_M: f32 = 0.75;
@@ -1015,7 +1022,14 @@ fn parted(
                 if let Some(was) = was.or(pushed)
                     && way.dot(was) < 0.0
                 {
-                    if distance >= reach {
+                    // Gone round the other's end (a nearest point at a
+                    // blade's end), or too far over: apart, not through.
+                    let inside = |point: Vec3, (from, to): (Vec3, Vec3)| {
+                        let along = to - from;
+                        let share = (point - from).dot(along) / along.length_squared().max(1e-9);
+                        (END_SHARE..=1.0 - END_SHARE).contains(&share)
+                    };
+                    if distance >= reach || !inside(p, (a0, a1)) || !inside(q, (b0, b1)) {
                         continue;
                     }
                     way = -way;

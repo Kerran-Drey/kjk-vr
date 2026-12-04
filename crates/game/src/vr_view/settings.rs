@@ -99,6 +99,9 @@ pub struct VrSettings {
     pub swoop_hud_spread: f32,
     pub own_idle: f32,
     pub own_blade_sparks: f32,
+    pub eye_msaa: f32,
+    pub grenade_side: f32,
+    pub blades_part_speed: f32,
     pub own_blade_clang: f32,
     pub grenade_out: f32,
     pub enemy_bars: f32,
@@ -217,6 +220,9 @@ impl Default for VrSettings {
             swoop_hud_spread: 0.0,
             own_idle: 0.0,
             own_blade_sparks: 0.0,
+            eye_msaa: 0.0,
+            grenade_side: 0.0,
+            blades_part_speed: 0.0,
             own_blade_clang: 0.0,
             grenade_out: 0.0,
             enemy_bars: 0.0,
@@ -275,7 +281,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 113] = [
+const KEYS: [Key; 116] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -753,6 +759,20 @@ const KEYS: [Key; 113] = [
         field: |s| &mut s.own_idle,
     },
     Key {
+        name: "eye_msaa",
+        about: "Under Enhanced lighting: 1 keeps the headset's anti-aliasing (MSAA); 0 turns it off so see-through layers (haze, glows) blend exactly as on the window, with jagged edges.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.eye_msaa,
+    },
+    Key {
+        name: "blades_part_speed",
+        about: "With blades_collide, how fast (metres a second) a blade pushed through to the other side of your other blade is still held back on its side; beyond that they part.",
+        default: 25.0,
+        range: (1.0, 100.0),
+        field: |s| &mut s.blades_part_speed,
+    },
+    Key {
         name: "own_blade_sparks",
         about: "1: sparks where your own two lightsabers touch each other; 0: none (blows against others still spark).",
         default: 1.0,
@@ -772,6 +792,13 @@ const KEYS: [Key; 113] = [
         default: 0.02,
         range: (-0.1, 0.1),
         field: |s| &mut s.grenade_out,
+    },
+    Key {
+        name: "grenade_side",
+        about: "Moves a readied grenade along the hand's own X (metres; negative away from the palm).",
+        default: -0.02,
+        range: (-0.1, 0.1),
+        field: |s| &mut s.grenade_side,
     },
     Key {
         name: "enemy_bars",
@@ -1122,6 +1149,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "crosshair_distance",
             "crosshair_size",
             "enemy_bars",
+            "eye_msaa",
             "portraits_shown",
             "portraits_scale",
             "bar_shown",
@@ -1203,6 +1231,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "grenade_full_speed",
             "grenade_most",
             "grenade_out",
+            "grenade_side",
         ],
     ),
     (
@@ -1217,6 +1246,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "blades_collide",
             "blades_collide_speed",
             "own_blade_sparks",
+            "blades_part_speed",
             "own_blade_clang",
             "hands_collide",
         ],

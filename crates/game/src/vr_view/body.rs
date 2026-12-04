@@ -136,7 +136,9 @@ const NAMES: [[&[&str]; 3]; 2] = [
     [
         &["rbicep_g", "rbicep", "r_upper_arm"],
         &["rforearm_g", "rforearm", "r_lower_arm"],
-        &["rhand_g", "r_hand", "rhand"],
+        // HK-47's right hand piece is named `l_hand01` (under his right
+        // forearm, his `rhand` hook under it); found under the forearm only.
+        &["rhand_g", "r_hand", "l_hand01", "rhand"],
     ],
     [
         &["lbicep_g", "lbicep", "l_upper_arm"],
@@ -1025,10 +1027,11 @@ pub(super) fn reach(
                 }
             }
         }
-        // A readied grenade in an empty right hand: the hand open, the
-        // grenade in its palm (not the game's fist round it).
+        // A readied grenade (from when it is chosen, before the trigger arms
+        // it): the right hand open, the grenade in its palm (not the game's
+        // fist round it).
         let fingers = match fingers {
-            None if !left && grenade && holding.is_none() => Some(&arms.right_fingers),
+            _ if !left && grenade && !arms.right_fingers.is_empty() => Some(&arms.right_fingers),
             fingers => fingers.filter(|_| left),
         };
         if let Some(fingers) = fingers {
@@ -1182,9 +1185,10 @@ pub(super) fn reach(
         // hangs it from the hook), whether or not the arm reached where the
         // controller held it: out of even a stretched reach, too near the
         // shoulder, or blending, it stays in the hand.
-        // (A gun stays where its aim and crosshair take it from.)
+        // (A gun stays where its aim and crosshair take it from; a rigid
+        // arm's, which cannot be drawn out to it, is held in the hand.)
         if let Some(held) =
-            places.hooks[side].filter(|held| holding.is_some() && held.roll.is_some())
+            places.hooks[side].filter(|held| holding.is_some() && (held.roll.is_some() || arm.rigid))
             && parents.get(held.root).map(ChildOf::parent).ok() == Some(held.grip)
             && let Some((hand_at, off)) = hooked(held.hook, &transforms)
             && let Some(grip_at) = world(held.grip, &transforms)
