@@ -3289,6 +3289,13 @@ impl Cast {
     /// body model's index) and its turn; none for a body not retargeted or
     /// without the clip.
     pub fn two_handed_fingers(&self, id: SimId, staff: bool) -> Vec<(usize, Quat)> {
+        self.ready_fingers(id, if staff { 3 } else { 4 })
+    }
+
+    /// The VR fork's: `id`'s left fingers as KOTOR's ready stance of wield
+    /// `wield` holds them (`g<wield>r1`, its first frame; a rifle's, 7, for
+    /// a gun held in both hands), by its model's node index.
+    pub fn ready_fingers(&self, id: SimId, wield: u16) -> Vec<(usize, Quat)> {
         let Some(member) = self.members.get(&id).and_then(Option::as_ref) else {
             return Vec::new();
         };
@@ -3297,7 +3304,7 @@ impl Cast {
         };
         rig.acted
             .iter()
-            .find(|(animation, _)| *animation == acting::READY + if staff { 3 } else { 4 })
+            .find(|(animation, _)| *animation == acting::READY + wield)
             .into_iter()
             .flat_map(|(_, clip)| finger_hold(clip))
             .filter(|(name, _)| name.to_ascii_lowercase().starts_with('l'))

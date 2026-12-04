@@ -124,7 +124,7 @@ pub(crate) fn tonemap_mode_from(value: Option<&str>) -> u32 {
 }
 
 /// The glow around what is brighter than white in linear HDR.
-fn bloom(intensity: f32) -> Bloom {
+pub(crate) fn bloom(intensity: f32) -> Bloom {
     Bloom {
         intensity,
         low_frequency_boost: 0.45,

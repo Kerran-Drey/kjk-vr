@@ -1641,6 +1641,24 @@ fn target_block(ui: &mut Ui, window: (f32, f32)) -> Option<DrawList> {
         ui.float.point(Some((&gui, &target)), pointer);
         gui.controls
             .retain(|control| ui::screens::hud::in_block(&control.tag));
+        // The VR fork's `enemy_bars`: the block's health bar sized about its
+        // middle, none at 0 (its name and buttons stay).
+        let bars = ui.overhead_scale;
+        if bars != 1.0 {
+            let health = |tag: &str| tag == "LBL_HEALTHBG" || tag == "PB_HEALTH";
+            if bars <= 0.0 {
+                gui.controls.retain(|control| !health(&control.tag));
+            } else {
+                for control in gui.controls.iter_mut().filter(|c| health(&c.tag)) {
+                    let e = &mut control.extent;
+                    let (width, height) = (e.width as f32 * bars, e.height as f32 * bars);
+                    e.left += ((e.width as f32 - width) / 2.0).round() as i32;
+                    e.top += ((e.height as f32 - height) / 2.0).round() as i32;
+                    e.width = width.round() as i32;
+                    e.height = height.round() as i32;
+                }
+            }
+        }
         let Ui {
             assets, vm, stack, ..
         } = ui;

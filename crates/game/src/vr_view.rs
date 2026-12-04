@@ -91,7 +91,7 @@ impl Plugin for VrViewPlugin {
                     .after(vr::Turned),
             )
             .init_resource::<Theatre>()
-            .add_systems(Update, (dress_eyes, theatre.before(feed_panel), feed_panel))
+            .add_systems(Update, (dress_eyes, light_eyes, theatre.before(feed_panel), feed_panel))
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<crate::pad::ShownAs>()
@@ -666,8 +666,20 @@ fn gestures(
             .filter(|_| body_arms.shown)
             .and_then(|both| {
                 let bone = both[0].hook.unwrap_or(both[0].hand);
-                let (_, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
-                Some((at, turn, both[0].hook))
+                let (size, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
+                // `grenade_out` out of the palm: on from the hand bone
+                // through its hook, in the hook's own frame.
+                let hook = both[0].hook.map(|hook| {
+                    let out = bones
+                        .get(both[0].hand)
+                        .ok()
+                        .and_then(|hand| (at - hand.translation()).try_normalize())
+                        .map_or(Vec3::ZERO, |way| {
+                            turn.inverse() * way * settings.grenade_out / size.x.max(1e-3)
+                        });
+                    (hook, out)
+                });
+                Some((at, turn, hook))
             });
         let wanted = who.filter(|_| !menu).and_then(|who| {
             if let Some((at, turn, hook)) = body_hand {
@@ -1050,6 +1062,88 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
             crate::scene::encoded_view(),
             RenderLayers::from_layers(&[0, vr::PANEL_LAYER]),
         ));
+    }
+}
+
+/// The headset's eyes lit as the window's scene camera is (`rolloff::mark`):
+/// under Enhanced lighting the shaders write linear light into a float
+/// target and the roll-off pass brings it back to what the screen shows
+/// (with bloom, and the blend that pass wants for the eyes' MSAA); without
+/// them the eyes showed the linear values as they were, far darker.
+#[allow(clippy::type_complexity)]
+fn light_eyes(
+    lighting: Option<Res<crate::rolloff::LightingMode>>,
+    visual: Option<Res<crate::visual_settings::VisualSettings>>,
+    eyes: Query<
+        (
+            Entity,
+            Option<&Msaa>,
+            (
+                Has<bevy::camera::Hdr>,
+                Has<crate::rolloff::RollOff>,
+                Has<bevy_post_process::bloom::Bloom>,
+                Has<crate::rolloff::DecodeBeforeBloom>,
+                Has<crate::legacy_blend::LinearLegacyBlend>,
+            ),
+        ),
+        With<vr::XrCamera>,
+    >,
+    mut commands: Commands,
+) {
+    let enhanced = lighting.is_some_and(|lighting| lighting.enhanced());
+    let visual = crate::visual_settings::active(visual.as_deref());
+    for (eye, msaa, (hdr, rolled, bloomed, decoded, legacy)) in &eyes {
+        let multi = msaa.is_some_and(|msaa| *msaa != Msaa::Off);
+        let mut eye = commands.entity(eye);
+        if enhanced != hdr {
+            info!("vr: the eyes lit for Enhanced lighting: {enhanced}");
+        }
+        match (enhanced, hdr) {
+            (true, false) => {
+                eye.try_insert(bevy::camera::Hdr);
+            }
+            (false, true) => {
+                eye.try_remove::<bevy::camera::Hdr>();
+            }
+            _ => {}
+        }
+        match (enhanced, rolled) {
+            (true, false) => {
+                eye.try_insert(crate::rolloff::RollOff);
+            }
+            (false, true) => {
+                eye.try_remove::<crate::rolloff::RollOff>();
+            }
+            _ => {}
+        }
+        let bloom = enhanced && visual.bloom_strength > 0.0;
+        match (bloom, bloomed) {
+            (true, false) => {
+                eye.try_insert(crate::rolloff::bloom(visual.bloom_strength));
+            }
+            (false, true) => {
+                eye.try_remove::<bevy_post_process::bloom::Bloom>();
+            }
+            _ => {}
+        }
+        match (enhanced && multi, decoded) {
+            (true, false) => {
+                eye.try_insert(crate::rolloff::DecodeBeforeBloom);
+            }
+            (false, true) => {
+                eye.try_remove::<crate::rolloff::DecodeBeforeBloom>();
+            }
+            _ => {}
+        }
+        match (enhanced && !multi, legacy) {
+            (true, false) => {
+                eye.try_insert(crate::legacy_blend::LinearLegacyBlend);
+            }
+            (false, true) => {
+                eye.try_remove::<crate::legacy_blend::LinearLegacyBlend>();
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2169,6 +2263,7 @@ mod piece_tests {
         check(minigame_tuning);
         check(force_gestures);
         check(dress_eyes);
+        check(light_eyes);
         check(feed_panel);
         check(theatre);
         check(bubbles_in_place);

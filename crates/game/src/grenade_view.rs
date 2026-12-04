@@ -88,7 +88,11 @@ struct Live {
 /// body's `rhand`, its arm posed by the headset), the grenade hangs from
 /// it as a weapon does, moving with the hand in the same frame.
 #[derive(Resource, Default)]
-pub struct HeldInHand(pub Option<(SimId, Vec3, Quat, Option<Entity>)>);
+pub struct HeldInHand(pub Option<(SimId, Vec3, Quat, Option<HungFrom>)>);
+
+/// The hook a readied grenade hangs from (the VR fork's) and its place in
+/// the hook's frame.
+pub type HungFrom = (Entity, Vec3);
 
 /// The view's state, put in with a session (`install`).
 #[derive(Resource)]
@@ -364,7 +368,7 @@ fn draw(
     // Where each holder's right hand is drawn and how it turns (game
     // metres), for the grenades readied.
     let real_hand = in_hand.as_deref().and_then(|hand| hand.0);
-    let holding: BTreeMap<SimId, (Vec3, Quat, Option<Entity>)> = {
+    let holding: BTreeMap<SimId, (Vec3, Quat, Option<HungFrom>)> = {
         let helper = posing.p0();
         view.held
             .keys()
@@ -418,14 +422,15 @@ fn draw(
             continue;
         };
         // Hung from the hand's hook (the VR fork's), else from the scene.
-        let parent = hook.unwrap_or(root);
+        let parent = hook.map_or(root, |(hook, _)| hook);
         if hung.get(&spawned.root) != Some(&parent) {
             commands.entity(spawned.root).insert(ChildOf(parent));
             hung.insert(spawned.root, parent);
         }
         if let Ok(mut transform) = transforms.get_mut(spawned.root) {
             *transform = match hook {
-                Some(_) => Transform::IDENTITY,
+                // Its place in the hook's frame (out of the palm).
+                Some((_, off)) => Transform::from_translation(off),
                 None => Transform::from_translation(at).with_rotation(turn),
             };
         }

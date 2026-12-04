@@ -133,7 +133,7 @@ fn perfect_shake(real_ms: u64) -> Shake {
 
 /// The shaders this draws with that no effect file names.
 pub const SHADERS: &[&str] = &[FLARE];
-const WALL_EFFECT: &str = "sparks/spark_nosnd";
+pub(crate) const WALL_EFFECT: &str = "sparks/spark_nosnd";
 /// JA's fists' and kicks' keyframed whooshes.
 const BODY_WHOOSH: &str = "sound/weapons/melee/swing";
 /// The effects this asks `combat_fx` for.

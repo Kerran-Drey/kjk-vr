@@ -276,8 +276,8 @@ pub struct OwnHeld {
     pub kotor: Option<(usize, Vec<Entity>)>,
     /// Its left hand's fingers round the right's hilt held in both hands
     /// (`Cast::two_handed_fingers`), by its model's node index: on a
-    /// one-ended blade, on a staff.
-    pub two_handed_fingers: [Vec<(usize, Quat)>; 2],
+    /// one-ended blade, on a staff; on a gun (a rifle's ready stance).
+    pub two_handed_fingers: [Vec<(usize, Quat)>; 3],
     /// Where its left hand stands against its right in the flat view's
     /// two-handed stances (`Cast::two_handed_grip`): a blade's, a gun's.
     pub two_handed_grip: [Option<(Quat, Vec3)>; 2],
@@ -324,9 +324,10 @@ fn own_held(
     }
     // Read once its rig has them (asked again until it has).
     if let (Some(me), Some(_)) = (me, &held.kotor) {
-        for (staff, fingers) in held.two_handed_fingers.iter_mut().enumerate() {
+        // KOTOR's ready stances: a one-ended blade's, a staff's, a rifle's.
+        for (wield, fingers) in [4, 3, 7].into_iter().zip(&mut held.two_handed_fingers) {
             if fingers.is_empty() {
-                *fingers = view.cast.two_handed_fingers(me, staff == 1);
+                *fingers = view.cast.ready_fingers(me, wield);
             }
         }
         if !held.two_handed_measured {

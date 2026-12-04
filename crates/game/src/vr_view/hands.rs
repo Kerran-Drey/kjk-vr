@@ -589,7 +589,7 @@ pub(super) fn hold(
                     place,
                     grip_at.translation.into(),
                     (&ours, &right_segments),
-                    was,
+                    (was, reach),
                 ) {
                     place = parted;
                     taken.parted = Some(way);
@@ -985,12 +985,16 @@ fn blade_segments(
 /// The left weapon at `place`, held at `pivot`, turned about it so its
 /// blades (`ours`) stand `BLADES_TOUCH_M` off the right's (`theirs`): and
 /// the way they were pushed apart. Once touching, a blade keeps to the side
-/// it met the other from (`was`), not passing through. None when apart.
+/// it met the other from (`was`), not passing through: found on the other
+/// side within `reach` (as near as a blade passing through since the last
+/// frame comes), it is pushed back; further off, they have come apart
+/// (pulled away round the other's end, the way between them turns without
+/// either passing through). None when apart.
 fn parted(
     place: Affine3A,
     pivot: Vec3,
     (ours, theirs): (&[(Vec3, Vec3)], &[(Vec3, Vec3)]),
-    was: Option<Vec3>,
+    (was, reach): (Option<Vec3>, f32),
 ) -> Option<(Affine3A, Vec3)> {
     // How far the weapon is turned so far (from `place`).
     let mut turn = Affine3A::IDENTITY;
@@ -1011,6 +1015,9 @@ fn parted(
                 if let Some(was) = was.or(pushed)
                     && way.dot(was) < 0.0
                 {
+                    if distance >= reach {
+                        continue;
+                    }
                     way = -way;
                     short = BLADES_TOUCH_M + distance;
                 }
@@ -1057,15 +1064,15 @@ fn nearest_points(ours: &[(Vec3, Vec3)], theirs: &[(Vec3, Vec3)]) -> Option<(Vec
         .min_by(|(p1, q1), (p2, q2)| p1.distance(*q1).total_cmp(&p2.distance(*q2)))
 }
 
-/// The sparks of two blades meeting, where the own blades touch: KOTOR's
-/// (`visualeffects` row, as `combat_fx` draws a clash; `script_fx`), else
-/// the wall's a lightsaber makes in JA (`blade_fx`).
-const CLASH_SPARKS_ROW: u16 = 4003;
-const CLASH_SPARKS: &str = "sparks/spark_nosnd";
+/// The sparks of two blades meeting, where the own blades touch: the ones a
+/// lightsaber makes on a wall (`blade_fx`), made afresh each client frame
+/// where they touch now, as a wall's are.
+const CLASH_SPARKS: &str = crate::blade_fx::WALL_EFFECT;
 /// Game units a metre.
 const UNIT: f32 = asset_ja::UNIT;
-/// Sparks again at most this often while the blades touch (s).
-const SPARK_EVERY_S: f32 = 0.05;
+/// Sparks again at most this often while the blades touch (s: a client
+/// frame, a sixtieth of a second).
+const SPARK_EVERY_S: f32 = 1.0 / 60.0;
 /// Two melee blades clang when they come together at least this fast
 /// (metres a second), and again only after `CLANG_GAP_S`.
 const CLANG_SPEED: f32 = 2.0;
@@ -1082,10 +1089,10 @@ pub(super) fn own_clash_fx(
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     kotor: Option<Res<crate::weapon_sounds::WeaponSounds>>,
     time: Res<Time>,
-    (bursts, cues, visuals): (
+    (bursts, cues, settings): (
         Option<ResMut<crate::combat_fx::Bursts>>,
         Option<ResMut<crate::sound::Cues>>,
-        Option<ResMut<crate::script_fx::HookVisuals>>,
+        Res<super::VrSettings>,
     ),
     mut since: Local<(f32, f32)>,
 ) {
@@ -1100,26 +1107,9 @@ pub(super) fn own_clash_fx(
     let units = at / UNIT;
     let normal = crate::scene::game_to_bevy().inverse() * clash.normal;
     let ms = crate::sim_host::view_ms(&presented.0) as f32;
-    if clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
-        // Logged at most once a second while they touch.
-        if since.0 >= 1.0 {
-            info!(
-                "vr: the own blades touch at {:?} (game metres): sparks asked ({})",
-                at,
-                if visuals.is_some() && kotor.is_some() {
-                    "KOTOR's"
-                } else {
-                    "JA's"
-                }
-            );
-        }
+    if settings.own_blade_sparks >= 0.5 && clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
         since.0 = 0.0;
-        if let (Some(mut visuals), Some(_)) = (visuals, kotor.as_deref()) {
-            visuals.0.push(crate::script_fx::HookVisual {
-                row: CLASH_SPARKS_ROW,
-                place: crate::script_fx::Place::At(at),
-            });
-        } else if let Some(mut bursts) = bursts {
+        if let Some(mut bursts) = bursts {
             bursts.0.push(crate::combat_fx::Burst {
                 effect: CLASH_SPARKS,
                 at: units,
@@ -1130,7 +1120,11 @@ pub(super) fn own_clash_fx(
             });
         }
     }
-    if !clash.sabers.contains(&true) && clash.speed >= CLANG_SPEED && since.1 >= CLANG_GAP_S {
+    if settings.own_blade_clang >= 0.5
+        && !clash.sabers.contains(&true)
+        && clash.speed >= CLANG_SPEED
+        && since.1 >= CLANG_GAP_S
+    {
         since.1 = 0.0;
         let current = presented.0.current();
         let name = held
@@ -1319,7 +1313,7 @@ mod tests {
         let theirs = [(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0))];
         let pivot = Vec3::new(0.0, -0.5, 0.01);
         let ours = [(pivot, pivot + Vec3::Y * 1.0)];
-        let (place, way) = parted(Affine3A::IDENTITY, pivot, (&ours, &theirs), None).unwrap();
+        let (place, way) = parted(Affine3A::IDENTITY, pivot, (&ours, &theirs), (None, 0.1)).unwrap();
         let (a0, a1) = (
             place.transform_point3(ours[0].0),
             place.transform_point3(ours[0].1),
@@ -1331,16 +1325,28 @@ mod tests {
         assert!(place.transform_point3(pivot).distance(pivot) < 1e-5);
         // Apart, nothing.
         let far = [(Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.0, 1.0, 0.5))];
-        assert!(parted(Affine3A::IDENTITY, far[0].0, (&far, &theirs), None).is_none());
+        assert!(parted(Affine3A::IDENTITY, far[0].0, (&far, &theirs), (None, 0.1)).is_none());
         // Pushed through from the other side, it stays where it met.
         let (_, kept) = parted(
             Affine3A::IDENTITY,
             pivot,
             (&ours, &theirs),
-            Some(Vec3::NEG_Z),
+            (Some(Vec3::NEG_Z), 0.1),
         )
         .unwrap();
         assert!(kept.z < -0.9, "{kept:?}");
+        // Pulled apart round the other's end, well off it on the other
+        // side: no longer held to the side it met from.
+        let off = [(Vec3::new(0.0, 0.0, 0.3), Vec3::new(0.0, 1.0, 0.3))];
+        assert!(
+            parted(
+                Affine3A::IDENTITY,
+                off[0].0,
+                (&off, &theirs),
+                (Some(Vec3::NEG_Z), 0.1)
+            )
+            .is_none()
+        );
     }
 
     #[test]

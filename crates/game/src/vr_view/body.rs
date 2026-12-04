@@ -69,8 +69,8 @@ pub(crate) struct BodyArms {
     /// The left hand's fingers and their rest turns (open).
     pub fingers: Vec<(Entity, Quat)>,
     /// The left hand's fingers round the right's hilt held in both hands
-    /// (`Cast::two_handed_fingers`): on a one-ended blade, on a staff.
-    pub gripping: [Vec<(Entity, Quat)>; 2],
+    /// (`Cast::ready_fingers`): on a one-ended blade, on a staff, on a gun.
+    pub gripping: [Vec<(Entity, Quat)>; 3],
     pub shown: bool,
 }
 
@@ -115,16 +115,18 @@ pub(super) struct ArmIr {
 /// Each hand's hook (right, left): the node a weapon hangs from.
 const HOOKS: [&str; 2] = ["rhand", "lhand"];
 
-const NAMES: [[[&str; 2]; 3]; 2] = [
+/// Each arm's bones by name, the first found (KOTOR's humans, then HK-47's
+/// `p_hk47`: `r_upper_arm`, `r_lower_arm`, `r_hand`, else its `rhand`).
+const NAMES: [[&[&str]; 3]; 2] = [
     [
-        ["rbicep_g", "rbicep"],
-        ["rforearm_g", "rforearm"],
-        ["rhand_g", "rhand"],
+        &["rbicep_g", "rbicep", "r_upper_arm"],
+        &["rforearm_g", "rforearm", "r_lower_arm"],
+        &["rhand_g", "r_hand", "rhand"],
     ],
     [
-        ["lbicep_g", "lbicep"],
-        ["lforearm_g", "lforearm"],
-        ["lhand_g", "lhand"],
+        &["lbicep_g", "lbicep", "l_upper_arm"],
+        &["lforearm_g", "l_lower_arm", "lforearm"],
+        &["lhand_g", "l_hand", "lhand"],
     ],
 ];
 
@@ -202,7 +204,7 @@ pub(super) fn find_arms(
     if arms.fingers != fingers {
         arms.fingers = fingers;
     }
-    let gripping: [Vec<(Entity, Quat)>; 2] = match held.as_deref() {
+    let gripping: [Vec<(Entity, Quat)>; 3] = match held.as_deref() {
         Some(OwnHeld {
             kotor: Some((_, nodes)),
             two_handed_fingers,
@@ -276,8 +278,6 @@ fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
                     .position(|node| node.name.eq_ignore_ascii_case(name))
             })
         };
-        let nodes = NAMES[n].map(|names| names.iter().find_map(|name| named(name)));
-        let [bicep, forearm, hand] = [nodes[0]?, nodes[1]?, nodes[2]?];
         let over = |child: usize, parent: usize| {
             let mut at = ir.nodes[child].parent;
             while let Some(now) = at {
@@ -288,9 +288,14 @@ fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
             }
             false
         };
-        if !over(forearm, bicep) || !over(hand, forearm) {
-            return None;
-        }
+        // Each bone the first of its names found under the one before.
+        let bicep = NAMES[n][0].iter().find_map(|name| named(name))?;
+        let forearm = (NAMES[n][1].iter())
+            .filter_map(|name| named(name))
+            .find(|at| over(*at, bicep))?;
+        let hand = (NAMES[n][2].iter())
+            .filter_map(|name| named(name))
+            .find(|at| over(*at, forearm))?;
         let at = |node: usize| crate::scene::to_mat4(&ir.nodes[node].world);
         let offset = hand_offset(at(forearm), at(hand), n == 1)?;
         let hook = ir
@@ -845,8 +850,9 @@ pub(super) fn reach(
         // holding its own weapon, as the game's grip closes it.
         let fingers = match (holding.is_some(), gripping.is_some()) {
             (false, false) => Some(&arms.fingers),
-            // On a gun, as the game holds the hand.
-            (false, true) if !on_blade => None,
+            // On a gun, as KOTOR's rifle stance holds it (else as the
+            // game holds the hand: a run's fist).
+            (false, true) if !on_blade => Some(&arms.gripping[2]).filter(|f| !f.is_empty()),
             // On a blade, the flat view's (`g4r1`'s on a one-ended blade,
             // `g3r1`'s on a staff).
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
