@@ -438,7 +438,27 @@ const MAGIC: &[u8; 4] = b"KJKS";
 /// (`FeatLine::ShieldBreaker`). Old saves: old saves read `weapon_master_level
 /// = 0`, an empty companion map, and `shield_breaker = false` without Shield
 /// Breaker on the action bar.
-pub const VERSION: u32 = 125 + crate::pending::SNAPSHOT;
+/// 126: a walker keeps its avoided blockers, route-remaining progress, reroute
+/// count, pass-through stage, and lookahead next corner (`Walker`), and a mind
+/// keeps its wandering and door-wait flags and smooth bystander yield step
+/// (`Mind`). Old saves: old saves read empty avoided blockers, fresh
+/// route-progress baselines, stage 0, and no lookahead corner on walkers, and
+/// clear wandering/door-wait flags and no active bystander yield step on minds.
+/// 127: a mind keeps intense fight timing, side waits, feat change timing, and
+/// escape/drift/special state (`Mind::intense_until`, `Mind::used_at`,
+/// `Mind::feat_at`, `Pace::escape`, `Pace::escape_after`, `Pace::drift`,
+/// `Pace::special_began`), and `Picks::player` marks lines the player picked.
+/// Old saves: old saves read `intense_until = 0`, `used_at` all zero, `feat_at
+/// = 0`, no player feat marks, no escape under way, `escape_after = 0`, zero
+/// drift, and `special_began = 0`.
+/// 128: a saber's duel state drops the retired Force refill timers
+/// (`Duel::force_at`, `Duel::tick_at`). Old saves: old saves read and drop
+/// `force_at` and `tick_at`.
+/// 129: a character's Force keeps until when its regeneration stops after a
+/// power it paid for (`ForceState::cast_pause_until`). Old saves: old saves
+/// read `cast_pause_until = 0`: no character in an old save is in the pause
+/// after a power.
+pub const VERSION: u32 = 129 + crate::pending::SNAPSHOT;
 /// The version this build writes, for a save's meta to name.
 pub const FORMAT: u32 = VERSION;
 
@@ -1922,6 +1942,40 @@ impl Snapshot {
         shooter.fighter.as_ref().and_then(|fighter| fighter.target) == Some(target.id)
             || (from.party && to.party)
             || crate::module::relation(standing, from, to) == Relation::Hostile
+    }
+
+    /// The mines in this snapshot that a player's shot stops on
+    /// (`traps::shootable`), as floor-snapped `shot_box` bodies without
+    /// `BODY` set so a view's predicted bolt or aim line stops on them as on
+    /// the level rather than foretelling a creature hit.
+    pub fn shootable_mines(
+        &self,
+        (level, instances): (&crate::Level, &crate::Instances),
+    ) -> Vec<collision::Body> {
+        use crate::module::ObjectKind;
+        use crate::script::{Holder, Hook};
+        let table = level.module().map_or(&[][..], |module| &module.traps[..]);
+        self.entities
+            .iter()
+            .filter(|entity| matches!(entity.kind, Kind::Object(ObjectKind::Trigger, _)))
+            .filter_map(|entity| {
+                let state = entity.object?;
+                let facts = instances.of_entity(entity)?;
+                let found = facts.trap.as_ref()?;
+                let own =
+                    Hook::TrapTriggered.in_scripts(Holder::Object(facts.kind), &facts.scripts);
+                let row = table.get(usize::from(found.row));
+                crate::traps::shootable(state.trap, false, own, row).then_some(())?;
+                let middle = crate::traps::floor_middle(level, &facts.geometry, entity.position);
+                let (min, max) = crate::traps::shot_box(middle);
+                Some(collision::Body {
+                    entity: entity.id.0,
+                    min,
+                    max,
+                    contents: collision::Contents::BODY,
+                })
+            })
+            .collect()
     }
 
     /// Why the map page's return to the Ebon Hawk is refused now, as K1's
@@ -3650,7 +3704,8 @@ pub(crate) fn encode_sheet(sheet: &Sheet, out: &mut Writer) {
 /// `encode_sheet` as `versions` of the stored formats wrote it.
 pub(crate) fn encode_sheet_as(sheet: &Sheet, out: &mut Writer, versions: crate::wire::Versions) {
     sheet.encode_as(out, versions);
-    sheet.picks.encode(out);
+    let player = versions.snapshot >= crate::since::snapshot::AI_CHOICES.1;
+    sheet.picks.encode_as(out, player);
     if versions.snapshot >= crate::since::snapshot::FEAT_ACTION_BAR.1 {
         sheet.bar.encode_as(out, versions);
     }
@@ -3669,6 +3724,7 @@ pub(crate) fn decode_sheet(input: &mut Reader) -> Result<Sheet, DecodeError> {
             input,
             items,
             input.since(crate::since::snapshot::FIX_FORCE_CYCLE),
+            input.since(crate::since::snapshot::AI_CHOICES),
         )?;
     }
     if input.since(crate::since::snapshot::FEAT_ACTION_BAR) {

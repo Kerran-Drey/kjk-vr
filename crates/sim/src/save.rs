@@ -245,7 +245,19 @@ const MAGIC: &[u8; 4] = b"KJKV";
 /// 99: a kept companion sheet carries its Jedi Weapon Master class level
 /// (`Sheet::weapon_master_level`). Old saves: old saves read
 /// `weapon_master_level = 0` and recompute it when the sheet is next built.
-pub const VERSION: u32 = 99 + crate::pending::SAVE;
+/// 100: a queued conversation carries the conversation that started it
+/// (`Action::Converse::after_talk`, `dialogue::Start::after_talk`). Old saves:
+/// old saves read `after_talk = None`: no queued conversation waits on an
+/// ending conversation.
+/// 101: a companion kept outside the party keeps the marks of the feat lines
+/// the player picked (`Picks::player`). Old saves: old saves read no player
+/// feat marks: no line of a companion kept outside the party counts as the
+/// player's pick until the player picks again.
+/// 102: dialog orientation and head-follow locks persist in `script::State`
+/// (`lock_turn`, `lock_head`) across conversations instead of living only on
+/// active conversations. Old saves: old saves read empty `lock_turn` and
+/// `lock_head` sets.
+pub const VERSION: u32 = 102 + crate::pending::SAVE;
 /// The version this build writes, for a save's meta to name.
 pub const FORMAT: u32 = VERSION;
 
@@ -543,31 +555,28 @@ impl Save {
     }
 
     /// Queues the routines that make `wanted` the party (by party number) as
-    /// this save loads, for the co-op lobby's choices: the members not
-    /// wanted leave (`RemovePartyMember`), then each wanted companion
-    /// outside the party is made beside the first player and joins
-    /// (`SpawnAvailableNPC`, `AddPartyMember`). These are the routines the
-    /// games' own scripts call, so the story sees an ordinary party change.
+    /// this save loads, for the co-op lobby's choices: the members not wanted
+    /// leave and their creatures are dismissed (`calls::dismiss`, as the party
+    /// selection screen does), then each wanted companion outside the party is
+    /// made beside the first player and joins (`SpawnAvailableNPC`,
+    /// `AddPartyMember`).
     pub fn queue_party(&mut self, wanted: &[u8]) -> Result<(), String> {
         use crate::script::calls::{self, Call, int};
         let members = self.script.party.members.clone();
-        let leave = (members.iter())
-            .filter(|npc| !wanted.contains(npc))
-            .map(|npc| vec![int(i32::from(*npc)), Call::Routine("RemovePartyMember", 1)]);
-        let join = (wanted.iter())
-            .filter(|npc| !members.contains(npc))
-            .map(|npc| {
-                let npc = i32::from(*npc);
-                vec![
-                    Call::Routine("GetFirstPC", 0),
-                    Call::Routine("GetLocation", 1),
-                    int(npc),
-                    Call::Routine("SpawnAvailableNPC", 2),
-                    int(npc),
-                    Call::Routine("AddPartyMember", 2),
-                ]
-            });
-        for step in leave.chain(join).collect::<Vec<_>>() {
+        for npc in members.iter().filter(|npc| !wanted.contains(npc)) {
+            let name = calls::dismiss(*npc)?;
+            (self.script.pending).push(crate::script::Pending::new(&name, crate::script::MODULE));
+        }
+        for npc in wanted.iter().filter(|npc| !members.contains(npc)) {
+            let npc = i32::from(*npc);
+            let step = vec![
+                Call::Routine("GetFirstPC", 0),
+                Call::Routine("GetLocation", 1),
+                int(npc),
+                Call::Routine("SpawnAvailableNPC", 2),
+                int(npc),
+                Call::Routine("AddPartyMember", 2),
+            ];
             let name = calls::queued(&[step])?;
             (self.script.pending).push(crate::script::Pending::new(&name, crate::script::MODULE));
         }

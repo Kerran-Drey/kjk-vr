@@ -557,6 +557,7 @@ pub fn run(scenario: &mut dyn Scenario, setup: &Setup) -> Report {
         rebase_on: setup.rewinds.on,
         rebase_every_us: setup.rewinds.every_us,
         rebuild_beside: false,
+        ..ClientConfig::default()
     };
     let mut saves: Vec<Vec<u8>> = Vec::new();
     let mut installing_at: Option<NetTime> = None;
@@ -590,7 +591,7 @@ pub fn run(scenario: &mut dyn Scenario, setup: &Setup) -> Report {
                             host_at,
                             setup.seed ^ 0x7e57,
                             now,
-                            client_config,
+                            client_config.clone(),
                         )
                         .ok();
                         player.ended = None;
@@ -825,7 +826,7 @@ pub fn run(scenario: &mut dyn Scenario, setup: &Setup) -> Report {
                     host_at,
                     setup.seed.wrapping_mul(31).wrapping_add(index as u64 + 1),
                     now,
-                    client_config,
+                    client_config.clone(),
                 )
                 .ok();
             }
@@ -2206,6 +2207,7 @@ pub fn transport_fix_probes() -> crate::probes::Probes {
     probe_idle_nonzero_angles(&mut probes);
     probe_rebuild_beside_install_resumes(&mut probes);
     probe_hold_before_keyframe_resumes(&mut probes);
+    probe_in_process_unpaced_on_hosted_server(&mut probes);
     probes
 }
 
@@ -2868,7 +2870,8 @@ fn probe_rebuild_beside_install_resumes(probes: &mut crate::probes::Probes) {
         rebuild_beside: true,
         ..ClientConfig::default()
     };
-    let Ok(mut host_client) = Client::connect(credentials("host"), HOST, 21, now, beside_cfg)
+    let Ok(mut host_client) =
+        Client::connect(credentials("host"), HOST, 21, now, beside_cfg.clone())
     else {
         probes.check(
             "rebuild_beside install resumes",
@@ -3195,6 +3198,127 @@ fn probe_hold_before_keyframe_resumes(probes: &mut crate::probes::Probes) {
             "next_tick={:?}, running={}",
             client.next_tick(),
             client.running()
+        ),
+    );
+}
+
+/// On a hosted `Server` whose `ServerConfig::link` carries a network byte
+/// budget (`Config::default()`, 256 KiB/s), the host's own `in_process` peer
+/// must still get an unpaced `Config::loopback()` link so large initial or
+/// post-hold keyframes deliver immediately at a single timestamp without
+/// multi-frame pacing delays.
+fn probe_in_process_unpaced_on_hosted_server(probes: &mut crate::probes::Probes) {
+    let arena = Level::arena();
+    let mut cfg = pinned::Setup::pinned().world;
+    cfg.seats = 1;
+    cfg.wanderers = 900;
+    let Ok(mut world) = SimWorld::new(cfg, arena.clone()) else {
+        probes.check(
+            "in_process unpaced on hosted server",
+            "world builds",
+            false,
+            "world err".into(),
+        );
+        return;
+    };
+    let snap0 = world.snapshot();
+    let rate = TickRate::default();
+    let mut server = Server::new(
+        ServerConfig {
+            seats: 1,
+            rate,
+            every: 2,
+            link: Config::default(),
+            load_wait_us: 5_000_000,
+            secret: [11; 32],
+            join_key: None,
+            credentials: credentials("host"),
+            stances: Vec::new(),
+            collision: 1,
+            quorum_percent: 100,
+        },
+        LevelRequest::Stage(arena.id()),
+    );
+    let peer = Peer::Local(1);
+    server.in_process(peer);
+    let now = NetTime(0);
+    server.stepped(now, &TickInput::default(), &snap0);
+
+    let Ok(mut client) = Client::connect(
+        credentials("host"),
+        HOST,
+        24,
+        now,
+        ClientConfig {
+            link: Config::loopback(),
+            rebuild_beside: true,
+            ..ClientConfig::default()
+        },
+    ) else {
+        probes.check(
+            "in_process unpaced on hosted server",
+            "client connects",
+            false,
+            "connect err".into(),
+        );
+        return;
+    };
+    client.in_process();
+
+    // Pump at a single timestamp (`NetTime(0)`): a paced 256 KiB/s link only
+    // allows a ~5 KiB burst without time advancing, whereas a loopback link
+    // delivers the entire >20 KiB keyframe immediately (modulo background
+    // rebuild thread completion).
+    let mut loaded_event = false;
+    for _ in 0..64 {
+        let mut moved = false;
+        server.can_step(now);
+        while let Some((to, bytes)) = server.poll_transmit(now) {
+            if to == peer {
+                client.receive(now, HOST, &bytes);
+                moved = true;
+            }
+        }
+        while let Some((_, bytes)) = client.poll_transmit(now) {
+            server.receive(now, peer, &bytes);
+            moved = true;
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                ClientEvent::NeedLevel(_) => {
+                    client.provide_level(now, Ok(arena.clone()));
+                    moved = true;
+                }
+                ClientEvent::Loaded { .. } => loaded_event = true,
+                _ => {}
+            }
+        }
+        if client.awaits_level() {
+            client.provide_level(now, Ok(arena.clone()));
+            moved = true;
+        }
+        if !moved {
+            if client.next_tick().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    let ok = loaded_event && client.next_tick().is_some() && client.running();
+    probes.check(
+        "in_process unpaced on hosted server",
+        "in_process peer receives full keyframe at NetTime(0) without pacing",
+        ok,
+        format!(
+            "loaded_event={loaded_event}, next_tick={:?}, running={}, bytes_sent={:?}",
+            client.next_tick(),
+            client.running(),
+            server
+                .stats()
+                .connections
+                .first()
+                .map(|c| c.link.bytes_sent)
         ),
     );
 }

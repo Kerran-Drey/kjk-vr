@@ -205,6 +205,10 @@ pub(crate) enum Verb {
         /// the lamps' set. It implies --placeables
         #[arg(long)]
         placeable_light: bool,
+        /// Minimum linear radiance floor in deep crevices for set `b` `.klm`
+        /// lightmaps (0.0 leaves areas dark where 3-bounce GI reaches zero)
+        #[arg(long, default_value_t = 0.0)]
+        ambient_floor: f32,
         /// Bake nothing. Print the fingerprint of each of the module's
         /// areas in the game files as they are now: the format, and the
         /// digests of the rooms and of the placeables. The game compares it
@@ -655,6 +659,7 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
             skylights,
             placeables,
             placeable_light,
+            ambient_floor,
             fingerprint,
             stamp,
             out,
@@ -723,6 +728,7 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
                     .collect(),
                 placeables: placeables || placeable_light,
                 placeable_light,
+                ambient_floor,
             };
             detail_bake::run(&discover(), &module, game.as_deref(), &lights, &options, &out)
         }
@@ -980,6 +986,7 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
                         made,
                         party,
                         read_ms: 0,
+                        placed_party: Vec::new(),
                     },
                 )
             }
@@ -989,10 +996,16 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
             DialogueVerb::Motion { game, modules } => {
                 crate::motion::sweep(&discover(), &game, &modules)
             }
+            DialogueVerb::Moves { game, modules } => {
+                crate::nav_scorecard::moves(&discover(), &game, &modules)
+            }
             DialogueVerb::Check {
                 game,
                 modules,
                 jobs,
+                positions,
+                scorecard,
+                compare,
                 report,
             } => scene_check::check(
                 &discover(),
@@ -1001,6 +1014,9 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
                 jobs.unwrap_or_else(|| {
                     std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1))
                 }),
+                positions,
+                scorecard.as_deref(),
+                compare.as_deref(),
                 report.as_deref(),
             ),
         },
@@ -1287,6 +1303,7 @@ pub(crate) fn run(verb: Verb, size: Option<(u32, u32)>) -> ExitCode {
                 duel_lag_verbs::duel_lag(&discover(), seconds, seeds)
             }
             CombatVerb::Balance(options) => balance_verbs::balance(&discover(), &options),
+            CombatVerb::Bosses { verb } => boss_verbs::bosses(&discover(), &verb),
         },
         Verb::Net { verb } => match verb {
             NetVerb::Probes => net_verbs::probes(),
@@ -1789,6 +1806,13 @@ pub(crate) enum CombatVerb {
     /// to kill, swings, hits, blocks by kind, reactions, kicks, locks and
     /// meters per matchup and rules, and every fight in `facts.json`
     Balance(balance_verbs::Options),
+    /// The boss fight benchmarks (`data/benchmarks/bosses`): the document
+    /// of their parties, each boss staged against its party, and the Force
+    /// measurement of the rebalance plan's step 0
+    Bosses {
+        #[command(subcommand)]
+        verb: boss_verbs::BossVerb,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1905,6 +1929,14 @@ pub(crate) enum DialogueVerb {
         game: String,
         modules: Vec<String>,
     },
+    /// Static inventory of scripted move (`ActionMoveTo*`,
+    /// `ActionForceMoveTo*`) and jump (`ActionJumpTo*`, `JumpTo*`) call sites
+    /// across module scripts and dialogues
+    Moves {
+        /// k1 or tsl
+        game: String,
+        modules: Vec<String>,
+    },
     /// Every conversation of a game's modules (K1's or TSL's) played headless (the sweep's
     /// runs, then one for each object's conversation they did not reach),
     /// each line checked: animations resolve, voices are heard, shots
@@ -1921,6 +1953,16 @@ pub(crate) enum DialogueVerb {
         /// by default
         #[arg(long)]
         jobs: Option<usize>,
+        /// Replay each conversation from N deterministic party start positions
+        /// (1 = default start only)
+        #[arg(long, default_value_t = 1)]
+        positions: usize,
+        /// Write the per-module navigation scorecard JSON to this path
+        #[arg(long)]
+        scorecard: Option<std::path::PathBuf>,
+        /// Compare the navigation scorecard against a previous scorecard JSON
+        #[arg(long)]
+        compare: Option<std::path::PathBuf>,
         /// Check the one module here and write its JSON to this file (the
         /// children's part)
         #[arg(long, hide = true)]
@@ -2577,6 +2619,7 @@ fn sim(verb: SimVerb, size: (u32, u32)) -> ExitCode {
                     net: sim_host::Net::Solo,
                     seat: sim::Seat(0),
                     step_policy: sim_host::StepPolicy::from_env(),
+                    rules: std::sync::Arc::new(rules::RuleBook::defaults()),
                 })),
             )
         }
