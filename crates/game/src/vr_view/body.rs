@@ -422,7 +422,12 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend, mut pulled): (Local<Changed>, Local<f32>, Local<[Option<Vec3>; 2]>),
+    (mut changed, mut blend, mut pulled, mut staff_log): (
+        Local<Changed>,
+        Local<f32>,
+        Local<[Option<Vec3>; 2]>,
+        Local<f32>,
+    ),
     mut nudge: ResMut<LockNudge>,
     (swap, doors, heights): (
         Option<Res<crate::sim_host::SceneSwap>>,
@@ -719,6 +724,26 @@ pub(super) fn reach(
             .and_then(|()| {
                 as_flat.or_else(|| {
                     let (on, hook) = places.left_on.zip(arm.hook)?;
+                    // Where the left hand took a staff (`left_on`) is found
+                    // on the staff as the controllers hold it; it is drawn
+                    // from the body's right hand, short of the right
+                    // controller when that is out of the arm's reach. The
+                    // hand takes the drawn staff, nearest that place.
+                    let on = match right_hilt.filter(|_| places.left_staff) {
+                        Some((point, way)) => {
+                            let drawn = point + way * (on - point).dot(way);
+                            *staff_log += time.delta_secs();
+                            if *staff_log >= 1.0 {
+                                *staff_log = 0.0;
+                                info!(
+                                    "vr: left hand on the staff: {:.3} m from the drawn staff, moved onto it",
+                                    on.distance(drawn)
+                                );
+                            }
+                            drawn
+                        }
+                        None => on,
+                    };
                     // On a staff, `staff_grip_in` nearer its middle (where
                     // the right hand holds it), never past it.
                     let middle =
