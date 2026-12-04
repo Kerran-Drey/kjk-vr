@@ -188,7 +188,11 @@ pub fn check_with_rules(
         || saber.change != Change::None
         || in_hand == Held::Other
         || fighter.acting.is_some_and(|acting| acting.playing(now))
-        || (player && command.weapon != fighter.hand && kit.held(command.weapon) != Held::Nothing);
+        || (player && command.weapon != fighter.hand && kit.held(command.weapon) != Held::Nothing)
+        // The VR fork's: a character moved with tracked hands plays no
+        // idles unless `vr_tuning::own_idle`.
+        || ((command.hand.is_some() || command.left_hand.is_some())
+            && !crate::vr_tuning::get().own_idle);
     let turn = |axis: usize| ps.view[axis] - fighter.rest.view[axis];
     let (pitch, yaw, roll) = (turn(0), turn(1), turn(2));
     let turned = (pitch * pitch + yaw * yaw + roll * roll).sqrt();

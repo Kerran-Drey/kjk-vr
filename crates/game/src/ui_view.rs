@@ -123,6 +123,9 @@ pub struct Ui {
     /// The player hid the HUD with the Hide interface key (`play_keys`).
     /// Any open screen shows it again.
     pub(crate) hud_hidden: bool,
+    /// The size of the bars over enemies' heads, times the game's (the VR
+    /// fork's `enemy_bars`; 0 hides them).
+    pub(crate) overhead_scale: f32,
     /// The scroll bar of KOTOR 2's Messages page, which the console's log
     /// scrolls with, once read (`console_layer`).
     console_bar: Option<Option<fmt_odyssey::gui::Control>>,
@@ -274,6 +277,7 @@ impl Ui {
             summary_closed: false,
             headless,
             hud_hidden: false,
+            overhead_scale: 1.0,
             console_bar: None,
             photo: None,
             all_saves: Vec::new(),
@@ -2012,6 +2016,7 @@ fn floaty_layer(ui: &mut Ui, window: (f32, f32)) -> Option<DrawList> {
         vm,
         stack,
         hud,
+        overhead_scale,
         ..
     } = ui;
     if vm.floaties.is_empty() && vm.overhead.is_empty() {
@@ -2031,7 +2036,7 @@ fn floaty_layer(ui: &mut Ui, window: (f32, f32)) -> Option<DrawList> {
             })
         });
     let mut out = match art {
-        Some(art) => ui::screens::floaty::bars(&vm.overhead, art, window),
+        Some(art) => ui::screens::floaty::bars_sized(&vm.overhead, art, window, *overhead_scale),
         None => DrawList {
             size: window,
             ..DrawList::default()

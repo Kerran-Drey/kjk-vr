@@ -418,6 +418,7 @@ fn tune_combat(settings: Res<VrSettings>) {
         retreat_ms: [ms(settings.foe_retreat_min), ms(settings.foe_retreat_max)],
         rest_scale: settings.foe_rest_scale,
         rest_ms: ms(settings.foe_rest_min),
+        own_idle: settings.own_idle >= 0.5,
     };
     info!("vr: combat tuning {tuning:?}");
     sim::vr_tuning::set(Some(tuning));
@@ -658,24 +659,26 @@ fn gestures(
         // With the body shown, in its right hand where weapons hang (its
         // `rhand` hook, as the arm reached last frame; else its hand bone);
         // else at the controller.
+        // Hung from the hook itself (`grenade_view`), so it moves with the
+        // hand as the arm is posed this frame.
         let body_hand = body_arms
             .arms
             .filter(|_| body_arms.shown)
-            .and_then(|both| bones.get(both[0].hook.unwrap_or(both[0].hand)).ok())
-            .map(|hand| {
-                let (_, turn, at) = hand.to_scale_rotation_translation();
-                (at, turn)
+            .and_then(|both| {
+                let bone = both[0].hook.unwrap_or(both[0].hand);
+                let (_, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
+                Some((at, turn, both[0].hook))
             });
         let wanted = who.filter(|_| !menu).and_then(|who| {
-            if let Some((at, turn)) = body_hand {
-                return Some((who, to_game * at, to_game * turn));
+            if let Some((at, turn, hook)) = body_hand {
+                return Some((who, to_game * at, to_game * turn, hook));
             }
             let (grip, tracked) = grips.iter().next()?;
             tracked.0.then(|| {
                 let (_, turn, at) = grip.to_scale_rotation_translation();
                 // Held in the fist, a little out of the palm.
                 let at = at + turn * Vec3::new(0.0, 0.0, -0.04);
-                (who, to_game * at, to_game * turn)
+                (who, to_game * at, to_game * turn, None)
             })
         });
         if grenade_hand.0 != wanted {
@@ -1147,6 +1150,9 @@ struct HudFlash {
     layer: bool,
 }
 
+/// How much is kept whole round the lit status icons (share of the view).
+const STATUS_MARGIN: f32 = 0.008;
+
 /// How much is kept round each part hung on a forearm (share of the view).
 const WRIST_MARGIN: f32 = 0.004;
 
@@ -1438,12 +1444,13 @@ fn feed_panel(
         Res<hands::TwoHanded>,
         Res<hands::GunLine>,
     ),
-    (held, time, mut portraits, mut flash, mut layer_alpha): (
+    (held, time, mut portraits, mut flash, mut layer_alpha, mut status_seen): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
         Local<(Option<sim::SimId>, f32)>,
         ResMut<HudFlash>,
         Local<f32>,
+        Local<Option<Rect>>,
     ),
 ) {
     let dt = time.delta_secs();
@@ -1594,6 +1601,20 @@ fn feed_panel(
         solo,
         status,
     ] = parts;
+    // The status icons kept whole with room round them (an icon's art
+    // may stand a little past its control).
+    let status = status.map(|part| {
+        part.inflate(STATUS_MARGIN)
+            .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+    });
+    if *status_seen != status {
+        *status_seen = status;
+        let lit = ui_state
+            .as_deref()
+            .and_then(|ui| ui.vm.hud.as_ref())
+            .map(|hud| hud.lit.clone());
+        info!("vr: status icons lit {lit:?}, kept whole at {status:?} (share of the view)");
+    }
     // The lit stealth and solo toggles, on the forearm past the bars.
     let toggles: Vec<Rect> = [stealth, solo].into_iter().flatten().collect();
     let [map, bar, portraits, quick] = [map, bar, portraits, quick].map(grown);
@@ -1650,6 +1671,9 @@ fn feed_panel(
         // icons (over the minimap's corner, which hangs elsewhere).
         let kept: Vec<Rect> = label.into_iter().chain(status).collect();
         let mut pieces = hud_pieces(&images, &settings, (bubble, &kept), &holes);
+        // The kept parts drawn last (over the minimap, the bar and the
+        // portraits, which stand by them).
+        let kept_pieces = pieces.split_off(pieces.len() - kept.len() * images.len());
         let cut: Vec<Rect> = crosshair
             .into_iter()
             .chain(toggles.iter().copied())
@@ -1663,6 +1687,7 @@ fn feed_panel(
                 pieces.extend(panel_part(&images, &settings, part, &cut, (grow, alpha)));
             }
         }
+        pieces.extend(kept_pieces);
         pieces.extend(hung_pieces(
             &images,
             // Both hands on a weapon: the forearm's bars hide.
@@ -1711,12 +1736,18 @@ fn feed_panel(
 /// HUD's columns the bubble would be cut where they part. At the middle it
 /// stays inside the middle column.
 fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSettings>) {
+    let Some(mut ui) = ui else {
+        return;
+    };
     let wanted = Some([0.5, settings.bark_height]);
-    if let Some(mut ui) = ui
-        && let Some(bark) = ui.vm.bark.as_mut()
+    if let Some(bark) = ui.vm.bark.as_mut()
         && bark.over != wanted
     {
         bark.over = wanted;
+    }
+    // The bars over enemies' heads sized `enemy_bars` (0: hidden).
+    if ui.overhead_scale != settings.enemy_bars {
+        ui.overhead_scale = settings.enemy_bars;
     }
 }
 

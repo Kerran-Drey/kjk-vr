@@ -74,6 +74,12 @@ fn is_hud(model: &Spawned) -> bool {
         .contains("hud")
 }
 
+/// Whether a model carries the camera hook (the swoop's rig, `m17mg_camera`,
+/// comes among the player's models, its HUD nodes with it).
+fn has_camera_hook(model: &Spawned) -> bool {
+    model.model.placed.ir.node_index(hooks::CAMERA_HOOK).is_some()
+}
+
 /// A model's nodes moved `spread` times as far above and below the camera
 /// hook (`hook`, the scene root's space; its up), each keeping its turn and
 /// size. After `animate`, which poses every node afresh each frame.
@@ -524,6 +530,14 @@ fn spawn(
             .collect::<Vec<_>>()),
         camera.as_ref().map(|m| m.model.placed.ir.name.clone()),
     );
+    for rig in things.first().into_iter().flatten().filter(|m| has_camera_hook(m)) {
+        let ir = &rig.model.placed.ir;
+        info!(
+            "minigame: {} carries the camera hook; its nodes: {:?}",
+            ir.name,
+            ir.nodes.iter().map(|node| node.name.as_str()).collect::<Vec<_>>()
+        );
+    }
     let bullets = bullets
         .into_iter()
         .map(|(name, model)| {
@@ -999,7 +1013,7 @@ pub(crate) fn draw(
             .first()
             .into_iter()
             .flatten()
-            .filter(|model| is_hud(model));
+            .filter(|model| is_hud(model) || has_camera_hook(model));
         for model in huds.chain(&drawn.camera) {
             spread_from_hook(model, hook, spread.0, &mut transforms);
         }

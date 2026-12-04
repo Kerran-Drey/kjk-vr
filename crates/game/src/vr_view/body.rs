@@ -144,8 +144,25 @@ pub(super) fn find_arms(
             let found = by_model
                 .entry(*model)
                 .or_insert_with(|| {
+                    let Some(arms) = arms_of(ir) else {
+                        // What it has instead, to name them by.
+                        let armish: Vec<&str> = (ir.nodes.iter())
+                            .map(|node| node.name.as_str())
+                            .filter(|name| {
+                                let name = name.to_ascii_lowercase();
+                                ["arm", "bicep", "elbow", "hand", "wrist", "shoulder", "clav"]
+                                    .iter()
+                                    .any(|part| name.contains(part))
+                            })
+                            .collect();
+                        info!(
+                            "vr: the own body ({}) has no arms by their names; its arm-like nodes: {armish:?}",
+                            ir.name
+                        );
+                        return None;
+                    };
                     Some(BodyIr {
-                        arms: arms_of(ir)?,
+                        arms,
                         torso: TORSO.iter().find_map(|name| ir.node_index(name)),
                         fingers: (ir.nodes.iter().enumerate())
                             .filter(|(_, node)| {
@@ -251,7 +268,15 @@ pub(super) fn uncull(
 /// forearm over its hand.
 fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
     let side = |n: usize| {
-        let nodes = NAMES[n].map(|names| names.iter().find_map(|name| ir.node_index(name)));
+        // By name, any case (a droid's skeleton may write them otherwise).
+        let named = |name: &str| {
+            ir.node_index(name).or_else(|| {
+                ir.nodes
+                    .iter()
+                    .position(|node| node.name.eq_ignore_ascii_case(name))
+            })
+        };
+        let nodes = NAMES[n].map(|names| names.iter().find_map(|name| named(name)));
         let [bicep, forearm, hand] = [nodes[0]?, nodes[1]?, nodes[2]?];
         let over = |child: usize, parent: usize| {
             let mut at = ir.nodes[child].parent;
@@ -422,10 +447,11 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend, mut pulled, mut staff_log): (
+    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log): (
         Local<Changed>,
         Local<f32>,
         Local<[Option<Vec3>; 2]>,
+        Local<f32>,
         Local<f32>,
     ),
     mut nudge: ResMut<LockNudge>,
@@ -944,6 +970,26 @@ pub(super) fn reach(
             || before.len() != 3
         {
             continue;
+        }
+        // A left hand on a staff its arm could not bring to it (out of
+        // even the stretched reach): how far short, now and then.
+        *short_log += time.delta_secs();
+        if left
+            && gripping.is_some()
+            && places.left_staff
+            && *short_log >= 0.5
+            && let (Some(at), Some(shoulder)) = (
+                world(arm.hand, &transforms).map(|at| Vec3::from(at.translation)),
+                world(arm.bicep, &transforms).map(|at| Vec3::from(at.translation)),
+            )
+            && at.distance(wrist) > 0.03
+        {
+            *short_log = 0.0;
+            info!(
+                "vr: left hand {:.3} m short of the staff (the grip {:.2} m from the shoulder, stretch {stretch:.1})",
+                at.distance(wrist),
+                wrist.distance(shoulder),
+            );
         }
         // Part of the way, blending in or out.
         if weight < 1.0 {

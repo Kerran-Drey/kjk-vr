@@ -36,6 +36,10 @@ pub struct VrTuning {
     pub retreat_ms: [u64; 2],
     pub rest_scale: f32,
     pub rest_ms: u64,
+    /// Whether the character a player moves with tracked hands (VR) plays
+    /// its idles standing still (`combat::idle`): off, it keeps its stance
+    /// (the view rides its head in first person).
+    pub own_idle: bool,
 }
 
 impl Default for VrTuning {
@@ -55,6 +59,7 @@ impl Default for VrTuning {
             retreat_ms: calm::RETREAT_MS,
             rest_scale: calm::REST_SCALE,
             rest_ms: calm::REST_MS,
+            own_idle: true,
         }
     }
 }

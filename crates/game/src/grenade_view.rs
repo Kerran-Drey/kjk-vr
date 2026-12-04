@@ -84,9 +84,11 @@ struct Live {
 
 /// Where a holder's right hand really is (the VR fork's: the controller,
 /// its body hidden), by holder: its readied grenade is drawn there, and a
-/// throw leaves from there (game space, metres).
+/// throw leaves from there (game space, metres). With the hand's hook (the
+/// body's `rhand`, its arm posed by the headset), the grenade hangs from
+/// it as a weapon does, moving with the hand in the same frame.
 #[derive(Resource, Default)]
-pub struct HeldInHand(pub Option<(SimId, Vec3, Quat)>);
+pub struct HeldInHand(pub Option<(SimId, Vec3, Quat, Option<Entity>)>);
 
 /// The view's state, put in with a session (`install`).
 #[derive(Resource)]
@@ -245,7 +247,7 @@ fn draw(
     mut posing: ParamSet<(TransformHelper, Query<&mut Transform>)>,
     cameras: Query<&GlobalTransform, SceneCamera>,
     mut visibility: Query<&mut Visibility>,
-    in_hand: Option<Res<HeldInHand>>,
+    (in_hand, mut hung): (Option<Res<HeldInHand>>, Local<BTreeMap<Entity, Entity>>),
     (mut added, mut facts, dump_due): (
         ResMut<Added>,
         ResMut<console::DumpFacts>,
@@ -362,15 +364,15 @@ fn draw(
     // Where each holder's right hand is drawn and how it turns (game
     // metres), for the grenades readied.
     let real_hand = in_hand.as_deref().and_then(|hand| hand.0);
-    let holding: BTreeMap<SimId, (Vec3, Quat)> = {
+    let holding: BTreeMap<SimId, (Vec3, Quat, Option<Entity>)> = {
         let helper = posing.p0();
         view.held
             .keys()
             .filter_map(|owner| {
-                if let Some((by, at, turn)) = real_hand
+                if let Some((by, at, turn, hook)) = real_hand
                     && by == *owner
                 {
-                    return Some((*owner, (at, turn)));
+                    return Some((*owner, (at, turn, hook)));
                 }
                 let spots = hitboxes.as_ref()?.0.get(owner)?;
                 let hand = spots[Location::HandRight as usize]?;
@@ -378,7 +380,7 @@ fn draw(
                 let to_game = game_to_bevy().inverse();
                 Some((
                     *owner,
-                    (to_game * global.translation(), to_game * global.rotation()),
+                    (to_game * global.translation(), to_game * global.rotation(), None),
                 ))
             })
             .collect()
@@ -390,7 +392,7 @@ fn draw(
             .values()
             .filter(|live| now - (live.thrown as f32) < LAUNCH_MS)
             .filter_map(|live| {
-                if let Some((by, at, _)) = real_hand
+                if let Some((by, at, ..)) = real_hand
                     && by == live.owner
                 {
                     return Some((live.owner, at));
@@ -412,11 +414,20 @@ fn draw(
     // A readied grenade is unlit in the hand, and glows yellow from the
     // moment its throw is charged, as it glows in flight.
     for (owner, (spawned, _)) in &view.held {
-        let Some(&(at, turn)) = holding.get(owner) else {
+        let Some(&(at, turn, hook)) = holding.get(owner) else {
             continue;
         };
+        // Hung from the hand's hook (the VR fork's), else from the scene.
+        let parent = hook.unwrap_or(root);
+        if hung.get(&spawned.root) != Some(&parent) {
+            commands.entity(spawned.root).insert(ChildOf(parent));
+            hung.insert(spawned.root, parent);
+        }
         if let Ok(mut transform) = transforms.get_mut(spawned.root) {
-            *transform = Transform::from_translation(at).with_rotation(turn);
+            *transform = match hook {
+                Some(_) => Transform::IDENTITY,
+                None => Transform::from_translation(at).with_rotation(turn),
+            };
         }
         if let Ok(mut seen) = visibility.get_mut(spawned.root) {
             *seen = Visibility::Inherited;
@@ -496,7 +507,7 @@ fn draw(
                 "live": shown,
                 "drawn": view.drawn.iter().map(|(by, at)| (by.0, at)).collect::<Vec<_>>(),
                 "readied": readied.iter().map(|(by, (row, charging))| (by.0, row, charging)).collect::<Vec<_>>(),
-                "held": view.held.iter().map(|(by, (_, row))| (by.0, row, holding.get(by).map(|(at, _)| at.to_array()))).collect::<Vec<_>>(),
+                "held": view.held.iter().map(|(by, (_, row))| (by.0, row, holding.get(by).map(|(at, ..)| at.to_array()))).collect::<Vec<_>>(),
             }),
         );
     }

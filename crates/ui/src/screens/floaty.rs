@@ -55,14 +55,28 @@ pub struct OverheadArt {
 /// heads (`overhead`) for a window of `window` pixels, in the HUD's portrait
 /// bar art (`art`) lying down, filling rightward.
 pub fn bars(overhead: &[OverheadView], art: OverheadArt, window: (f32, f32)) -> DrawList {
+    bars_sized(overhead, art, window, 1.0)
+}
+
+/// `bars` drawn `scale` times their size (the VR fork's `enemy_bars`); none
+/// at 0.
+pub fn bars_sized(
+    overhead: &[OverheadView],
+    art: OverheadArt,
+    window: (f32, f32),
+    scale: f32,
+) -> DrawList {
     let mut out = DrawList {
         size: window,
         ..DrawList::default()
     };
-    let [wide, thick] = BARS;
+    if scale <= 0.0 {
+        return out;
+    }
+    let [wide, thick] = BARS.map(|side| side * scale);
     for head in overhead {
         let [x, y] = [head.over[0] * window.0, head.over[1] * window.1];
-        let bottom = y - BARS_OVER - thick;
+        let bottom = y - BARS_OVER * scale - thick;
         let health_top = match &head.bars {
             Some(bars) => {
                 let rect = [x - wide / 2.0, bottom, wide, thick];
@@ -73,7 +87,7 @@ pub fn bars(overhead: &[OverheadView], art: OverheadArt, window: (f32, f32)) -> 
                     Stand::Lying,
                     head.alpha,
                 ));
-                bottom - BARS_GAP - thick
+                bottom - BARS_GAP * scale - thick
             }
             None => bottom,
         };

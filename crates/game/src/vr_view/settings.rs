@@ -97,6 +97,8 @@ pub struct VrSettings {
     pub swoop_view: f32,
     pub swoop_steer: f32,
     pub swoop_hud_spread: f32,
+    pub own_idle: f32,
+    pub enemy_bars: f32,
     pub lock_push: f32,
     pub lock_foe_rate: f32,
     pub lock_delay: f32,
@@ -210,6 +212,8 @@ impl Default for VrSettings {
             swoop_view: 0.0,
             swoop_steer: 0.0,
             swoop_hud_spread: 0.0,
+            own_idle: 0.0,
+            enemy_bars: 0.0,
             lock_push: 0.0,
             lock_foe_rate: 0.0,
             lock_delay: 0.0,
@@ -265,7 +269,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 108] = [
+const KEYS: [Key; 110] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -736,6 +740,20 @@ const KEYS: [Key; 108] = [
         field: |s| &mut s.swoop_hud_spread,
     },
     Key {
+        name: "own_idle",
+        about: "1: the character you play fidgets (its idle animations) when you stand still, as in the flat game; 0: it keeps its stance (your view rides its head in first person).",
+        default: 0.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.own_idle,
+    },
+    Key {
+        name: "enemy_bars",
+        about: "The size of the health (and Stamina) bars over enemies' heads, times the game's (0: hidden).",
+        default: 1.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.enemy_bars,
+    },
+    Key {
         name: "own_hand",
         about: "Without full_body, 1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: no hand drawn.",
         default: 1.0,
@@ -1053,6 +1071,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "swoop_view",
             "swoop_steer",
             "swoop_hud_spread",
+            "own_idle",
         ],
     ),
     ("Menu panel", &["panel_distance", "panel_width"]),
@@ -1075,6 +1094,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "crosshair",
             "crosshair_distance",
             "crosshair_size",
+            "enemy_bars",
             "portraits_shown",
             "portraits_scale",
             "bar_shown",

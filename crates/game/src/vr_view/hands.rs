@@ -1094,14 +1094,17 @@ pub(super) fn own_clash_fx(
     let (Some(clash), Some(presented)) = (clash.0, presented) else {
         return;
     };
+    // Game space: in metres (`HookVisual`'s place), in units (sounds,
+    // JA's bursts).
     let at = crate::scene::game_to_bevy().inverse() * clash.at;
+    let units = at / UNIT;
     let normal = crate::scene::game_to_bevy().inverse() * clash.normal;
     let ms = crate::sim_host::view_ms(&presented.0) as f32;
     if clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
         // Logged at most once a second while they touch.
         if since.0 >= 1.0 {
             info!(
-                "vr: the own blades touch at {:?} (game space): sparks asked ({})",
+                "vr: the own blades touch at {:?} (game metres): sparks asked ({})",
                 at,
                 if visuals.is_some() && kotor.is_some() {
                     "KOTOR's"
@@ -1114,12 +1117,12 @@ pub(super) fn own_clash_fx(
         if let (Some(mut visuals), Some(_)) = (visuals, kotor.as_deref()) {
             visuals.0.push(crate::script_fx::HookVisual {
                 row: CLASH_SPARKS_ROW,
-                place: crate::script_fx::Place::At(at * UNIT),
+                place: crate::script_fx::Place::At(at),
             });
         } else if let Some(mut bursts) = bursts {
             bursts.0.push(crate::combat_fx::Burst {
                 effect: CLASH_SPARKS,
-                at,
+                at: units,
                 normal: normal.try_normalize().unwrap_or(Vec3::Z),
                 ms,
                 times: 1,
@@ -1152,7 +1155,7 @@ pub(super) fn own_clash_fx(
         if let (Some(name), Some(mut cues)) = (name, cues) {
             cues.0.push(crate::sound::Cue {
                 channel: audio::Channel::Weapon,
-                ..crate::sound::Cue::at(name, at, ms)
+                ..crate::sound::Cue::at(name, units, ms)
             });
         }
     }
