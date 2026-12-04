@@ -1604,6 +1604,9 @@ pub struct ViewModel {
     /// The duel bars over saber users' heads, with the option on
     /// (`screens::floaty::bars`).
     pub overhead: Vec<OverheadView>,
+    /// The target block's health bar hidden (the VR fork's `enemy_bars` 0),
+    /// in either game's block: KOTOR's fixed one, KOTOR 2's floating one.
+    pub target_bars_hidden: bool,
     /// The floors stage's line at the top of the window
     /// (`screens::arena_line::line`).
     pub arena: Option<Vec<u8>>,

@@ -2257,6 +2257,9 @@ pub fn state(control: &Control, vm: &ViewModel) -> ControlState {
         SOLO if hud.solo => return lit(),
         _ => {}
     }
+    if vm.target_bars_hidden && matches!(tag, "LBL_HEALTHBG" | "PB_HEALTH") {
+        return hidden;
+    }
     if let Some(shown) = target_state(tag, vm.target.as_ref()) {
         return shown;
     }

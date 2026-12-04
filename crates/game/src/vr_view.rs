@@ -1065,6 +1065,10 @@ fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) 
     }
 }
 
+/// An eye's lighting parts (`light_eyes`' log): its MSAA, float target,
+/// roll-off, bloom, decode before bloom, legacy blend.
+type EyeLit = (Option<Msaa>, bool, bool, bool, bool, bool);
+
 /// The headset's eyes lit as the window's scene camera is (`rolloff::mark`):
 /// under Enhanced lighting the shaders write linear light into a float
 /// target and the roll-off pass brings it back to what the screen shows
@@ -1089,9 +1093,25 @@ fn light_eyes(
         With<vr::XrCamera>,
     >,
     mut commands: Commands,
+    mut seen: Local<Option<(Option<crate::rolloff::LightingMode>, Vec<EyeLit>)>>,
 ) {
-    let enhanced = lighting.is_some_and(|lighting| lighting.enhanced());
+    let enhanced = lighting.as_deref().is_some_and(|lighting| lighting.enhanced());
     let visual = crate::visual_settings::active(visual.as_deref());
+    // What the eyes are lit for, and with what, as either changes.
+    let states: Vec<EyeLit> = eyes
+        .iter()
+        .map(|(_, msaa, (hdr, rolled, bloomed, decoded, legacy))| {
+            (msaa.copied(), hdr, rolled, bloomed, decoded, legacy)
+        })
+        .collect();
+    let now = (lighting.as_deref().copied(), states);
+    if seen.as_ref() != Some(&now) {
+        info!(
+            "vr: lighting {:?}; the eyes (msaa, hdr, roll-off, bloom, decode, legacy blend): {:?}",
+            now.0, now.1
+        );
+        *seen = Some(now);
+    }
     for (eye, msaa, (hdr, rolled, bloomed, decoded, legacy)) in &eyes {
         let multi = msaa.is_some_and(|msaa| *msaa != Msaa::Off);
         let mut eye = commands.entity(eye);
@@ -1842,6 +1862,10 @@ fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSett
     // The bars over enemies' heads sized `enemy_bars` (0: hidden).
     if ui.overhead_scale != settings.enemy_bars {
         ui.overhead_scale = settings.enemy_bars;
+    }
+    let hidden = settings.enemy_bars <= 0.0;
+    if ui.vm.target_bars_hidden != hidden {
+        ui.vm.target_bars_hidden = hidden;
     }
 }
 

@@ -3649,6 +3649,20 @@ fn animate(
 }
 
 impl Animator {
+    /// The VR fork's: each bound node's turn at the clip's start (a ready
+    /// stance's pose, for a hand to take).
+    pub(crate) fn first_turns(&self) -> Vec<(Entity, Quat)> {
+        self.bindings
+            .iter()
+            .filter_map(|&(entity, _, _, track)| {
+                let track = self.clip.tracks.get(track)?;
+                let [x, y, z, w] =
+                    asset_odyssey::anim::sample_orientation(&track.orientations, 0.0)?;
+                Some((entity, Quat::from_xyzw(x, y, z, w).normalize()))
+            })
+            .collect()
+    }
+
     /// This animator with its position keys times `scale` instead of the
     /// model's animation scale (reone plays a cutscene's stunt clips at 1).
     pub(crate) fn at_scale(self, scale: f32) -> Animator {

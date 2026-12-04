@@ -278,6 +278,9 @@ pub struct OwnHeld {
     /// (`Cast::two_handed_fingers`), by its model's node index: on a
     /// one-ended blade, on a staff; on a gun (a rifle's ready stance).
     pub two_handed_fingers: [Vec<(usize, Quat)>; 3],
+    /// A body on its own clips (HK-47's): its nodes' turns in its ready
+    /// stance (`Cast::own_ready_pose`), its hands' round a held weapon.
+    pub own_ready: Vec<(Entity, Quat)>,
     /// Where its left hand stands against its right in the flat view's
     /// two-handed stances (`Cast::two_handed_grip`): a blade's, a gun's.
     pub two_handed_grip: [Option<(Quat, Vec3)>; 2],
@@ -319,6 +322,7 @@ fn own_held(
     {
         held.kotor = kotor.map(|(model, nodes)| (model, nodes.to_vec()));
         held.two_handed_fingers = Default::default();
+        held.own_ready = Vec::new();
         held.two_handed_grip = [None; 2];
         held.two_handed_measured = false;
     }
@@ -329,6 +333,9 @@ fn own_held(
             if fingers.is_empty() {
                 *fingers = view.cast.ready_fingers(me, wield);
             }
+        }
+        if held.own_ready.is_empty() {
+            held.own_ready = view.cast.own_ready_pose(me);
         }
         if !held.two_handed_measured {
             held.two_handed_grip = [0, 1].map(|gun| view.cast.two_handed_grip(me, gun == 1));

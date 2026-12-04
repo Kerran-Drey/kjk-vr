@@ -57,7 +57,17 @@ pub(crate) struct Arm {
     /// The hook under the hand a weapon hangs from (`lhand`, `rhand`).
     pub hook: Option<Entity>,
     offset: Quat,
+    /// Every node from the shoulder down to the hand, the hand last, the
+    /// shoulder left out (a droid's arm has more than the forearm between
+    /// them): what an arm drawn in or out moves, each in step.
+    chain: [Option<Entity>; CHAIN],
+    /// An arm of rigid pieces (HK-47's), not skin: never drawn out (its
+    /// pieces would part).
+    rigid: bool,
 }
+
+/// The most nodes an arm's chain holds (`Arm::chain`).
+const CHAIN: usize = 6;
 
 /// The own body's arms (right, left), when the player looks through its
 /// eyes and its model has them, and its upper torso; and whether the body
@@ -68,6 +78,8 @@ pub(crate) struct BodyArms {
     pub torso: Option<Entity>,
     /// The left hand's fingers and their rest turns (open).
     pub fingers: Vec<(Entity, Quat)>,
+    /// The right hand's so (open round a readied grenade).
+    pub right_fingers: Vec<(Entity, Quat)>,
     /// The left hand's fingers round the right's hilt held in both hands
     /// (`Cast::ready_fingers`): on a one-ended blade, on a staff, on a gun.
     pub gripping: [Vec<(Entity, Quat)>; 3],
@@ -80,7 +92,8 @@ pub(crate) struct BodyArms {
 pub(super) struct BodyIr {
     arms: [ArmIr; 2],
     torso: Option<usize>,
-    fingers: Vec<(usize, Quat)>,
+    /// The fingers at rest (open), the left hand's then the right's.
+    fingers: [Vec<(usize, Quat)>; 2],
 }
 
 /// How far the drawn body moves in a lock to bring its blade onto the
@@ -108,6 +121,8 @@ pub(super) struct ArmIr {
     nodes: [usize; 3],
     hook: Option<usize>,
     offset: Quat,
+    chain: [Option<usize>; CHAIN],
+    rigid: bool,
 }
 
 /// Each arm's bones' names (right, left; bicep, forearm, hand): the skin's
@@ -166,25 +181,29 @@ pub(super) fn find_arms(
                     Some(BodyIr {
                         arms,
                         torso: TORSO.iter().find_map(|name| ir.node_index(name)),
-                        fingers: (ir.nodes.iter().enumerate())
-                            .filter(|(_, node)| {
-                                crate::viewer_rig::is_finger(&node.name)
-                                    && node.name.to_ascii_lowercase().starts_with('l')
-                            })
-                            .map(|(at, node)| {
-                                let [x, y, z, w] = node.rotation;
-                                (at, Quat::from_xyzw(x, y, z, w).normalize())
-                            })
-                            .collect(),
+                        fingers: ['l', 'r'].map(|side| {
+                            (ir.nodes.iter().enumerate())
+                                .filter(|(_, node)| {
+                                    crate::viewer_rig::is_finger(&node.name)
+                                        && node.name.to_ascii_lowercase().starts_with(side)
+                                })
+                                .map(|(at, node)| {
+                                    let [x, y, z, w] = node.rotation;
+                                    (at, Quat::from_xyzw(x, y, z, w).normalize())
+                                })
+                                .collect()
+                        }),
                     })
                 })
                 .clone();
             let found = found?;
             let both = found.arms;
             let torso = found.torso.and_then(|at| nodes.get(at).copied());
-            let fingers: Vec<(Entity, Quat)> = (found.fingers.iter())
-                .filter_map(|(at, rest)| Some((*nodes.get(*at)?, *rest)))
-                .collect();
+            let fingers: [Vec<(Entity, Quat)>; 2] = found.fingers.each_ref().map(|fingers| {
+                (fingers.iter())
+                    .filter_map(|(at, rest)| Some((*nodes.get(*at)?, *rest)))
+                    .collect()
+            });
             let arm = |side: &ArmIr| {
                 let [bicep, forearm, hand] = side.nodes.map(|at| nodes.get(at).copied());
                 Some(Arm {
@@ -193,16 +212,21 @@ pub(super) fn find_arms(
                     hand: hand?,
                     hook: side.hook.and_then(|at| nodes.get(at).copied()),
                     offset: side.offset,
+                    chain: side.chain.map(|at| at.and_then(|at| nodes.get(at).copied())),
+                    rigid: side.rigid,
                 })
             };
             Some(([arm(&both[0])?, arm(&both[1])?], torso, fingers))
         });
-    let (found, torso, fingers) = match found {
+    let (found, torso, [fingers, right_fingers]) = match found {
         Some((arms, torso, fingers)) => (Some(arms), torso, fingers),
-        None => (None, None, Vec::new()),
+        None => (None, None, Default::default()),
     };
     if arms.fingers != fingers {
         arms.fingers = fingers;
+    }
+    if arms.right_fingers != right_fingers {
+        arms.right_fingers = right_fingers;
     }
     let gripping: [Vec<(Entity, Quat)>; 3] = match held.as_deref() {
         Some(OwnHeld {
@@ -225,7 +249,13 @@ pub(super) fn find_arms(
     }
     if arms.arms != found {
         match &found {
-            Some(_) => info!("vr: the own body's arms found"),
+            Some(both) => info!(
+                "vr: the own body's arms found (rigid: {}; open fingers {} and {}; its own ready pose's nodes: {})",
+                both[0].rigid,
+                arms.fingers.len(),
+                arms.right_fingers.len(),
+                held.as_deref().map_or(0, |held| held.own_ready.len()),
+            ),
             None if held.as_deref().is_some_and(|held| held.body.is_some()) => {
                 info!("vr: the own body has no arms to reach with")
             }
@@ -301,10 +331,27 @@ fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
         let hook = ir
             .node_index(HOOKS[n])
             .filter(|at| *at != hand && over(*at, hand));
+        // The nodes from the hand up to the shoulder, the shoulder left out.
+        let mut chain = [None; CHAIN];
+        let mut at = Some(hand);
+        for slot in chain.iter_mut() {
+            match at.filter(|at| *at != bicep) {
+                Some(now) => {
+                    *slot = Some(now);
+                    at = ir.nodes[now].parent;
+                }
+                None => break,
+            }
+        }
+        // A skeleton without skin bones (`_g`) is rigid pieces: HK-47's.
+        let rigid = !ir.nodes[bicep].name.to_ascii_lowercase().ends_with("_g")
+            && ir.nodes[bicep].name.contains('_');
         Some(ArmIr {
             nodes: [bicep, forearm, hand],
             hook,
             offset,
+            chain,
+            rigid,
         })
     };
     Some([side(0)?, side(1)?])
@@ -474,6 +521,12 @@ pub(super) fn reach(
         nudge.0 = Vec3::ZERO;
         return;
     };
+    // A grenade readied in the own character's hand (`sim`'s pack).
+    let grenade = presented
+        .as_deref()
+        .zip(who)
+        .and_then(|(presented, who)| crate::cast::entity(presented.0.current(), who)?.fighter.as_ref())
+        .is_some_and(|fighter| fighter.pack.readied == sim::combat::items::Readied::On);
     // In a lock, the body moved along what still parts the blades, a share
     // a frame, until they touch; after, back.
     let rate = (time.delta_secs() / LOCK_NUDGE_S).min(1.0);
@@ -858,7 +911,36 @@ pub(super) fn reach(
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
             _ => None,
         };
-        if left && let Some(fingers) = fingers {
+        // A rigid hand (HK-47's), its parts not skin fingers: round a weapon
+        // it holds, or the right's it grips, posed as its own ready stance
+        // stands (`OwnHeld::own_ready`), each part under the hand.
+        if arm.rigid && (holding.is_some() || gripping.is_some())
+            && let Some(ready) = held.as_deref().map(|held| &held.own_ready)
+        {
+            let under_hand = |mut at: Entity| {
+                for _ in 0..8 {
+                    match parents.get(at).map(ChildOf::parent) {
+                        Ok(parent) if parent == arm.hand => return true,
+                        Ok(parent) => at = parent,
+                        Err(_) => return false,
+                    }
+                }
+                false
+            };
+            for &(part, turn) in ready.iter().filter(|(part, _)| under_hand(*part)) {
+                changed.note(part, &transforms);
+                if let Ok(mut local) = transforms.get_mut(part) {
+                    local.rotation = local.rotation.slerp(turn, weight);
+                }
+            }
+        }
+        // A readied grenade in an empty right hand: the hand open, the
+        // grenade in its palm (not the game's fist round it).
+        let fingers = match fingers {
+            None if !left && grenade && holding.is_none() => Some(&arms.right_fingers),
+            fingers => fingers.filter(|_| left),
+        };
+        if let Some(fingers) = fingers {
             for (finger, turn) in fingers {
                 changed.note(*finger, &transforms);
                 if let Ok(mut local) = transforms.get_mut(*finger) {
@@ -1101,8 +1183,17 @@ fn reach_arm(
     let fit = hold.length.map_or(1.0, |length| {
         (length / (upper + lower).max(1e-4)).clamp(0.5, 2.0)
     });
+    // Each node of the arm moved in step (`Arm::chain`; else the forearm
+    // and the hand).
+    let chain: Vec<Entity> = if arm.chain.iter().any(Option::is_some) {
+        arm.chain.iter().flatten().copied().collect()
+    } else {
+        vec![arm.forearm, arm.hand]
+    };
+    // A rigid arm (pieces, not skin) is neither drawn in nor out.
+    let fit = if arm.rigid { 1.0 } else { fit };
     if (fit - 1.0).abs() > 1e-3 {
-        for bone in [arm.forearm, arm.hand] {
+        for &bone in &chain {
             if let Ok(mut local) = transforms.get_mut(bone) {
                 local.translation *= fit;
             }
@@ -1111,10 +1202,11 @@ fn reach_arm(
     let (upper, lower) = (upper * fit, lower * fit);
     // Out of reach: the arm drawn out to it, as far as it may, each part
     // in step (the upper arm alone drawn out bent it inward oddly).
+    let most = if arm.rigid { 1.0 } else { hold.stretch.max(1.0) };
     let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
-        .clamp(1.0, hold.stretch.max(1.0));
+        .clamp(1.0, most);
     if stretch > 1.0 {
-        for bone in [arm.forearm, arm.hand] {
+        for &bone in &chain {
             if let Ok(mut local) = transforms.get_mut(bone) {
                 local.translation *= stretch;
             }
@@ -1382,6 +1474,8 @@ mod tests {
             hand,
             hook: None,
             offset: Quat::IDENTITY,
+            chain: [None; CHAIN],
+            rigid: false,
         };
         // 0.7 m off: past its 0.55 m, within 1.6 times it.
         let wrist = Vec3::new(0.0, -0.3, -0.63);
@@ -1428,6 +1522,8 @@ mod tests {
             hand,
             hook: None,
             offset: Quat::IDENTITY,
+            chain: [None; CHAIN],
+            rigid: false,
         };
         let wrist = Vec3::new(0.0, -0.2, -0.45);
         world
@@ -1610,6 +1706,8 @@ mod tests {
             hand,
             hook: None,
             offset,
+            chain: [None; CHAIN],
+            rigid: false,
         };
         let wrist = Vec3::new(0.3, 1.2, -0.35);
         let turn = Quat::from_euler(EulerRot::YXZ, 0.5, -0.3, 0.1);

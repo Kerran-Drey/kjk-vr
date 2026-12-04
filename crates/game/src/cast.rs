@@ -3292,6 +3292,29 @@ impl Cast {
         self.ready_fingers(id, if staff { 3 } else { 4 })
     }
 
+    /// The VR fork's: a body on its own clips (HK-47's): every node's turn
+    /// as its ready stance first stands (a rifle's `g7r1`, else a pistol's
+    /// `g5r1`, else its creature's `creadyr`), for its hands to take round a
+    /// held weapon. Empty for another body.
+    pub fn own_ready_pose(&self, id: SimId) -> Vec<(Entity, Quat)> {
+        let Some(member) = self.members.get(&id).and_then(Option::as_ref) else {
+            return Vec::new();
+        };
+        let Look::Clips(clips) = &member.body.look else {
+            return Vec::new();
+        };
+        [acting::READY + 7, acting::READY + 5, acting::READY]
+            .into_iter()
+            .find_map(|animation| {
+                clips
+                    .acted
+                    .iter()
+                    .find(|(at, _)| *at == animation)
+                    .map(|(_, animator)| animator.first_turns())
+            })
+            .unwrap_or_else(Vec::new)
+    }
+
     /// The VR fork's: `id`'s left fingers as KOTOR's ready stance of wield
     /// `wield` holds them (`g<wield>r1`, its first frame; a rifle's, 7, for
     /// a gun held in both hands), by its model's node index.
