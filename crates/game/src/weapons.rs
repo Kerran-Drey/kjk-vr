@@ -1835,6 +1835,10 @@ pub struct GunAxes {
     pub muzzle: Vec3,
     pub barrel: Vec3,
     pub up: Vec3,
+    /// Where the other hand holds it, as the flat view's aim has the
+    /// support hand (`GunShape::foregrip` at its `Handling::support`): none
+    /// for a pistol.
+    pub support: Option<Vec3>,
 }
 
 /// A character's state for its weapons at the drawn moment.
@@ -2218,13 +2222,14 @@ impl Wielded {
                 gun: wield
                     .gun
                     .as_ref()
-                    .filter(|_| {
-                        matches!(self.kit.hands[slot], sim::combat::saber::Held::Blaster(_))
-                    })
-                    .map(|gun| GunAxes {
-                        muzzle: gun.muzzle,
-                        barrel: gun.barrel,
-                        up: gun.up,
+                    .and_then(|gun| match self.kit.hands[slot] {
+                        sim::combat::saber::Held::Blaster(blaster) => Some(GunAxes {
+                            muzzle: gun.muzzle,
+                            barrel: gun.barrel,
+                            up: gun.up,
+                            support: handling(blaster.blaster).support.map(|share| gun.foregrip(share)),
+                        }),
+                        _ => None,
                     }),
                 blade: wield.ends.first().copied(),
                 blade_spec: wield.blades.first().copied(),

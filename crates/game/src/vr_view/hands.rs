@@ -1432,6 +1432,7 @@ mod tests {
             muzzle: Vec3::new(0.0, 0.3, 0.05),
             barrel: Vec3::Y,
             up: Vec3::Z,
+            support: None,
         };
         let in_hand = InHand {
             root: Entity::PLACEHOLDER,

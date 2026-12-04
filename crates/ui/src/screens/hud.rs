@@ -2257,7 +2257,12 @@ pub fn state(control: &Control, vm: &ViewModel) -> ControlState {
         SOLO if hud.solo => return lit(),
         _ => {}
     }
-    if vm.target_bars_hidden && matches!(tag, "LBL_HEALTHBG" | "PB_HEALTH") {
+    // A foe's name and health bar hidden (the VR fork's `enemy_bars` 0);
+    // anything else targeted keeps its name.
+    if vm.target_bars_hidden
+        && vm.target.as_ref().is_some_and(|target| target.hostile)
+        && matches!(tag, "LBL_HEALTHBG" | "PB_HEALTH" | "LBL_NAME" | "LBL_NAMEBG")
+    {
         return hidden;
     }
     if let Some(shown) = target_state(tag, vm.target.as_ref()) {

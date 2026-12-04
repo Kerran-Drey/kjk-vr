@@ -145,6 +145,10 @@ const NAMES: [[&[&str]; 3]; 2] = [
     ],
 ];
 
+/// What `find_arms` last logged of a rigid arm: the model, what its right
+/// weapon hangs from, its ready pose's turns under each hand.
+type RigidLogged = (usize, Option<String>, Option<[usize; 2]>);
+
 /// The own body's arms found (by the model's node names, kept per model).
 pub(super) fn find_arms(
     held: Option<Res<OwnHeld>>,
@@ -152,6 +156,7 @@ pub(super) fn find_arms(
     settings: Res<super::VrSettings>,
     mut arms: ResMut<BodyArms>,
     mut by_model: Local<HashMap<usize, Option<BodyIr>>>,
+    mut logged: Local<Option<RigidLogged>>,
 ) {
     let found = held
         .as_deref()
@@ -198,6 +203,64 @@ pub(super) fn find_arms(
                 .clone();
             let found = found?;
             let both = found.arms;
+            // A rigid arm (HK-47's): its nodes under each forearm, what the
+            // weapon hangs from and how many of its own ready pose's turns
+            // fall under each hand, once for each body and what it holds.
+            if both[0].rigid {
+                let name = |at: usize| ir.nodes.get(at).map_or("?", |node| node.name.as_str());
+                let index = |entity: Entity| nodes.iter().position(|e| *e == entity);
+                let under = |top: usize| {
+                    let mut out = Vec::new();
+                    for node in &ir.nodes {
+                        let mut up = node.parent;
+                        while let Some(now) = up {
+                            if now == top {
+                                out.push(format!("{} (under {})", node.name, name(node.parent.unwrap_or(top))));
+                                break;
+                            }
+                            up = ir.nodes[now].parent;
+                        }
+                    }
+                    out
+                };
+                let hung = held
+                    .as_deref()
+                    .and_then(|held| held.hands[0])
+                    .and_then(|in_hand| index(in_hand.hand))
+                    .map(name);
+                let ready = held.as_deref().map(|held| {
+                    both.map(|side| {
+                        held.own_ready
+                            .iter()
+                            .filter_map(|(entity, _)| index(*entity))
+                            .filter(|at| {
+                                let mut up = ir.nodes[*at].parent;
+                                while let Some(now) = up {
+                                    if now == side.nodes[2] {
+                                        return true;
+                                    }
+                                    up = ir.nodes[now].parent;
+                                }
+                                false
+                            })
+                            .count()
+                    })
+                });
+                let key = (*model, hung.map(str::to_string), ready);
+                if logged.as_ref() != Some(&key) {
+                    info!(
+                        "vr: rigid arms of {}: right hand {} under its forearm: {:?}; left hand {}: {:?}; the right weapon hangs from {:?}; its own ready pose's turns under each hand: {:?}",
+                        ir.name,
+                        name(both[0].nodes[2]),
+                        under(both[0].nodes[1]),
+                        name(both[1].nodes[2]),
+                        under(both[1].nodes[1]),
+                        key.1,
+                        key.2,
+                    );
+                    *logged = Some(key);
+                }
+            }
             let torso = found.torso.and_then(|at| nodes.get(at).copied());
             let fingers: [Vec<(Entity, Quat)>; 2] = found.fingers.each_ref().map(|fingers| {
                 (fingers.iter())
@@ -803,6 +866,34 @@ pub(super) fn reach(
                 at.is_finite() && turned.is_finite() && at.distance(shoulder) <= reach * 1.25;
             sane.then_some((at, turned))
         });
+        // On a gun the flat view's aim holds with both hands (a rifle's, a
+        // repeater's), the left hand where that aim puts it
+        // (`GunAxes::support`, `asset_ja::rig`'s support hand): the palm
+        // under the gun there, the hand along it slanting across, as
+        // `support_turns` turns it; better seated than the ready stance's.
+        let aimed_grip = (left && !on_blade && right_holds)
+            .then_some(())
+            .and_then(|()| {
+                let gun = held.as_deref()?.hands[0]?;
+                let axes = gun.gun?;
+                let support = axes.support?;
+                let place = world(gun.root, &transforms)?;
+                let (barrel, up) = (
+                    place.transform_vector3(axes.barrel).normalize_or_zero(),
+                    place.transform_vector3(axes.up).normalize_or_zero(),
+                );
+                let along = (barrel * 0.5 + barrel.cross(up) * 0.85).try_normalize()?;
+                let face = up.reject_from_normalized(along).try_normalize()?;
+                // The held hand's frame (`hand_offset`): +X the left palm's
+                // face, -Z to the fingers.
+                let back = -along;
+                let frame = Quat::from_mat3(&Mat3::from_cols(face, back.cross(face), back));
+                let turned = (frame * arm.offset).normalize();
+                let palm = place.transform_point3(support);
+                let at = palm - along * AIMED_PALM.0 - face * AIMED_PALM.1;
+                (at.is_finite() && turned.is_finite()).then_some((at, turned))
+            });
+        let as_flat = aimed_grip.or(as_flat);
         let gripping = (left && (two_handed.0 || lock_grip) && holding.is_none())
             .then_some(())
             .and_then(|()| {
@@ -1341,6 +1432,11 @@ fn out_of_bodies(middle: Vec3, others: impl Iterator<Item = (Vec3, f32)>) -> Vec
         .max_by(|a, b| a.length().total_cmp(&b.length()))
         .unwrap_or(Vec3::ZERO)
 }
+
+/// Where a support hand's palm lies from its wrist on a gun (`aimed_grip`):
+/// along the hand, and out toward the palm's face (metres; JA's `PALM`, a
+/// hand 9 cm to the knuckles).
+const AIMED_PALM: (f32, f32) = (0.045, 0.02);
 
 /// How far a hand on a staff's grip may draw its arm out at least (times
 /// its length).
