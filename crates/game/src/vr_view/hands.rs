@@ -1121,7 +1121,8 @@ pub(super) fn own_clash_fx(
     let units = at / UNIT;
     let normal = crate::scene::game_to_bevy().inverse() * clash.normal;
     let ms = crate::sim_host::view_ms(&presented.0) as f32;
-    if settings.own_blade_sparks >= 0.5 && clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S {
+    if settings.own_blade_sparks >= 0.5 && clash.sabers.contains(&true) && since.0 >= SPARK_EVERY_S
+    {
         since.0 = 0.0;
         if let Some(mut bursts) = bursts {
             bursts.0.push(crate::combat_fx::Burst {
@@ -1327,7 +1328,8 @@ mod tests {
         let theirs = [(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0))];
         let pivot = Vec3::new(0.0, -0.5, 0.01);
         let ours = [(pivot, pivot + Vec3::Y * 1.0)];
-        let (place, way) = parted(Affine3A::IDENTITY, pivot, (&ours, &theirs), (None, 0.1)).unwrap();
+        let (place, way) =
+            parted(Affine3A::IDENTITY, pivot, (&ours, &theirs), (None, 0.1)).unwrap();
         let (a0, a1) = (
             place.transform_point3(ours[0].0),
             place.transform_point3(ours[0].1),

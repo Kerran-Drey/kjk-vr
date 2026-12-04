@@ -76,6 +76,10 @@ struct MountAnchor(usize);
 /// The render layer the panel is drawn on: give it to the eyes
 /// (`XrCamera`), and to no other camera.
 pub const PANEL_LAYER: usize = 20;
+/// The layer of the pieces hidden behind what stands nearer (`Piece::
+/// tested`: a forearm's HUD behind the arm): drawn by the eyes themselves,
+/// which hold the world's depth.
+pub const PANEL_TESTED_LAYER: usize = 21;
 
 /// How far below the eyes the panel's middle is (metres); how far before
 /// the head it hangs and how wide it is are the player's (`VrTuning`).
@@ -573,7 +577,11 @@ fn make(
                         material: material.clone(),
                     },
                     piece_place(piece, i),
-                    RenderLayers::layer(PANEL_LAYER),
+                    RenderLayers::layer(if piece.tested {
+                        PANEL_TESTED_LAYER
+                    } else {
+                        PANEL_LAYER
+                    }),
                     ChildOf(hung_from(piece.mount).unwrap_or(entity)),
                 ))
                 .id();

@@ -100,6 +100,7 @@ pub struct VrSettings {
     pub own_idle: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
+    pub eye_effects: f32,
     pub grenade_side: f32,
     pub blades_part_speed: f32,
     pub own_blade_clang: f32,
@@ -221,6 +222,7 @@ impl Default for VrSettings {
             own_idle: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
+            eye_effects: 0.0,
             grenade_side: 0.0,
             blades_part_speed: 0.0,
             own_blade_clang: 0.0,
@@ -281,7 +283,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 116] = [
+const KEYS: [Key; 117] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -766,6 +768,13 @@ const KEYS: [Key; 116] = [
         field: |s| &mut s.eye_msaa,
     },
     Key {
+        name: "eye_effects",
+        about: "With eye_msaa 0 under Enhanced lighting: 1 gives the headset the window's ambient occlusion, contact shadows, reflections, volumetrics and traced light (costly at the headset's size); 0 leaves them out.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.eye_effects,
+    },
+    Key {
         name: "blades_part_speed",
         about: "With blades_collide, how fast (metres a second) a blade pushed through to the other side of your other blade is still held back on its side; beyond that they part.",
         default: 25.0,
@@ -1150,6 +1159,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "crosshair_size",
             "enemy_bars",
             "eye_msaa",
+            "eye_effects",
             "portraits_shown",
             "portraits_scale",
             "bar_shown",

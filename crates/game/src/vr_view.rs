@@ -91,7 +91,17 @@ impl Plugin for VrViewPlugin {
                     .after(vr::Turned),
             )
             .init_resource::<Theatre>()
-            .add_systems(Update, (dress_eyes, light_eyes, theatre.before(feed_panel), feed_panel))
+            .init_resource::<PanelOver>()
+            .add_systems(
+                Update,
+                (
+                    dress_eyes,
+                    light_eyes,
+                    mirror_eye_effects.after(light_eyes),
+                    theatre.before(feed_panel),
+                    feed_panel,
+                ),
+            )
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<crate::pad::ShownAs>()
@@ -661,16 +671,13 @@ fn gestures(
         // else at the controller.
         // Hung from the hook itself (`grenade_view`), so it moves with the
         // hand as the arm is posed this frame.
-        let body_hand = body_arms
-            .arms
-            .filter(|_| body_arms.shown)
-            .and_then(|both| {
-                let bone = both[0].hook.unwrap_or(both[0].hand);
-                let (size, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
-                // `grenade_out` out of the palm: on from the hand bone
-                // through its hook, in the hook's own frame.
-                let hook = both[0].hook.map(|hook| {
-                    let out = bones
+        let body_hand = body_arms.arms.filter(|_| body_arms.shown).and_then(|both| {
+            let bone = both[0].hook.unwrap_or(both[0].hand);
+            let (size, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
+            // `grenade_out` out of the palm: on from the hand bone
+            // through its hook, in the hook's own frame.
+            let hook = both[0].hook.map(|hook| {
+                let out = bones
                         .get(both[0].hand)
                         .ok()
                         .and_then(|hand| (at - hand.translation()).try_normalize())
@@ -680,10 +687,10 @@ fn gestures(
                         // And `grenade_side` along the hook's own X (off the
                         // palm's face).
                         + Vec3::X * settings.grenade_side / size.x.max(1e-3);
-                    (hook, out)
-                });
-                Some((at, turn, hook))
+                (hook, out)
             });
+            Some((at, turn, hook))
+        });
         let wanted = who.filter(|_| !menu).and_then(|who| {
             if let Some((at, turn, hook)) = body_hand {
                 return Some((who, to_game * at, to_game * turn, hook));
@@ -925,10 +932,14 @@ fn theatre(
     >,
     mut eyes: Query<
         (&mut RenderLayers, &mut Camera),
-        (With<vr::XrCamera>, Without<VrTheatreCamera>),
+        (
+            With<vr::XrCamera>,
+            Without<VrTheatreCamera>,
+            Without<PanelEye>,
+        ),
     >,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut theatre: ResMut<Theatre>,
+    (mut theatre, over): (ResMut<Theatre>, Res<PanelOver>),
 ) {
     let movie = showing.is_some_and(|showing| showing.0);
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
@@ -958,11 +969,12 @@ fn theatre(
         info!("vr: flat on the panel: {on} (a movie: {movie})");
         theatre.on = on;
     }
-    // The eyes see the world, or only the panel.
-    let wanted = if on {
-        RenderLayers::layer(vr::PANEL_LAYER)
-    } else {
-        RenderLayers::from_layers(&[0, vr::PANEL_LAYER])
+    // The eyes see the world, or only the panel (the depth-tested pieces
+    // alone while the panel eyes draw the rest: `PanelOver`).
+    let wanted = match (on, over.0) {
+        (true, false) => RenderLayers::from_layers(&[vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER]),
+        (true, true) => RenderLayers::layer(vr::PANEL_TESTED_LAYER),
+        (false, over) => eye_layers(over),
     };
     for (mut layers, mut camera) in &mut eyes {
         if *layers != wanted {
@@ -1059,12 +1071,70 @@ fn encoded_into_image() -> impl Bundle {
 }
 
 /// The headset's eyes draw as the window's cameras do, and see the panel.
-fn dress_eyes(mut commands: Commands, eyes: Query<Entity, Added<vr::XrCamera>>) {
-    for eye in &eyes {
-        commands.entity(eye).insert((
+/// Each gets a panel eye beside it (`PanelEye`).
+#[allow(clippy::type_complexity)]
+fn dress_eyes(
+    mut commands: Commands,
+    eyes: Query<
+        (Entity, &vr::XrCamera, &bevy::camera::RenderTarget),
+        (Added<vr::XrCamera>, Without<PanelEye>),
+    >,
+) {
+    for (eye, index, target) in &eyes {
+        commands
+            .entity(eye)
+            .insert((crate::scene::encoded_view(), eye_layers(false)));
+        commands.spawn((
+            PanelEye,
+            vr::XrCamera(index.0),
+            Projection::custom(vr::XrProjection::default()),
+            target.clone(),
+            Camera3d::default(),
+            panel_camera(),
             crate::scene::encoded_view(),
-            RenderLayers::from_layers(&[0, vr::PANEL_LAYER]),
+            Msaa::Sample4,
+            RenderLayers::layer(31),
         ));
+    }
+}
+
+/// A second camera for each eye (its `XrCamera` index, so the headset
+/// poses it as the eye, late as the eye): under Enhanced lighting it draws
+/// the panel over the eye's finished frame, after the roll-off and bloom,
+/// as the window's screens are composited (`ui_composite`), so the menus
+/// and the HUD keep their colours. Under Classic the eyes draw the panel
+/// themselves (blended in gamma, as the games did) and it draws nothing.
+#[derive(Component)]
+struct PanelEye;
+
+/// Whether the panel eyes draw the panel now (Enhanced lighting), not the
+/// eyes (`light_eyes` sets it, `theatre` sets the eyes' layers by it).
+#[derive(Resource, Default)]
+struct PanelOver(bool);
+
+/// How a panel eye draws: after its eye (a later order), from a clear
+/// frame of its own, laid over the eye's frame by its alpha.
+fn panel_camera() -> Camera {
+    Camera {
+        order: 10,
+        clear_color: ClearColorConfig::Custom(Color::NONE),
+        output_mode: bevy::camera::CameraOutputMode::Write {
+            blend_state: Some(
+                bevy::render::render_resource::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            ),
+            clear_color: ClearColorConfig::None,
+        },
+        ..default()
+    }
+}
+
+/// What an eye draws: the world and the panel's depth-tested pieces, and
+/// the rest of the panel unless a panel eye draws it (`over`).
+fn eye_layers(over: bool) -> RenderLayers {
+    if over {
+        RenderLayers::from_layers(&[0, vr::PANEL_TESTED_LAYER])
+    } else {
+        RenderLayers::from_layers(&[0, vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER])
     }
 }
 
@@ -1093,8 +1163,12 @@ fn light_eyes(
                 Has<crate::legacy_blend::LinearLegacyBlend>,
             ),
         ),
-        With<vr::XrCamera>,
+        (With<vr::XrCamera>, Without<PanelEye>),
     >,
+    (mut layers, mut over): (
+        Query<&mut RenderLayers, (With<vr::XrCamera>, With<PanelEye>)>,
+        ResMut<PanelOver>,
+    ),
     (window, settings): (
         Query<&Msaa, crate::lifecycle_view::SceneCamera>,
         Res<VrSettings>,
@@ -1102,7 +1176,9 @@ fn light_eyes(
     mut commands: Commands,
     mut seen: Local<Option<(Option<crate::rolloff::LightingMode>, Vec<EyeLit>)>>,
 ) {
-    let enhanced = lighting.as_deref().is_some_and(|lighting| lighting.enhanced());
+    let enhanced = lighting
+        .as_deref()
+        .is_some_and(|lighting| lighting.enhanced());
     // The shaders write linear light or gamma-encoded values for every
     // camera at once, as the window's camera has it (`rolloff::
     // linear_main_active`: single-sample, linear). The eyes follow that: a
@@ -1110,6 +1186,21 @@ fn light_eyes(
     // darkened and saturated the headset's picture); without MSAA
     // (`eye_msaa` 0) they blend the old transparents as the window does.
     let linear = crate::rolloff::linear_main_active(lighting.as_deref(), &window);
+    // The panel drawn over the finished frame under Enhanced (`PanelEye`),
+    // by the eyes under Classic (their layers: `theatre`).
+    if over.0 != enhanced {
+        over.0 = enhanced;
+    }
+    for mut seen in &mut layers {
+        let wanted = if enhanced {
+            RenderLayers::layer(vr::PANEL_LAYER)
+        } else {
+            RenderLayers::layer(31)
+        };
+        if *seen != wanted {
+            *seen = wanted;
+        }
+    }
     let keep_msaa = settings.eye_msaa >= 0.5 || !linear;
     let visual = crate::visual_settings::active(visual.as_deref());
     // What the eyes are lit for, and with what, as either changes.
@@ -1185,6 +1276,129 @@ fn light_eyes(
             }
             _ => {}
         }
+    }
+}
+
+/// The window's scene camera's effects that need a single-sample view:
+/// ambient occlusion, the prepasses and their coverage, screen-space
+/// reflections, volumetrics, the traced direct light and global
+/// illumination (`scene::attach_camera_features`, kept up by their own
+/// systems on the scene camera).
+type WindowEffects = (
+    Option<&'static bevy::pbr::ScreenSpaceAmbientOcclusion>,
+    Option<&'static crate::prepasses::DepthCoverage>,
+    (
+        Has<bevy::core_pipeline::prepass::DepthPrepass>,
+        Has<bevy::core_pipeline::prepass::NormalPrepass>,
+        Has<bevy::core_pipeline::prepass::MotionVectorPrepass>,
+    ),
+    (
+        Has<crate::ssr::SsrEnabled>,
+        Has<crate::volumetrics::VolumetricsEnabled>,
+        Has<crate::rt_direct::RtDirectEnabled>,
+        Has<crate::rt_gi::RtGiEnabled>,
+    ),
+);
+
+/// The eyes given the window's effects (`WindowEffects`) when they draw
+/// single-sample (`eye_msaa` 0 under Enhanced) and `eye_effects` is on, as
+/// those change: the shadows, the darker corners and the reflections the
+/// window shows. With MSAA (or `eye_effects` 0) they go without.
+#[allow(clippy::type_complexity)]
+fn mirror_eye_effects(
+    window: Query<WindowEffects, crate::lifecycle_view::SceneCamera>,
+    eyes: Query<(Entity, Option<&Msaa>, WindowEffects), (With<vr::XrCamera>, Without<PanelEye>)>,
+    settings: Res<VrSettings>,
+    mut commands: Commands,
+    mut logged: Local<Option<bool>>,
+) {
+    let wanted = window.iter().next();
+    for (eye, msaa, (ao, coverage, prepasses, passes)) in &eyes {
+        let single = msaa.is_some_and(|msaa| *msaa == Msaa::Off);
+        let on = single && settings.eye_effects >= 0.5;
+        let (w_ao, w_coverage, w_prepasses, w_passes) = match wanted.filter(|_| on) {
+            Some((ao, coverage, prepasses, passes)) => {
+                (ao.cloned(), coverage.copied(), prepasses, passes)
+            }
+            None => (
+                None,
+                None,
+                (false, false, false),
+                (false, false, false, false),
+            ),
+        };
+        if *logged != Some(on) {
+            info!(
+                "vr: the eyes take the window's effects (occlusion, prepasses, reflections, volumetrics, traced light): {on}"
+            );
+            *logged = Some(on);
+        }
+        let mut eye = commands.entity(eye);
+        match (w_ao, ao) {
+            (Some(want), Some(have)) if want.quality_level == have.quality_level => {}
+            (Some(want), _) => {
+                eye.try_insert(want);
+            }
+            (None, Some(_)) => {
+                eye.try_remove::<bevy::pbr::ScreenSpaceAmbientOcclusion>();
+            }
+            (None, None) => {}
+        }
+        match (w_coverage, coverage.copied()) {
+            (Some(want), have) if have != Some(want) => {
+                eye.try_insert(want);
+            }
+            (None, Some(_)) => {
+                eye.try_remove::<crate::prepasses::DepthCoverage>();
+            }
+            _ => {}
+        }
+        macro_rules! mirror {
+            ($want:expr, $have:expr, $component:expr, $ty:ty) => {
+                match ($want, $have) {
+                    (true, false) => {
+                        eye.try_insert($component);
+                    }
+                    (false, true) => {
+                        eye.try_remove::<$ty>();
+                    }
+                    _ => {}
+                }
+            };
+        }
+        use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
+        mirror!(w_prepasses.0, prepasses.0, DepthPrepass, DepthPrepass);
+        mirror!(w_prepasses.1, prepasses.1, NormalPrepass, NormalPrepass);
+        mirror!(
+            w_prepasses.2,
+            prepasses.2,
+            MotionVectorPrepass,
+            MotionVectorPrepass
+        );
+        mirror!(
+            w_passes.0,
+            passes.0,
+            crate::ssr::SsrEnabled,
+            crate::ssr::SsrEnabled
+        );
+        mirror!(
+            w_passes.1,
+            passes.1,
+            crate::volumetrics::VolumetricsEnabled,
+            crate::volumetrics::VolumetricsEnabled
+        );
+        mirror!(
+            w_passes.2,
+            passes.2,
+            crate::rt_direct::RtDirectEnabled,
+            crate::rt_direct::RtDirectEnabled
+        );
+        mirror!(
+            w_passes.3,
+            passes.3,
+            crate::rt_gi::RtGiEnabled,
+            crate::rt_gi::RtGiEnabled
+        );
     }
 }
 
@@ -2309,6 +2523,7 @@ mod piece_tests {
         check(force_gestures);
         check(dress_eyes);
         check(light_eyes);
+        check(mirror_eye_effects);
         check(feed_panel);
         check(theatre);
         check(bubbles_in_place);

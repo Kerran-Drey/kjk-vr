@@ -31,14 +31,14 @@ use bevy::prelude::*;
 use bevy_mod_openxr::{add_xr_plugins, reference_space::OxrReferenceSpacePlugin};
 use bevy_mod_xr::session::XrTrackingRoot;
 
-pub use bevy_mod_xr::camera::XrCamera;
+pub use bevy_mod_xr::camera::{XrCamera, XrProjection};
 pub use controls::{
     Control, LeftAim, LeftGrip, LeftStickGain, PadHeld, PointerClaim, Pulse, ReadControllers,
     RightAim, RightGrip, SnapHold, Tracked, VirtualPad, VrBindings, VrControls, VrHaptics,
     VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;
-pub use panel::{Console, Mount, PANEL_LAYER, Piece, VrPanel, VrPointer};
+pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:

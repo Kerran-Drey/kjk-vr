@@ -185,6 +185,9 @@ struct HudPlaced {
     /// Which of the Form slot and the feat slot the HUD shows, inside the
     /// frame after the slots (`hud::EXTRA`).
     extras: [bool; 2],
+    /// The VR fork's `enemy_bars` (`Ui::overhead_scale`, as bits): the
+    /// fixed target block's name and health sized by it.
+    bars: u32,
 }
 
 /// KOTOR's HUD as kept between frames (`draw_hud`): all of it but what
@@ -233,6 +236,8 @@ struct HudDrawn {
     /// The HUD reads settings such as "Hide Quick Menu Buttons" and the Text
     /// size, so any change of a setting draws it again.
     settings: u32,
+    /// The VR fork's `enemy_bars` (as bits): the block sized by it.
+    bars: u32,
     calls: ui::vm::CallsView,
     requests: Option<ui::vm::RequestsView>,
     crosshair: bool,
@@ -1586,6 +1591,7 @@ fn hud_gui(
         slots: ui.vm.hud.as_ref().map_or(0, |hud| hud.bar.len()),
         extras: (ui.vm.hud.as_ref())
             .map_or([false; 2], |hud| hud.extra().map(|slot| slot.is_some())),
+        bars: ui.overhead_scale.to_bits(),
     };
     let (layout, source, _) = ui.hud.as_ref()?.as_ref()?;
     if let Some((last, gui, stretch)) = &ui.hud_placed
@@ -1597,6 +1603,37 @@ fn hud_gui(
     let stretch = place(&mut gui, window, from.pictures);
     if from.target_top {
         ui::screens::hud::to_top(&mut gui);
+    }
+    // The VR fork's `enemy_bars` other than 1: the target block's name
+    // and health drawn that many times as large about their middle (0 hides a
+    // foe's: `hud::state`).
+    let bars = f32::from_bits(from.bars);
+    if bars > 0.0 && (bars - 1.0).abs() > 1e-3 {
+        let sized = |tag: &str| {
+            matches!(
+                tag,
+                "LBL_NAME" | "LBL_NAMEBG" | "LBL_HEALTHBG" | "PB_HEALTH"
+            )
+        };
+        let extents: Vec<_> = (gui.controls.iter())
+            .filter(|control| sized(&control.tag))
+            .map(|control| control.extent)
+            .collect();
+        if let (Some(left), Some(top), Some(right), Some(bottom)) = (
+            extents.iter().map(|e| e.left).min(),
+            extents.iter().map(|e| e.top).min(),
+            extents.iter().map(|e| e.left + e.width).max(),
+            extents.iter().map(|e| e.top + e.height).max(),
+        ) {
+            let middle = ((left + right) as f32 / 2.0, (top + bottom) as f32 / 2.0);
+            for control in gui.controls.iter_mut().filter(|c| sized(&c.tag)) {
+                let e = &mut control.extent;
+                e.left = (middle.0 + (e.left as f32 - middle.0) * bars).round() as i32;
+                e.top = (middle.1 + (e.top as f32 - middle.1) * bars).round() as i32;
+                e.width = (e.width as f32 * bars).round().max(1.0) as i32;
+                e.height = (e.height as f32 * bars).round().max(1.0) as i32;
+            }
+        }
     }
     ui::screens::hud::bar_extra(&mut gui, from.slots, from.extras);
     ui::screens::hud::solo_beside_portrait(&mut gui);
@@ -1641,22 +1678,24 @@ fn target_block(ui: &mut Ui, window: (f32, f32)) -> Option<DrawList> {
         ui.float.point(Some((&gui, &target)), pointer);
         gui.controls
             .retain(|control| ui::screens::hud::in_block(&control.tag));
-        // The VR fork's `enemy_bars`: the block's health bar sized about its
-        // middle, none at 0 (its name and buttons stay).
+        // The VR fork's `enemy_bars` between 0 and 1: the block's name and
+        // health bar drawn that many times as large about their middle (0 hides a
+        // foe's: `hud::state`).
         let bars = ui.overhead_scale;
-        if bars != 1.0 {
-            let health = |tag: &str| tag == "LBL_HEALTHBG" || tag == "PB_HEALTH";
-            if bars <= 0.0 {
-                gui.controls.retain(|control| !health(&control.tag));
-            } else {
-                for control in gui.controls.iter_mut().filter(|c| health(&c.tag)) {
-                    let e = &mut control.extent;
-                    let (width, height) = (e.width as f32 * bars, e.height as f32 * bars);
-                    e.left += ((e.width as f32 - width) / 2.0).round() as i32;
-                    e.top += ((e.height as f32 - height) / 2.0).round() as i32;
-                    e.width = width.round() as i32;
-                    e.height = height.round() as i32;
-                }
+        if bars > 0.0 && (bars - 1.0).abs() > 1e-3 {
+            let sized = |tag: &str| {
+                matches!(
+                    tag,
+                    "LBL_NAME" | "LBL_NAMEBG" | "LBL_HEALTHBG" | "PB_HEALTH"
+                )
+            };
+            for control in gui.controls.iter_mut().filter(|c| sized(&c.tag)) {
+                let e = &mut control.extent;
+                let (width, height) = (e.width as f32 * bars, e.height as f32 * bars);
+                e.left += ((e.width as f32 - width) / 2.0).round() as i32;
+                e.top += ((e.height as f32 - height) / 2.0).round() as i32;
+                e.width = width.round().max(1.0) as i32;
+                e.height = height.round().max(1.0) as i32;
             }
         }
         let Ui {
@@ -1753,6 +1792,7 @@ fn hud_layer(ui: &mut Ui, window: (f32, f32), banner: bool) -> Option<DrawList> 
         }),
         target_top: target_top(ui),
         settings: ui.settings_revision,
+        bars: ui.overhead_scale.to_bits(),
         calls: vm.calls.clone(),
         requests: vm.requests.clone(),
         crosshair: dot_shown(vm),

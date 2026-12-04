@@ -590,7 +590,11 @@ pub(super) fn reach(
     let grenade = presented
         .as_deref()
         .zip(who)
-        .and_then(|(presented, who)| crate::cast::entity(presented.0.current(), who)?.fighter.as_ref())
+        .and_then(|(presented, who)| {
+            crate::cast::entity(presented.0.current(), who)?
+                .fighter
+                .as_ref()
+        })
         .is_some_and(|fighter| fighter.pack.readied == sim::combat::items::Readied::On);
     // In a lock, the body moved along what still parts the blades, a share
     // a frame, until they touch; after, back.
@@ -1007,7 +1011,8 @@ pub(super) fn reach(
         // A rigid hand (HK-47's), its parts not skin fingers: round a weapon
         // it holds, or the right's it grips, posed as its own ready stance
         // stands (`OwnHeld::own_ready`), each part under the hand.
-        if arm.rigid && (holding.is_some() || gripping.is_some())
+        if arm.rigid
+            && (holding.is_some() || gripping.is_some())
             && let Some(ready) = held.as_deref().map(|held| &held.own_ready)
         {
             let under_hand = |mut at: Entity| {
@@ -1187,8 +1192,8 @@ pub(super) fn reach(
         // shoulder, or blending, it stays in the hand.
         // (A gun stays where its aim and crosshair take it from; a rigid
         // arm's, which cannot be drawn out to it, is held in the hand.)
-        if let Some(held) =
-            places.hooks[side].filter(|held| holding.is_some() && (held.roll.is_some() || arm.rigid))
+        if let Some(held) = places.hooks[side]
+            .filter(|held| holding.is_some() && (held.roll.is_some() || arm.rigid))
             && parents.get(held.root).map(ChildOf::parent).ok() == Some(held.grip)
             && let Some((hand_at, off)) = hooked(held.hook, &transforms)
             && let Some(grip_at) = world(held.grip, &transforms)
@@ -1297,9 +1302,13 @@ fn reach_arm(
     let (upper, lower) = (upper * fit, lower * fit);
     // Out of reach: the arm drawn out to it, as far as it may, each part
     // in step (the upper arm alone drawn out bent it inward oddly).
-    let most = if arm.rigid { 1.0 } else { hold.stretch.max(1.0) };
-    let stretch = (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4))
-        .clamp(1.0, most);
+    let most = if arm.rigid {
+        1.0
+    } else {
+        hold.stretch.max(1.0)
+    };
+    let stretch =
+        (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4)).clamp(1.0, most);
     if stretch > 1.0 {
         for &bone in &chain {
             if let Ok(mut local) = transforms.get_mut(bone) {

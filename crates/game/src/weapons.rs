@@ -2227,7 +2227,9 @@ impl Wielded {
                             muzzle: gun.muzzle,
                             barrel: gun.barrel,
                             up: gun.up,
-                            support: handling(blaster.blaster).support.map(|share| gun.foregrip(share)),
+                            support: handling(blaster.blaster)
+                                .support
+                                .map(|share| gun.foregrip(share)),
                         }),
                         _ => None,
                     }),

@@ -384,7 +384,11 @@ fn draw(
                 let to_game = game_to_bevy().inverse();
                 Some((
                     *owner,
-                    (to_game * global.translation(), to_game * global.rotation(), None),
+                    (
+                        to_game * global.translation(),
+                        to_game * global.rotation(),
+                        None,
+                    ),
                 ))
             })
             .collect()
