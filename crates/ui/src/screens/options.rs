@@ -128,6 +128,31 @@ enum Values {
     Rates(&'static [&'static str]),
     /// Gamma fraction `0.00`..`1.00` mapped to `50%`..`150%` in 5% steps (`0.50` -> `100%`).
     Gamma,
+    /// Numbers, each with its words, in rising order (the VR fork's
+    /// settings): a value set between two listed ones (written in vr.ini
+    /// by hand) shows as it is, and steps on to the higher, back to the
+    /// lower. Unset shows the first.
+    Numbers(&'static [(&'static str, &'static str)]),
+}
+
+/// Where `value` stands among rising `numbers`: the listed one it is, or the
+/// highest listed below it (not listed); the first while it is none.
+fn number_at(numbers: &[(&str, &str)], value: Option<&str>) -> (usize, bool) {
+    let Some(wanted) = value.and_then(|value| value.trim().parse::<f32>().ok()) else {
+        return (0, true);
+    };
+    let listed = |(choice, _): &(&str, &str)| choice.parse::<f32>().unwrap_or(f32::NAN);
+    if let Some(at) = numbers
+        .iter()
+        .position(|choice| (listed(choice) - wanted).abs() < 1e-4)
+    {
+        return (at, true);
+    }
+    let below = numbers
+        .iter()
+        .rposition(|choice| listed(choice) <= wanted)
+        .unwrap_or(0);
+    (below, false)
 }
 
 const GAMMA_VALUES: [&str; 21] = [
@@ -173,7 +198,9 @@ fn choice_index(vm: &ViewModel, key: &str, choices: &[(&str, &str)], default: &s
 impl Values {
     fn count(self) -> usize {
         match self {
-            Values::Named(choices) | Values::Choice(choices, _) => choices.len(),
+            Values::Named(choices) | Values::Choice(choices, _) | Values::Numbers(choices) => {
+                choices.len()
+            }
             Values::Percents(percents, _) => percents.len(),
             Values::Rates(rates) => rates.len(),
             Values::Gamma => GAMMA_VALUES.len(),
@@ -183,7 +210,9 @@ impl Values {
     /// The value at `index`, as the setting holds it.
     fn value(self, index: usize) -> &'static str {
         match self {
-            Values::Named(choices) | Values::Choice(choices, _) => choices[index].0,
+            Values::Named(choices) | Values::Choice(choices, _) | Values::Numbers(choices) => {
+                choices[index].0
+            }
             Values::Percents(percents, _) => percents[index],
             Values::Rates(rates) => rates[index],
             Values::Gamma => GAMMA_VALUES[index],
@@ -203,6 +232,12 @@ impl Values {
                 None => strings::FRAME_LIMIT_OFF.to_string(),
             },
             Values::Gamma => format!("{}%", 50 + self.chosen(vm, key).0 * 5),
+            Values::Numbers(numbers) => {
+                match number_at(numbers, vm.settings.get(key).map(String::as_str)) {
+                    (at, true) => numbers[at].1.to_string(),
+                    (_, false) => setting(vm, key).trim().to_string(),
+                }
+            }
         }
     }
 
@@ -255,6 +290,9 @@ impl Values {
                 let idx = ((frac * 20.0).round() as usize).min(GAMMA_VALUES.len() - 1);
                 (idx, true)
             }
+            Values::Numbers(numbers) => {
+                number_at(numbers, vm.settings.get(key).map(String::as_str))
+            }
         }
     }
 }
@@ -302,6 +340,9 @@ enum Help {
     Told(u32),
     /// Ours, where the setting is not KOTOR 2's.
     Ours(&'static str),
+    /// A setting's own words, as the game gives them
+    /// (`ViewModel::setting_help`: the VR fork's, from vr.ini's).
+    Setting(&'static str),
 }
 
 struct Spec {
@@ -730,7 +771,11 @@ enum Reshape {
 /// its sliders, inside their box; the guns' page's preset there too, so it
 /// reads as the guns' own; the gameplay page's ways to the camera page and
 /// to the sabers' page framed buttons, as Mouse Settings is, not check boxes.
-const RESHAPED: [(&str, Reshape); 4] = [
+const RESHAPED: [(&str, Reshape); 5] = [
+    (
+        "options",
+        Reshape::Stack(("BTN_SOUND", "BTN_AUTOPAUSE"), &["BTN_VR"]),
+    ),
     (
         "options_camera",
         Reshape::Stack(
@@ -761,6 +806,8 @@ const PAGES: [Spec; 11] = [
             ("BTN_GRAPHICS", Open("options_graphics")),
             ("BTN_SOUND", Open("options_sound")),
             ("BTN_AUTOPAUSE", Sandbox(strings::DEBUG)),
+            // The VR fork's pages, its button only in a VR build (`vm.vr`).
+            ("BTN_VR", OpenAs("options_vr", "Virtual Reality")),
             ("BTN_BACK", Back),
         ],
         first: "BTN_GAMEPLAY",
@@ -1313,6 +1360,39 @@ const fn section(title: &'static str) -> Line {
     }
 }
 
+/// A row of the VR fork's (`options_vr.rs`): its words, its setting and its
+/// numbers, with minus and plus arrows; its help the setting's own.
+const fn vr_row(
+    name: &'static str,
+    key: &'static str,
+    numbers: &'static [(&'static str, &'static str)],
+) -> Line {
+    Line {
+        name: Ours(name),
+        help: Help::Setting(key),
+        kind: LineKind::Step(key, Values::Numbers(numbers), Arrows::Shown),
+    }
+}
+
+include!("options_vr.rs");
+
+/// The settings a page's rows change (its Default puts them back): the VR
+/// fork's, which keeps them itself.
+pub fn page_keys(name: &str) -> Vec<&'static str> {
+    PAGES
+        .iter()
+        .chain(&VR_PAGES)
+        .filter(|page| page.name == name)
+        .flat_map(|page| page.roles.iter())
+        .filter_map(|(_, role)| match role {
+            List(lines) => Some(*lines),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|line| line.kind.key())
+        .collect()
+}
+
 /// A row that opens another options page.
 const fn open_page(name: &'static str, help: &'static str, screen: &'static str) -> Line {
     Line {
@@ -1446,7 +1526,10 @@ pub(crate) fn sample_list(vm: &ViewModel) -> Box<dyn Screen> {
 
 /// The page named `name`, its settings as `vm` has them now.
 pub fn page(name: &str, vm: &ViewModel) -> Option<Box<dyn Screen>> {
-    let spec = PAGES.iter().find(|page| page.name == name)?;
+    let spec = PAGES
+        .iter()
+        .chain(&VR_PAGES)
+        .find(|page| page.name == name)?;
     Some(opened(spec, vm))
 }
 
@@ -1718,6 +1801,13 @@ impl Help {
                 ))),
                 ..ControlState::default()
             },
+            Help::Setting(key) => ControlState {
+                text: Some(strings::bytes(&format!(
+                    "{first}{}",
+                    vm.setting_help.get(key).map_or("", String::as_str)
+                ))),
+                ..ControlState::default()
+            },
         }
     }
 }
@@ -1768,6 +1858,8 @@ fn list_rows(vm: &ViewModel, lines: &[Line]) -> ListView {
             text: strings::bytes(name),
             ..Row::default()
         },
+        // A row is named by words of ours, never a setting's help.
+        (Help::Setting(_), _) => Row::default(),
     };
     let row = |line: &Line| match line.kind {
         LineKind::Section(title) => Row {
@@ -1879,6 +1971,12 @@ impl Screen for Page {
         if control.tag == "LB_DESC" {
             return self.help(vm);
         }
+        if control.tag == "BTN_VR" && !vm.vr {
+            return ControlState {
+                hidden: true,
+                ..ControlState::default()
+            };
+        }
         match self.role(&control.tag) {
             Some(Toggle(key)) => ControlState {
                 selected: on(vm, key),
@@ -1926,6 +2024,9 @@ impl Screen for Page {
     }
 
     fn press(&mut self, tag: &str, vm: &ViewModel, out: &mut Vec<Intent>) {
+        if tag == "BTN_VR" && !vm.vr {
+            return;
+        }
         match self.role(tag) {
             Some(Toggle(key) | ToggleAs(key, _)) => {
                 out.push(Intent::Setting(key.into(), (!on(vm, key)).to_string()));
@@ -2055,5 +2156,40 @@ impl Screen for Page {
 
     fn first_focus(&self) -> Option<&str> {
         Some(self.spec.first)
+    }
+}
+
+#[cfg(test)]
+mod vr_tests {
+    use super::*;
+
+    #[test]
+    fn a_number_between_the_listed_ones_shows_as_written_and_steps_to_its_neighbours() {
+        let numbers: &'static [(&str, &str)] = &[("0", "Off"), ("0.5", "0.50 m"), ("1", "1.00 m")];
+        assert_eq!(number_at(numbers, Some("0.5")), (1, true));
+        assert_eq!(number_at(numbers, Some("0.37")), (0, false));
+        assert_eq!(number_at(numbers, None), (0, true));
+        let mut vm = ViewModel::default();
+        vm.settings.insert("vr.x".into(), "0.37".into());
+        let values = Values::Numbers(numbers);
+        assert_eq!(values.shown(&vm, "vr.x"), "0.37");
+        assert_eq!(values.stepped(&vm, "vr.x", false), Some(1));
+        assert_eq!(values.stepped(&vm, "vr.x", true), Some(0));
+        vm.settings.insert("vr.x".into(), "1".into());
+        assert_eq!(values.shown(&vm, "vr.x"), "1.00 m");
+    }
+
+    #[test]
+    fn the_vr_pages_open_and_name_their_keys() {
+        let vm = ViewModel::default();
+        for name in VR_PAGES.iter().map(|page| page.name) {
+            assert!(page(name, &vm).is_some(), "{name}");
+        }
+        assert!(page_keys("options_vr_body").contains(&"vr.full_body"));
+        assert!(
+            page_keys("options_interface")
+                .iter()
+                .all(|key| !key.starts_with("vr."))
+        );
     }
 }

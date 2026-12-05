@@ -876,7 +876,7 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "full_body",
-        about: "1: in first person your character's body shows (its head hidden), its arms reaching for the controllers and its hands turning with them; 2: hands only (the body posed as with 1, but only its two hands drawn: round the weapons they hold too); 0: no body, a floating hand on each controller while it holds nothing (the right's weapon none or holstered).",
+        about: "1: in first person your character's body shows (its head hidden), its arms reaching for the controllers and its hands turning with them; 0: no body, you have floating hands that disappear when you are holding a weapon; 2: hands only, you have floating hands that are also visible when you are gripping a weapon.",
         default: 1.0,
         range: (0.0, 2.0),
         field: |s| &mut s.full_body,
@@ -1515,8 +1515,111 @@ impl Plugin for VrSettingsPlugin {
                 // Looked at on the first frame.
                 since: LOOK_EVERY,
             })
-            .add_systems(PreUpdate, (watch, tune).chain());
+            .add_systems(PreUpdate, (watch, tune).chain())
+            .add_systems(
+                Update,
+                menu.after(crate::ui_view::Stepped)
+                    .before(crate::settings::apply),
+            );
     }
+}
+
+/// The options' prefix for vr.ini's keys (`vr.<key>`), and the start of
+/// the VR pages' names (`ui::screens::options`, `options_vr*`).
+const MENU_PREFIX: &str = "vr.";
+const MENU_PAGES: &str = "options_vr";
+
+/// The options' VR pages and vr.ini kept as one, both ways: a change on a
+/// page (`Intent::Setting("vr.<key>", value)`, taken before the game's own
+/// settings see it) sets the key, clamped to its range, and writes vr.ini
+/// whole (laid out, `laid_out`), which the watcher then does not read back;
+/// a page's Default puts its keys back. Every key is shown to the pages as
+/// `vr.<key>` in the screens' settings, with its words for their
+/// description box, whenever it changed (on a page or in vr.ini by hand).
+fn menu(
+    mut intents: ResMut<crate::ui_view::UiIntents>,
+    (mut settings, gestures): (ResMut<VrSettings>, Res<ForceGestures>),
+    mut watched: ResMut<Watched>,
+    ui: Option<ResMut<crate::ui_view::Ui>>,
+) {
+    let mut changed = false;
+    intents.0.retain(|intent| {
+        let ui::intent::Intent::Setting(key, value) = intent else {
+            return true;
+        };
+        if key == "reset" && value.starts_with(MENU_PAGES) {
+            for wanted in ui::screens::options::page_keys(value) {
+                if let Some(entry) = wanted
+                    .strip_prefix(MENU_PREFIX)
+                    .and_then(|name| KEYS.iter().find(|entry| entry.name == name))
+                {
+                    *(entry.field)(&mut settings) = entry.default;
+                    changed = true;
+                }
+            }
+            return false;
+        }
+        let Some(name) = key.strip_prefix(MENU_PREFIX) else {
+            return true;
+        };
+        if let (Some(entry), Ok(number)) = (
+            KEYS.iter().find(|entry| entry.name == name),
+            value.trim().parse::<f32>(),
+        ) {
+            let number = number.clamp(entry.range.0, entry.range.1);
+            if *(entry.field)(&mut settings) != number {
+                *(entry.field)(&mut settings) = number;
+                changed = true;
+            }
+        }
+        false
+    });
+    if changed {
+        match std::fs::write(&watched.path, laid_out(&settings, &gestures)) {
+            Ok(()) => {
+                watched.read_at = std::fs::metadata(&watched.path)
+                    .and_then(|meta| meta.modified())
+                    .ok();
+                info!(target: "vr", path = ?watched.path, "settings changed in the menu, written");
+            }
+            Err(error) => {
+                warn!(target: "vr", path = ?watched.path, %error, "settings from the menu not written")
+            }
+        }
+    }
+    let Some(mut ui) = ui else {
+        return;
+    };
+    let mut shown = false;
+    if !ui.vm.vr {
+        ui.vm.vr = true;
+    }
+    let mut now = *settings;
+    for entry in &KEYS {
+        let key = format!("{MENU_PREFIX}{}", entry.name);
+        let value = menu_value(*(entry.field)(&mut now));
+        if ui.vm.settings.get(&key) != Some(&value) {
+            ui.vm.settings.insert(key.clone(), value);
+            shown = true;
+        }
+        // Looked up first: an entry asked for mutably would mark the
+        // screens changed every frame.
+        #[allow(clippy::map_entry)]
+        if !ui.vm.setting_help.contains_key(&key) {
+            ui.vm.setting_help.insert(key, entry.about.to_string());
+        }
+    }
+    if shown {
+        ui.settings_revision = ui.settings_revision.wrapping_add(1);
+    }
+}
+
+/// A key's value as the options' pages read it: as short as it goes
+/// (`1`, `0.05`, `22.5`).
+fn menu_value(value: f32) -> String {
+    let rounded = (value * 10_000.0).round() / 10_000.0;
+    let text = format!("{rounded}");
+    if text == "-0" { "0".into() } else { text }
 }
 
 /// The file read again when it changed (written first when missing).
@@ -1657,6 +1760,31 @@ mod tests {
         assert!(!again.contains("melee_turn"));
         assert!(read(&again).1.is_empty());
         assert!(missing(&again).is_empty());
+    }
+
+    #[test]
+    fn every_key_is_on_a_vr_options_page_and_its_numbers_are_shown_as_written() {
+        let on_pages: Vec<&str> = [
+            "options_vr",
+            "options_vr_body",
+            "options_vr_weapons",
+            "options_vr_blades",
+            "options_vr_hud",
+            "options_vr_wrist",
+            "options_vr_talk",
+        ]
+        .into_iter()
+        .flat_map(ui::screens::options::page_keys)
+        .collect();
+        for entry in &KEYS {
+            let key = format!("{MENU_PREFIX}{}", entry.name);
+            assert!(on_pages.contains(&key.as_str()), "{key} on no page");
+        }
+        assert_eq!(menu_value(1.0), "1");
+        assert_eq!(menu_value(0.05), "0.05");
+        assert_eq!(menu_value(22.5), "22.5");
+        assert_eq!(menu_value(-0.0), "0");
+        assert_eq!(menu_value(0.1 + 0.2), "0.3");
     }
 
     #[test]

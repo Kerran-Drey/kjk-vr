@@ -229,9 +229,22 @@ fn layer_buttons(claim: Res<vr::PointerClaim>, mut bindings: ResMut<vr::VrBindin
     }
 }
 
-/// How fast the left stick tilts the Hawk's turret at its edge (degrees a
-/// second; up tilts up).
-const TURRET_PITCH: f32 = 90.0;
+/// How fast the right stick turns and tilts the Hawk's turret at its edge
+/// (degrees a second; up tilts up).
+const TURRET_TURN: f32 = 90.0;
+
+/// Whether the Hawk's turret has the view now (a minigame of
+/// `Kind::Turret`).
+fn in_turret(
+    presented: Option<&crate::sim_host::PresentedSnapshot>,
+    own: Option<&crate::sim_host::OwnSeat>,
+    swap: Option<&crate::sim_host::SceneSwap>,
+) -> bool {
+    in_minigame(presented, own)
+        && swap
+            .and_then(|swap| swap.level.minigame())
+            .is_some_and(|rules| rules.kind == sim::minigame::Kind::Turret)
+}
 
 /// The head's turn, as a pad's right stick's; the right stick as the power
 /// wheel's pointer while it is open, which holds the snap turn, its
@@ -253,15 +266,13 @@ fn into_actions(
     mut actions: ResMut<Actions>,
 ) {
     actions.turn += turn.0 + aimed.0;
-    // The Hawk's turret: the left stick's up and down tilt the guns (the
-    // view's pitch, which the turret follows; its across already turns it).
-    let turret = in_minigame(presented.as_deref(), own.as_deref())
-        && swap
-            .as_deref()
-            .and_then(|swap| swap.level.minigame())
-            .is_some_and(|rules| rules.kind == sim::minigame::Kind::Turret);
+    // The Hawk's turret: the right stick turns and tilts the guns (the
+    // view, which the turret follows), no snap turn meanwhile.
+    let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
     if turret {
-        actions.turn.y -= sticks.left.y * TURRET_PITCH * time.delta_secs();
+        let dt = time.delta_secs();
+        actions.turn.x += sticks.right.x * TURRET_TURN * dt;
+        actions.turn.y -= sticks.right.y * TURRET_TURN * dt;
     }
     actions.set_held(crate::settings::Action::Aim, false);
     // The wheel's highlight is the entry nearest its dot, held by no margin.
@@ -271,7 +282,7 @@ fn into_actions(
         }
         wheel.open
     });
-    hold.0 = wheeling;
+    hold.0 = wheeling || turret;
     if wheeling && sticks.right != Vec2::ZERO {
         actions.aim = sticks.right;
     }
@@ -644,7 +655,7 @@ fn gestures(
         ),
         Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
     >,
-    grips: Query<(&GlobalTransform, &vr::Tracked), With<vr::RightGrip>>,
+    grips: Query<(Entity, &GlobalTransform, &vr::Tracked), With<vr::RightGrip>>,
     (camera_aim, cues, grenade_hand, mut haptics, lengths): (
         Option<ResMut<crate::sim_host::CameraAim>>,
         Option<ResMut<crate::sound::Cues>>,
@@ -727,12 +738,16 @@ fn gestures(
             if let Some((at, turn, hook)) = body_hand {
                 return Some((who, to_game * at, to_game * turn, hook));
             }
-            let (grip, tracked) = grips.iter().next()?;
+            let (entity, grip, tracked) = grips.iter().next()?;
             tracked.0.then(|| {
-                let (_, turn, at) = grip.to_scale_rotation_translation();
-                // Held in the fist, a little out of the palm.
-                let at = at + turn * Vec3::new(0.0, 0.0, -0.04);
-                (who, to_game * at, to_game * turn, None)
+                let (size, turn, at) = grip.to_scale_rotation_translation();
+                // Held in the fist, a little out of the palm; hung from the
+                // grip pose itself, so it moves with the controller in the
+                // same frame (not a frame behind, placed in the scene).
+                let off = Vec3::new(0.0, 0.0, -0.04);
+                let at = at + turn * off;
+                let hung = (entity, off / size.x.max(1e-3));
+                (who, to_game * at, to_game * turn, Some(hung))
             })
         });
         if grenade_hand.0 != wanted {
@@ -2454,6 +2469,7 @@ fn anchor_to_camera(
         Local<Option<Vec3>>,
     ),
     nudge: Res<body::LockNudge>,
+    swap: Option<Res<crate::sim_host::SceneSwap>>,
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
@@ -2545,25 +2561,43 @@ fn anchor_to_camera(
         }
         None => {
             steady.0 = None;
-            camera.translation
+            // The Hawk's turret: the eyes a little forward of the rig's
+            // camera, past the cockpit's edges the headset's wide view
+            // shows round it.
+            let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
+            let forward = if turret {
+                camera.rotation * Vec3::NEG_Z * TURRET_FORWARD_M
+            } else {
+                Vec3::ZERO
+            };
+            camera.translation + forward
         }
     };
 }
 
+/// How far forward of the turret rig's camera the eyes stand (metres).
+const TURRET_FORWARD_M: f32 = 0.1;
+
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD
 /// `swoop_hud_spread` times as far from the middle; else as they are.
+#[allow(clippy::type_complexity)]
 fn minigame_tuning(
     settings: Res<VrSettings>,
-    (presented, own): (
+    (presented, own, swap): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::SceneSwap>>,
     ),
     mut gain: ResMut<vr::LeftStickGain>,
     mut spread: ResMut<crate::minigame_view::HudSpread>,
 ) {
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
-    let (steer, hud) = if minigame {
+    // The turret is the right stick's: the left stick's across turns it not.
+    let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
+    let (steer, hud) = if turret {
+        (0.0, settings.swoop_hud_spread)
+    } else if minigame {
         (settings.swoop_steer, settings.swoop_hud_spread)
     } else {
         (1.0, 1.0)

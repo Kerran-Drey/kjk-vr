@@ -438,8 +438,14 @@ fn draw(
                 None => Transform::from_translation(at).with_rotation(turn),
             };
         }
+        // Hung from a hook (the VR fork's), shown whatever its parent: the
+        // own body may be hidden round its drawn hands (hands only).
         if let Ok(mut seen) = visibility.get_mut(spawned.root) {
-            *seen = Visibility::Inherited;
+            *seen = if hook.is_some() {
+                Visibility::Visible
+            } else {
+                Visibility::Inherited
+            };
         }
         if let Some(Some(from)) = readied.get(owner).map(|(_, charging)| *charging) {
             let bright = glow((now.max(0.0) as u64).saturating_sub(from));

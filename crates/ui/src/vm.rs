@@ -1535,6 +1535,12 @@ pub struct ViewModel {
     /// playing or not (the VR fork's: its controllers are no pad the bar
     /// could name).
     pub pad_hints_hidden: bool,
+    /// A VR build (the fork's): the options' Virtual Reality button shows.
+    pub vr: bool,
+    /// Words for settings that are not KOTOR 2's, by key (the VR fork's,
+    /// each vr.ini key's own), for the options' description box
+    /// (`options::Help::Setting`).
+    pub setting_help: std::collections::BTreeMap<String, String>,
     /// The window's modes and sizes this screen offers.
     pub displays: Vec<DisplayChoice>,
     /// The anti-aliasing choices (`display.msaa`'s values) this machine
