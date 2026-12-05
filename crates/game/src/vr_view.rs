@@ -121,6 +121,7 @@ impl Plugin for VrViewPlugin {
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
+            .init_resource::<crate::target_view::UseWhereStanding>()
             .add_systems(Update, (tune_combat, minigame_tuning))
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
@@ -969,11 +970,11 @@ fn theatre(
         info!("vr: flat on the panel: {on} (a movie: {movie})");
         theatre.on = on;
     }
-    // The eyes see the world, or only the panel (the depth-tested pieces
-    // alone while the panel eyes draw the rest: `PanelOver`).
+    // The eyes see the world, or only the panel (nothing while the panel
+    // eyes draw all of it: `PanelOver`).
     let wanted = match (on, over.0) {
         (true, false) => RenderLayers::from_layers(&[vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER]),
-        (true, true) => RenderLayers::layer(vr::PANEL_TESTED_LAYER),
+        (true, true) => RenderLayers::layer(31),
         (false, over) => eye_layers(over),
     };
     for (mut layers, mut camera) in &mut eyes {
@@ -1128,11 +1129,11 @@ fn panel_camera() -> Camera {
     }
 }
 
-/// What an eye draws: the world and the panel's depth-tested pieces, and
-/// the rest of the panel unless a panel eye draws it (`over`).
+/// What an eye draws: the world, and the panel unless a panel eye draws
+/// it (`over`: the depth-tested pieces too, shown by their face alone).
 fn eye_layers(over: bool) -> RenderLayers {
     if over {
-        RenderLayers::from_layers(&[0, vr::PANEL_TESTED_LAYER])
+        RenderLayers::layer(0)
     } else {
         RenderLayers::from_layers(&[0, vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER])
     }
@@ -1169,9 +1170,18 @@ fn light_eyes(
         Query<&mut RenderLayers, (With<vr::XrCamera>, With<PanelEye>)>,
         ResMut<PanelOver>,
     ),
-    (window, settings): (
+    (window, settings, theatres): (
         Query<&Msaa, crate::lifecycle_view::SceneCamera>,
         Res<VrSettings>,
+        Query<
+            (
+                Entity,
+                Has<bevy::camera::Hdr>,
+                Has<crate::rolloff::RollOff>,
+                Has<crate::legacy_blend::LinearLegacyBlend>,
+            ),
+            With<VrTheatreCamera>,
+        >,
     ),
     mut commands: Commands,
     mut seen: Local<Option<(Option<crate::rolloff::LightingMode>, Vec<EyeLit>)>>,
@@ -1193,7 +1203,7 @@ fn light_eyes(
     }
     for mut seen in &mut layers {
         let wanted = if enhanced {
-            RenderLayers::layer(vr::PANEL_LAYER)
+            RenderLayers::from_layers(&[vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER])
         } else {
             RenderLayers::layer(31)
         };
@@ -1204,6 +1214,26 @@ fn light_eyes(
     // The window's effects on the eyes (`eye_effects`) need them
     // single-sample, as the window's do: they take MSAA's place.
     let keep_msaa = (settings.eye_msaa >= 0.5 && settings.eye_effects < 0.5) || !linear;
+    // The theatre's flat image (a conversation's or a cutscene's shot) lit
+    // as the window is under a linear main pass: a float target and the
+    // roll-off, single-sample with the window's blend; else the shaders'
+    // linear light went into it as it was, dark.
+    for (camera, hdr, rolled, legacy) in &theatres {
+        let mut camera = commands.entity(camera);
+        if linear && !(hdr && rolled && legacy) {
+            camera.try_insert((
+                bevy::camera::Hdr,
+                crate::rolloff::RollOff,
+                crate::legacy_blend::LinearLegacyBlend,
+            ));
+        } else if !linear && (hdr || rolled || legacy) {
+            camera.try_remove::<(
+                bevy::camera::Hdr,
+                crate::rolloff::RollOff,
+                crate::legacy_blend::LinearLegacyBlend,
+            )>();
+        }
+    }
     let visual = crate::visual_settings::active(visual.as_deref());
     // What the eyes are lit for, and with what, as either changes.
     let states: Vec<EyeLit> = eyes
@@ -2082,6 +2112,10 @@ fn feed_panel(
         pieces
     };
     panel.mounts = mounts(&settings);
+    // The forearm's places kept still as the controller turns
+    // (`wrist_steady`); never the crosshair, which goes where it points.
+    let steady = settings.wrist_steady >= 0.5;
+    panel.steady = [steady, steady, steady, false];
     // Both hands on a gun: the crosshair along its barrel, the way both
     // hands point it, not the right controller's.
     if two_handed.0

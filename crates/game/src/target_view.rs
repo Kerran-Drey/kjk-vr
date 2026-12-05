@@ -650,6 +650,11 @@ impl Plugin for TargetViewPlugin {
 type Shown = (ObjectKind, String, Option<(i32, i32)>, Vec<Choice>, bool);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// Present (the VR fork's), a placeable within reach is used from where
+/// the player stands, never walked up to its action point first.
+#[derive(Resource, Default)]
+pub struct UseWhereStanding;
+
 fn target(
     presented: Option<Res<PresentedSnapshot>>,
     (own, swap, aim, fire): (
@@ -673,11 +678,12 @@ fn target(
     ),
     time: Res<Time<Real>>,
     mut targeted: ResMut<Targeted>,
-    (mut facts, dump_due, pinned, doors): (
+    (mut facts, dump_due, pinned, doors, where_standing): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
         Res<Pinned>,
         Res<crate::sim_host::PresentedDoors>,
+        Option<Res<UseWhereStanding>>,
     ),
     (mut made, mut spread): (Local<sim::walk::MadeWalls>, Local<Option<f32>>),
 ) {
@@ -1031,7 +1037,14 @@ fn target(
     };
     if let (true, false, Some(&choice)) = (pressed, busy, choices.get(targeted.selected)) {
         let spot = spot(choice);
-        if Walk::near(&ps, spot) {
+        // Where standing is kept (the VR fork's): a placeable within its
+        // plain reach is used from there, not walked to its action point
+        // first (KOTOR 2's terminals, whose walk pulled the headset's
+        // wearer up to them).
+        let here = where_standing.is_some()
+            && kind == sim::module::ObjectKind::Placeable
+            && Walk::near(&ps, sim::target::Spot::plain(to, choice, kind));
+        if here || Walk::near(&ps, spot) {
             act(&mut targeted, choice);
         } else {
             targeted.walk = Some(Walk::new(level, &state, &ps, index, spot, choice, sim_ms));

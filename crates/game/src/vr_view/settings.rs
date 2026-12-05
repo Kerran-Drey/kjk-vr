@@ -47,6 +47,7 @@ pub struct VrSettings {
     pub wrist_back: f32,
     pub wrist_up: f32,
     pub wrist_tilt: f32,
+    pub wrist_steady: f32,
     pub crosshair: f32,
     pub wrist_hidden: f32,
     pub crosshair_distance: f32,
@@ -169,6 +170,7 @@ impl Default for VrSettings {
             wrist_back: 0.0,
             wrist_up: 0.0,
             wrist_tilt: 0.0,
+            wrist_steady: 0.0,
             crosshair: 0.0,
             wrist_hidden: 0.0,
             crosshair_distance: 0.0,
@@ -283,7 +285,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 117] = [
+const KEYS: [Key; 118] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -425,6 +427,13 @@ const KEYS: [Key; 117] = [
         field: |s| &mut s.wrist_tilt,
     },
     Key {
+        name: "wrist_steady",
+        about: "1: the forearm HUD keeps its place by the left controller however you turn or roll it, as if you held it level and pointing ahead (it moves only as the controller moves); 0: it turns and rolls with the controller like a watch. Its size is vitals_length.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.wrist_steady,
+    },
+    Key {
         name: "wrist_hidden",
         about: "1: the bars and toggles on your forearm hide behind the body's arms (and anything else nearer) like things in the world; 0: they are drawn over everything. If the forearm hides them where it should not, raise wrist_up a little.",
         default: 1.0,
@@ -475,7 +484,7 @@ const KEYS: [Key; 117] = [
     },
     Key {
         name: "vitals_length",
-        about: "How long the vitality and Force bars are on your forearm (metres).",
+        about: "How large the forearm HUD is: how long the vitality and Force bars are on your forearm (metres; they and the toggles grow with it).",
         default: 0.1,
         range: (0.02, 0.4),
         field: |s| &mut s.vitals_length,
@@ -1174,6 +1183,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "wrist_up",
             "wrist_hidden",
             "wrist_tilt",
+            "wrist_steady",
             "vitals_roll",
             "vitals_turn",
             "vitals_length",

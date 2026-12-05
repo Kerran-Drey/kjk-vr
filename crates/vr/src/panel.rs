@@ -250,6 +250,10 @@ pub struct VrPanel {
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
     pub mounts: [Transform; 4],
+    /// Which mounts keep still however their controller is turned: hung
+    /// where they would be with it held level, pointing away from the
+    /// head, and moving only as it moves (`Mount::HUNG`'s order).
+    pub steady: [bool; 4],
     /// Set, the panel stands as a console instead (a computer's screen):
     /// how far before the head and how wide (metres), how far lower, and
     /// its angle to the floor (degrees: 90 upright, less leaning back).
@@ -421,13 +425,35 @@ fn anchor(
     }
 }
 
-/// The mounts placed as the game asks, shown while the panel is.
+/// The mounts placed as the game asks, shown while the panel is; a steady
+/// one (`VrPanel::steady`) undoing its controller's turn.
+#[allow(clippy::type_complexity)]
 fn place_mounts(
     wanted: Res<VrPanel>,
     mut anchors: Query<(&MountAnchor, &mut Transform, &mut Visibility)>,
+    aims: Query<
+        (&Transform, Has<LeftAim>),
+        (Or<(With<LeftAim>, With<RightAim>)>, Without<MountAnchor>),
+    >,
+    eyes: Query<
+        (&XrCamera, &Transform),
+        (Without<MountAnchor>, Without<LeftAim>, Without<RightAim>),
+    >,
 ) {
+    let head = eyes
+        .iter()
+        .min_by_key(|(eye, _)| eye.0)
+        .map(|(_, t)| t.translation);
     for (anchor, mut place, mut visibility) in &mut anchors {
-        let at = wanted.mounts[anchor.0];
+        let left = matches!(Mount::HUNG[anchor.0], Mount::LeftWrist | Mount::LeftOuter);
+        let aim = aims
+            .iter()
+            .find(|(_, is_left)| *is_left == left)
+            .map(|(t, _)| *t);
+        let at = match (wanted.steady[anchor.0], aim, head) {
+            (true, Some(aim), Some(head)) => steady(wanted.mounts[anchor.0], &aim, head),
+            _ => wanted.mounts[anchor.0],
+        };
         if *place != at {
             *place = at;
         }
@@ -440,6 +466,20 @@ fn place_mounts(
             *visibility = shown;
         }
     }
+}
+
+/// `mount`'s place under the aim pose `aim` as if the controller were held
+/// level and pointing away from the head at `head` (all in the tracking
+/// space): where it stands as the controller moves, whatever its turn.
+fn steady(mount: Transform, aim: &Transform, head: Vec3) -> Transform {
+    let away = (aim.translation - head) * Vec3::new(1.0, 0.0, 1.0);
+    let level = if away.length_squared() > 1e-6 {
+        Transform::from_translation(aim.translation).looking_to(away, Vec3::Y)
+    } else {
+        Transform::from_translation(aim.translation)
+    };
+    let world = level.to_matrix() * mount.to_matrix();
+    Transform::from_matrix(aim.to_matrix().inverse() * world)
 }
 
 fn make(
@@ -562,7 +602,13 @@ fn make(
                     } else {
                         AlphaMode::Premultiplied
                     },
-                    cull_mode: None,
+                    // A depth-tested piece (a forearm's HUD) shows only its
+                    // face, the readable side: turned away, as the arm would
+                    // hide it, it is not drawn (where no world's depth is at
+                    // hand to hide it: drawn over the finished frame).
+                    cull_mode: piece
+                        .tested
+                        .then_some(bevy::render::render_resource::Face::Back),
                     ..default()
                 },
                 piece.tested,
@@ -800,6 +846,29 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steady_mount_keeps_its_place_however_the_controller_turns() {
+        let head = Vec3::new(0.0, 1.6, 0.0);
+        let mount = Transform::from_xyz(0.0, 0.05, 0.1).with_rotation(Quat::from_rotation_x(-1.2));
+        let at = Vec3::new(-0.2, 1.1, -0.4);
+        let world = |turn: Quat| {
+            let aim = Transform::from_translation(at).with_rotation(turn);
+            aim.to_matrix() * steady(mount, &aim, head).to_matrix()
+        };
+        let level = world(Quat::IDENTITY);
+        for turn in [
+            Quat::from_rotation_z(1.3),
+            Quat::from_rotation_x(-0.7),
+            Quat::from_euler(EulerRot::YXZ, 0.4, 0.3, -2.0),
+        ] {
+            assert!(world(turn).abs_diff_eq(level, 1e-4), "{turn:?}");
+        }
+        // Held level and pointing away from the head: as the watch hangs.
+        let away = Transform::from_translation(at)
+            .looking_to((at - head) * Vec3::new(1.0, 0.0, 1.0), Vec3::Y);
+        assert!((away.to_matrix() * mount.to_matrix()).abs_diff_eq(level, 1e-4));
+    }
 
     #[test]
     fn the_panel_stays_until_the_head_turns_well_away() {
