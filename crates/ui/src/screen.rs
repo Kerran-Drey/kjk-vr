@@ -1544,6 +1544,7 @@ impl Stack {
             // The pad's hints over the top screen, while a pad plays.
             if at + 1 == count
                 && vm.pad_playing
+                && !vm.pad_hints_hidden
                 && let (Some(gui), Some(size)) = (entry.shown(), size)
             {
                 let hints = entry.hints(gui, vm, &painter);

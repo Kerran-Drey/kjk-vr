@@ -23,6 +23,9 @@ const INK: Rgba = [0.93, 0.94, 0.95, 1.0];
 /// its width, height and RGBA bytes.
 pub fn pad_icon(name: &str) -> Option<(u32, u32, Vec<u8>)> {
     let (kind, chord) = name.strip_prefix(PREFIX)?.split_once('_')?;
+    if kind == VR_KIND {
+        return vr_icon(chord);
+    }
     let kind = Kind::named(kind)?;
     // The modifier held with the button, if the chord has one (`lb+south`,
     // `lefttrigger2+south`, `rb+south`).
@@ -58,6 +61,58 @@ pub fn pad_icon(name: &str) -> Option<(u32, u32, Vec<u8>)> {
             ),
         }
         left += part.width() as f32;
+    }
+    Some((width, SIDE, canvas.bytes()))
+}
+
+/// The VR fork's controllers (`kjkpad_vr_<chord>`): the right grip held
+/// with the right stick pushed up or down, which steps a target's actions
+/// back and on there (`VR_CYCLE`).
+pub const VR_KIND: &str = "vr";
+
+/// A target's actions back, then on, with a headset's controllers: the
+/// textures `pad_icon` draws for them.
+pub const VR_CYCLE: [&str; 2] = [
+    "kjkpad_vr_rightgrip+stickup",
+    "kjkpad_vr_rightgrip+stickdown",
+];
+
+/// A `VR_KIND` chord: a grip's wide button ("GRIP"), a plus, and the stick
+/// with an arrow up or down.
+fn vr_icon(chord: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let up = match chord {
+        "rightgrip+stickup" => true,
+        "rightgrip+stickdown" => false,
+        _ => return None,
+    };
+    let grip = SIDE * 2;
+    let width = grip + PLUS + SIDE;
+    let side = SIDE as f32;
+    let mut canvas = Canvas::new(width, SIDE);
+    let grip_middle = [grip as f32 / 2.0, side / 2.0];
+    canvas.round_rect(
+        grip_middle,
+        [grip as f32 / 2.0 - 3.0, side * 0.3],
+        side * 0.14,
+        DARK,
+        EDGE,
+    );
+    canvas.text("GRIP", grip_middle, side * 0.32, INK);
+    canvas.text(
+        "+",
+        [grip as f32 + PLUS as f32 / 2.0, side / 2.0],
+        14.0,
+        INK,
+    );
+    let middle = [(grip + PLUS) as f32 + side / 2.0, side / 2.0];
+    canvas.ring(middle, side * 0.42, DARK, EDGE);
+    let way = if up { -1.0 } else { 1.0 };
+    let tip = [middle[0], middle[1] + way * side * 0.24];
+    let tail = [middle[0], middle[1] - way * side * 0.22];
+    canvas.line(tail, tip, 4.0, INK);
+    for across in [-1.0, 1.0] {
+        let wing = [tip[0] + across * side * 0.13, tip[1] - way * side * 0.13];
+        canvas.line(tip, wing, 4.0, INK);
     }
     Some((width, SIDE, canvas.bytes()))
 }
@@ -545,6 +600,42 @@ impl Canvas {
 /// The letters the icons say, as strokes in a unit box (y down).
 const STROKES: &[(char, &[&[[f32; 2]]])] = &[
     (
+        'G',
+        &[&[
+            [0.86, 0.16],
+            [0.66, 0.0],
+            [0.36, 0.0],
+            [0.13, 0.2],
+            [0.1, 0.5],
+            [0.13, 0.8],
+            [0.36, 1.0],
+            [0.66, 1.0],
+            [0.88, 0.8],
+            [0.88, 0.56],
+            [0.55, 0.56],
+        ]],
+    ),
+    (
+        'I',
+        &[
+            &[[0.5, 0.0], [0.5, 1.0]],
+            &[[0.28, 0.0], [0.72, 0.0]],
+            &[[0.28, 1.0], [0.72, 1.0]],
+        ],
+    ),
+    (
+        'P',
+        &[&[
+            [0.2, 1.0],
+            [0.2, 0.0],
+            [0.64, 0.0],
+            [0.82, 0.15],
+            [0.82, 0.38],
+            [0.64, 0.52],
+            [0.2, 0.52],
+        ]],
+    ),
+    (
         'A',
         &[
             &[[0.1, 1.0], [0.5, 0.0], [0.9, 1.0]],
@@ -707,4 +798,20 @@ pub(crate) fn probe() -> Result<String, String> {
         return Err("a name not made here made one".into());
     }
     Ok(format!("{made} icons made, each drawn; others refused"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_vr_cycle_badges_are_drawn() {
+        for name in VR_CYCLE {
+            let (width, height, bytes) = pad_icon(name).expect(name);
+            assert_eq!(height, SIDE);
+            assert_eq!(bytes.len(), (width * height * 4) as usize);
+            assert!(bytes.chunks(4).any(|pixel| pixel[3] > 0));
+        }
+        assert!(pad_icon("kjkpad_vr_nothing").is_none());
+    }
 }

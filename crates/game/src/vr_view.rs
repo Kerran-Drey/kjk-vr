@@ -122,7 +122,10 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .init_resource::<crate::target_view::UseWhereStanding>()
-            .add_systems(Update, (tune_combat, minigame_tuning))
+            .insert_resource(crate::target_view::CycleHint(
+                ui::icons::VR_CYCLE.map(String::from),
+            ))
+            .add_systems(Update, (tune_combat, minigame_tuning, no_pad_hints))
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
             .init_resource::<hands::GunLine>()
@@ -226,19 +229,40 @@ fn layer_buttons(claim: Res<vr::PointerClaim>, mut bindings: ResMut<vr::VrBindin
     }
 }
 
+/// How fast the left stick tilts the Hawk's turret at its edge (degrees a
+/// second; up tilts up).
+const TURRET_PITCH: f32 = 90.0;
+
 /// The head's turn, as a pad's right stick's; the right stick as the power
 /// wheel's pointer while it is open, which holds the snap turn, its
 /// highlight always on the entry nearest the pointer (`Wheel::loose`). The left
 /// trigger does not hold the aim (the shoulder camera's zoom and the
 /// raised gun's tighter spread): the hands aim.
+#[allow(clippy::type_complexity)]
 fn into_actions(
     (turn, aimed): (Res<vr::HeadTurn>, Res<hands::AimTurn>),
+    (time, presented, own, swap): (
+        Res<Time>,
+        Option<Res<crate::sim_host::PresentedSnapshot>>,
+        Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::SceneSwap>>,
+    ),
     sticks: Res<vr::VrSticks>,
     wheel: Option<ResMut<crate::wheel_view::Wheel>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
 ) {
     actions.turn += turn.0 + aimed.0;
+    // The Hawk's turret: the left stick's up and down tilt the guns (the
+    // view's pitch, which the turret follows; its across already turns it).
+    let turret = in_minigame(presented.as_deref(), own.as_deref())
+        && swap
+            .as_deref()
+            .and_then(|swap| swap.level.minigame())
+            .is_some_and(|rules| rules.kind == sim::minigame::Kind::Turret);
+    if turret {
+        actions.turn.y -= sticks.left.y * TURRET_PITCH * time.delta_secs();
+    }
     actions.set_held(crate::settings::Action::Aim, false);
     // The wheel's highlight is the entry nearest its dot, held by no margin.
     let wheeling = wheel.is_some_and(|mut wheel| {
@@ -2549,6 +2573,16 @@ fn minigame_tuning(
     }
     if spread.0 != hud {
         spread.0 = hud;
+    }
+}
+
+/// The screens' pad hint bar ("B Back") never drawn: the controllers are
+/// no pad it could name.
+fn no_pad_hints(ui: Option<ResMut<crate::ui_view::Ui>>) {
+    if let Some(mut ui) = ui
+        && !ui.vm.pad_hints_hidden
+    {
+        ui.vm.pad_hints_hidden = true;
     }
 }
 

@@ -1531,6 +1531,10 @@ pub struct ViewModel {
     /// The player plays with a pad (last touched it, not a key or the
     /// mouse): the key mapping opens on the controller's tab.
     pub pad_playing: bool,
+    /// The pad's hint bar along a screen's bottom is not drawn, a pad
+    /// playing or not (the VR fork's: its controllers are no pad the bar
+    /// could name).
+    pub pad_hints_hidden: bool,
     /// The window's modes and sizes this screen offers.
     pub displays: Vec<DisplayChoice>,
     /// The anti-aliasing choices (`display.msaa`'s values) this machine

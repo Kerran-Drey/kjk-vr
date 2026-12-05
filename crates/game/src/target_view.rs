@@ -655,6 +655,12 @@ type Shown = (ObjectKind, String, Option<(i32, i32)>, Vec<Choice>, bool);
 #[derive(Resource, Default)]
 pub struct UseWhereStanding;
 
+/// Present (the VR fork's), the buttons shown for stepping through a
+/// target's actions, back then on, whatever plays (its controllers' grip
+/// and stick, `ui::icons::VR_CYCLE`).
+#[derive(Resource)]
+pub struct CycleHint(pub [String; 2]);
+
 fn target(
     presented: Option<Res<PresentedSnapshot>>,
     (own, swap, aim, fire): (
@@ -678,12 +684,12 @@ fn target(
     ),
     time: Res<Time<Real>>,
     mut targeted: ResMut<Targeted>,
-    (mut facts, dump_due, pinned, doors, where_standing): (
+    (mut facts, dump_due, pinned, doors, (where_standing, cycle_hint)): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
         Res<Pinned>,
         Res<crate::sim_host::PresentedDoors>,
-        Option<Res<UseWhereStanding>>,
+        (Option<Res<UseWhereStanding>>, Option<Res<CycleHint>>),
     ),
     (mut made, mut spread): (Local<sim::walk::MadeWalls>, Local<Option<f32>>),
 ) {
@@ -1041,9 +1047,27 @@ fn target(
         // plain reach is used from there, not walked to its action point
         // first (KOTOR 2's terminals, whose walk pulled the headset's
         // wearer up to them).
-        let here = where_standing.is_some()
-            && kind == sim::module::ObjectKind::Placeable
-            && Walk::near(&ps, sim::target::Spot::plain(to, choice, kind));
+        // Near enough is measured as the host measures a use: to the
+        // nearest of where it stands, its nearest use point and its drawn
+        // body's face toward the player (`uses::Target::aimed_with_rules`),
+        // a terminal's origin often standing in the wall behind it.
+        let here = where_standing.is_some() && kind == sim::module::ObjectKind::Placeable && {
+            let plain = sim::target::Spot::plain(to, choice, kind);
+            let from = ps.origin.map(|units| units * collision::UNIT);
+            let feet = sim::target::feet_at(ps.origin);
+            let near = |at: [f32; 3]| sim::math::flat_distance(feet, at) <= plain.within;
+            near(to)
+                || near(spot.at)
+                || sim::uses::body_point(level, index, to, from).is_some_and(near)
+        };
+        if where_standing.is_some() && kind == sim::module::ObjectKind::Placeable {
+            let feet = sim::target::feet_at(ps.origin);
+            info!(
+                "vr: use {choice:?} on placeable {index}: from where standing {here} (to its feet {:.2} m, its use point {:.2} m)",
+                sim::math::flat_distance(feet, to),
+                sim::math::flat_distance(feet, spot.at),
+            );
+        }
         if here || Walk::near(&ps, spot) {
             act(&mut targeted, choice);
         } else {
@@ -1124,7 +1148,10 @@ fn target(
     // A pad's buttons for choosing among more than one action, shown beside
     // the slots (the mouse wheel has no hint).
     let cycle = (choices.len() > 1)
-        .then(|| crate::pad::cycle_badges(actions.as_deref()))
+        .then(|| match cycle_hint.as_deref() {
+            Some(hint) => Some(hint.0.clone()),
+            None => crate::pad::cycle_badges(actions.as_deref()),
+        })
         .flatten();
     let actions = choices
         .iter()
