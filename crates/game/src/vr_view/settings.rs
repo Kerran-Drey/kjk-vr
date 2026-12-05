@@ -762,14 +762,14 @@ const KEYS: [Key; 117] = [
     },
     Key {
         name: "eye_msaa",
-        about: "Under Enhanced lighting: 1 keeps the headset's anti-aliasing (MSAA); 0 turns it off so see-through layers (haze, glows) blend exactly as on the window, with jagged edges.",
+        about: "Under Enhanced lighting with eye_effects 0: 1 keeps the headset's anti-aliasing (MSAA); 0 turns it off so see-through layers (haze, glows) blend exactly as on the window, with jagged edges.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.eye_msaa,
     },
     Key {
         name: "eye_effects",
-        about: "With eye_msaa 0 under Enhanced lighting: 1 gives the headset the window's ambient occlusion, contact shadows, reflections, volumetrics and traced light (costly at the headset's size); 0 leaves them out.",
+        about: "Under Enhanced lighting: 1 gives the headset the window's ambient occlusion, contact shadows, reflections, volumetrics and traced light in place of its anti-aliasing (MSAA), as on the window (costly at the headset's size); 0 leaves them out (eye_msaa then decides the anti-aliasing).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.eye_effects,

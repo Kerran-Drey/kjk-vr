@@ -1201,7 +1201,9 @@ fn light_eyes(
             *seen = wanted;
         }
     }
-    let keep_msaa = settings.eye_msaa >= 0.5 || !linear;
+    // The window's effects on the eyes (`eye_effects`) need them
+    // single-sample, as the window's do: they take MSAA's place.
+    let keep_msaa = (settings.eye_msaa >= 0.5 && settings.eye_effects < 0.5) || !linear;
     let visual = crate::visual_settings::active(visual.as_deref());
     // What the eyes are lit for, and with what, as either changes.
     let states: Vec<EyeLit> = eyes
@@ -1310,9 +1312,29 @@ fn mirror_eye_effects(
     eyes: Query<(Entity, Option<&Msaa>, WindowEffects), (With<vr::XrCamera>, Without<PanelEye>)>,
     settings: Res<VrSettings>,
     mut commands: Commands,
-    mut logged: Local<Option<bool>>,
+    mut logged: Local<Option<String>>,
 ) {
     let wanted = window.iter().next();
+    // What the window has and what the eyes are given, as either changes.
+    let report = format!(
+        "window: occlusion {}, coverage {:?}, prepasses {:?}, passes (reflections, volumetrics, traced direct, traced GI) {:?}; eyes (msaa, occlusion, prepasses, passes): {:?}",
+        wanted.is_some_and(|w| w.0.is_some()),
+        wanted.and_then(|w| w.1.copied()),
+        wanted.map(|w| w.2),
+        wanted.map(|w| w.3),
+        eyes.iter()
+            .map(|(_, msaa, (ao, _, prepasses, passes))| (
+                msaa.copied(),
+                ao.is_some(),
+                prepasses,
+                passes
+            ))
+            .collect::<Vec<_>>(),
+    );
+    if logged.as_ref() != Some(&report) {
+        info!("vr: effects: {report}");
+        *logged = Some(report);
+    }
     for (eye, msaa, (ao, coverage, prepasses, passes)) in &eyes {
         let single = msaa.is_some_and(|msaa| *msaa == Msaa::Off);
         let on = single && settings.eye_effects >= 0.5;
@@ -1327,12 +1349,6 @@ fn mirror_eye_effects(
                 (false, false, false, false),
             ),
         };
-        if *logged != Some(on) {
-            info!(
-                "vr: the eyes take the window's effects (occlusion, prepasses, reflections, volumetrics, traced light): {on}"
-            );
-            *logged = Some(on);
-        }
         let mut eye = commands.entity(eye);
         match (w_ao, ao) {
             (Some(want), Some(have)) if want.quality_level == have.quality_level => {}
@@ -1982,8 +1998,15 @@ fn feed_panel(
     } else if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if wheeling {
-        // The minimap cut out and put back `map_scale` times as large.
-        let holes: Vec<Rect> = quick.into_iter().chain(map).collect();
+        // The minimap cut out and put back `map_scale` times as large. The
+        // lit status icons (the journal's, an item's) and the area label
+        // stay where they are, whole, whatever is cut round them.
+        let whole: Vec<Rect> = label.into_iter().chain(status).collect();
+        let holes: Vec<Rect> = quick
+            .into_iter()
+            .chain(map)
+            .flat_map(|hole| without_all(hole, &whole))
+            .collect();
         let kept = without_all(Rect::new(0.0, 0.0, 1.0, 1.0), &holes);
         let mut pieces: Vec<vr::Piece> = images
             .iter()
