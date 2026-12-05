@@ -1546,6 +1546,31 @@ fn column_piece(
     }
 }
 
+/// `grown` (a margin round `tight`) cut back on each side so that it stops
+/// at whatever of `beside` stands outside `tight` there: wholly to its
+/// left, right, above or below. What overlaps `tight` itself (a backing
+/// under the icons) is left be.
+fn room_short_of(tight: Rect, grown: Rect, beside: &[Rect]) -> Rect {
+    let mut room = grown;
+    for other in beside {
+        if !other.intersect(tight).is_empty() {
+            continue;
+        }
+        let across = other.min.y < tight.max.y && other.max.y > tight.min.y;
+        let along = other.min.x < tight.max.x && other.max.x > tight.min.x;
+        if across && other.max.x <= tight.min.x {
+            room.min.x = room.min.x.max(other.max.x);
+        } else if across && other.min.x >= tight.max.x {
+            room.max.x = room.max.x.min(other.min.x);
+        } else if along && other.max.y <= tight.min.y {
+            room.min.y = room.min.y.max(other.max.y);
+        } else if along && other.min.y >= tight.max.y {
+            room.max.y = room.max.y.min(other.min.y);
+        }
+    }
+    room
+}
+
 /// `rects` with each two that meet made one (the box round both), so
 /// what is kept whole is drawn once and in one place.
 fn merged(rects: impl IntoIterator<Item = Rect>) -> Vec<Rect> {
@@ -2065,10 +2090,26 @@ fn feed_panel(
         status,
     ] = parts;
     // The status icons kept whole with room round them (an icon's art
-    // may stand a little past its control).
-    let status = status.map(|part| {
+    // may stand a little past its control), but the room stopping short of
+    // what stands beside them (else a sliver of it shows with the icons
+    // wherever it is meant to hide).
+    let status_room = status.map(|part| {
         part.inflate(STATUS_MARGIN)
             .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+    });
+    let neighbours = match (status_room, window) {
+        (Some(room), Some(window)) => ui_state
+            .as_deref_mut()
+            .map(|ui| ui.hud_neighbours(window, [room.min.x, room.min.y, room.max.x, room.max.y]))
+            .unwrap_or_else(Vec::new),
+        _ => Vec::new(),
+    };
+    let status = status.zip(status_room).map(|(tight, grown)| {
+        let beside: Vec<Rect> = neighbours
+            .iter()
+            .map(|(_, [l, t, r, b])| Rect::new(*l, *t, *r, *b))
+            .collect();
+        room_short_of(tight, grown, &beside)
     });
     if *status_seen != status {
         *status_seen = status;
@@ -2076,7 +2117,10 @@ fn feed_panel(
             .as_deref()
             .and_then(|ui| ui.vm.hud.as_ref())
             .map(|hud| hud.lit.clone());
-        info!("vr: status icons lit {lit:?}, kept whole at {status:?} (share of the view)");
+        let beside: Vec<&str> = neighbours.iter().map(|(tag, _)| tag.as_str()).collect();
+        info!(
+            "vr: status icons lit {lit:?}, kept whole at {status:?} (share of the view), beside {beside:?}"
+        );
     }
     // The lit stealth and solo toggles, on the forearm past the bars.
     let toggles: Vec<Rect> = [stealth, solo].into_iter().flatten().collect();
@@ -2199,10 +2243,10 @@ fn feed_panel(
     panel.shown = !composite.held || flat.is_some();
     // A computer's screen stands before the player as a console, smaller
     // and leaning back (`terminal_*`), while the view stays its eyes'; its
-    // camera feed shows in the same place.
+    // camera feed shows in the same place, and so does a pazaak table.
     let computer = ui_state
         .as_deref()
-        .is_some_and(|ui| ui.vm.computer.is_some() || ui.vm.camera_feed);
+        .is_some_and(|ui| ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some());
     let console = computer.then(|| vr::Console {
         distance: settings.terminal_distance,
         width: settings.terminal_width,
@@ -2404,7 +2448,9 @@ fn anchor_to_camera(
         });
     anchor.held = open.is_some_and(|open| open.0)
         || locked
-        || ui.is_some_and(|ui| ui.vm.computer.is_some() || ui.vm.camera_feed);
+        || ui.is_some_and(|ui| {
+            ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some()
+        });
     anchor.rotation = camera.rotation;
     // A minigame's camera (a swoop's rig) is no character's eyes: the play
     // space rides and turns with it, as with a cutscene's.
@@ -2547,6 +2593,19 @@ fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>)
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn the_room_round_the_icons_stops_short_of_their_neighbours() {
+        let tight = Rect::new(0.5, 0.1, 0.55, 0.2);
+        let grown = tight.inflate(0.01);
+        // A bar just left of the icons, a backing under them.
+        let bar = Rect::new(0.48, 0.1, 0.495, 0.2);
+        let backing = Rect::new(0.45, 0.05, 0.6, 0.25);
+        let room = room_short_of(tight, grown, &[bar, backing]);
+        assert_eq!(room.min.x, 0.495);
+        assert_eq!(room.max.x, grown.max.x);
+        assert_eq!((room.min.y, room.max.y), (grown.min.y, grown.max.y));
+    }
 
     #[test]
     fn kept_parts_that_meet_are_kept_as_one() {

@@ -526,6 +526,63 @@ impl Ui {
         ])
     }
 
+    /// The HUD's controls that reach into `rect` (shares of a window of
+    /// `window` pixels: left, top, right, bottom), but for the lit status
+    /// icons, each by tag and extent in shares: for the VR fork's panel,
+    /// which keeps the icons whole with room round them, but not a sliver
+    /// of what stands beside them.
+    pub fn hud_neighbours(
+        &mut self,
+        window: (f32, f32),
+        rect: [f32; 4],
+    ) -> Vec<(String, [f32; 4])> {
+        let lit: Vec<&'static str> = self
+            .vm
+            .hud
+            .as_ref()
+            .map_or(Vec::new(), |hud| hud.lit.clone());
+        let Some((gui, ..)) = hud_gui(self, window) else {
+            return Vec::new();
+        };
+        let (width, height) = gui.frame();
+        let (scale, [x, y]) = fit(window, (width as f32, height as f32));
+        let mut out = Vec::new();
+        fn walk(
+            controls: &[fmt_odyssey::gui::Control],
+            out: &mut Vec<(String, [f32; 4])>,
+            place: &dyn Fn(&fmt_odyssey::gui::Control) -> [f32; 4],
+            keep: &dyn Fn(&str, [f32; 4]) -> bool,
+        ) {
+            for control in controls {
+                let at = place(control);
+                if keep(&control.tag, at) {
+                    out.push((control.tag.clone(), at));
+                }
+                walk(&control.children, out, place, keep);
+            }
+        }
+        let place = |control: &fmt_odyssey::gui::Control| {
+            let e = control.extent;
+            [
+                (x + e.left as f32 * scale) / window.0.max(1.0),
+                (y + e.top as f32 * scale) / window.1.max(1.0),
+                (x + (e.left + e.width) as f32 * scale) / window.0.max(1.0),
+                (y + (e.top + e.height) as f32 * scale) / window.1.max(1.0),
+            ]
+        };
+        let keep = |tag: &str, [l, t, r, b]: [f32; 4]| {
+            r > l
+                && b > t
+                && !lit.contains(&tag)
+                && l < rect[2]
+                && r > rect[0]
+                && t < rect[3]
+                && b > rect[1]
+        };
+        walk(&gui.controls, &mut out, &place, &keep);
+        out
+    }
+
     /// `draw` with KOTOR 2's sizes of text and borders, in the display's
     /// physical pixels (`ui::draw::Sizing::at`), for a layer drawn `scale`
     /// window pixels to each of its own pixels in a window of `window`

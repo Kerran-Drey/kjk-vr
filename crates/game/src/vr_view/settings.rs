@@ -617,7 +617,7 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "terminal_width",
-        about: "How wide (metres) a computer's screen (slicing, a terminal) stands before you as a console; it stays where it came up until it closes.",
+        about: "How wide (metres) a console stands before you: a computer's screen (slicing, a terminal), its camera feeds, a pazaak table; it stays where it came up until it closes.",
         default: 0.6,
         range: (0.1, 3.0),
         field: |s| &mut s.terminal_width,
@@ -1115,8 +1115,11 @@ const KEYS: [Key; 118] = [
 ];
 
 /// Keys of older builds, skipped without a word: `melee_turn` (its 180
-/// degrees now fixed), `terminal_scale` (now `terminal_width`).
-const RETIRED: [&str; 5] = [
+/// degrees now fixed), `terminal_scale` (now `terminal_width`),
+/// `wrist_steady` and `wrist_parallel` (tried and dropped).
+const RETIRED: [&str; 7] = [
+    "wrist_steady",
+    "wrist_parallel",
     "melee_turn",
     "terminal_scale",
     "left_fist",
@@ -1126,53 +1129,57 @@ const RETIRED: [&str; 5] = [
 
 /// The file's first line: a file without it is from before the chapters,
 /// and is laid out again (its values kept, the old one kept beside it).
-const LAYOUT: &str = "# kjk VR settings (layout 2).";
+const LAYOUT: &str = "# kjk VR settings (layout 3).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 14] = [
+const CHAPTERS: [(&str, &[&str]); 19] = [
     (
-        "View and turning",
+        "Comfort and view",
         &[
             "eye_height",
             "eye_offset",
             "world_scale",
             "smooth_turn",
             "snap_degrees",
+        ],
+    ),
+    (
+        "Scenes and minigames",
+        &[
             "flat_scenes",
             "swoop_view",
             "swoop_steer",
             "swoop_hud_spread",
-            "own_idle",
-        ],
-    ),
-    ("Menu panel", &["panel_distance", "panel_width"]),
-    (
-        "Computer screens (slicing, terminals)",
-        &[
-            "terminal_width",
-            "terminal_distance",
-            "terminal_down",
-            "terminal_angle",
         ],
     ),
     (
-        "HUD on the panel",
+        "Headset graphics (Enhanced lighting)",
+        &["eye_effects", "eye_msaa"],
+    ),
+    (
+        "Menu panel and HUD",
         &[
+            "panel_distance",
+            "panel_width",
             "hud_scale",
             "hud_edge",
             "hud_shift",
             "bark_height",
-            "crosshair",
-            "crosshair_distance",
-            "crosshair_size",
-            "enemy_bars",
-            "eye_msaa",
-            "eye_effects",
             "portraits_shown",
             "portraits_scale",
             "bar_shown",
             "map_scale",
+            "enemy_bars",
+        ],
+    ),
+    (
+        "Aiming",
+        &[
+            "crosshair",
+            "crosshair_distance",
+            "crosshair_size",
+            "aim_laser",
         ],
     ),
     (
@@ -1181,11 +1188,20 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "wrist_hud",
             "wrist_back",
             "wrist_up",
-            "wrist_hidden",
             "wrist_tilt",
+            "wrist_hidden",
             "vitals_roll",
             "vitals_turn",
             "vitals_length",
+        ],
+    ),
+    (
+        "Consoles (terminals, slicing, camera feeds, pazaak)",
+        &[
+            "terminal_width",
+            "terminal_distance",
+            "terminal_down",
+            "terminal_angle",
         ],
     ),
     (
@@ -1200,11 +1216,20 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         ],
     ),
     (
-        "Body and arms",
+        "Body",
         &[
             "full_body",
+            "own_idle",
             "body_scale",
             "shoulder_width",
+            "body_back",
+            "body_follow",
+            "torso_twist",
+        ],
+    ),
+    (
+        "Arms",
+        &[
             "arm_scale",
             "arm_stretch",
             "arm_length",
@@ -1212,26 +1237,29 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "elbow_out",
             "elbow_follow",
             "forearm_twist",
-            "body_back",
-            "body_follow",
-            "torso_twist",
         ],
     ),
     (
-        "Hands and two-handed grip",
+        "Hands",
         &[
             "own_hand",
+            "hand_scale",
             "hand_back",
             "hand_up",
             "hand_roll",
-            "hand_scale",
+            "hands_collide",
+        ],
+    ),
+    (
+        "Two-handed grip and hilts",
+        &[
             "two_hands",
             "two_hand_pivot",
             "hilt_slide",
-            "left_grip_turn",
             "hilt_turn",
-            "staff_single_slide",
             "melee_hilt_turn",
+            "left_grip_turn",
+            "staff_single_slide",
             "staff_grip_in",
             "staff_left_roll",
             "staff_left_tilt",
@@ -1240,14 +1268,11 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         ],
     ),
     (
-        "Weapons in hand",
+        "Guns and grenades",
         &[
-            "saber_angle",
             "gun_pitch",
             "gun_down",
             "gun_out",
-            "aim_laser",
-            "saber_throw_speed",
             "grenade_full_speed",
             "grenade_most",
             "grenade_out",
@@ -1259,16 +1284,22 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
         &[
             "one_to_one",
             "swing_speed",
+            "saber_angle",
+            "saber_throw_speed",
             "blade_cut_speed",
             "blade_stroke_gap",
-            "blade_marks",
             "hit_rumble",
+            "blade_marks",
+        ],
+    ),
+    (
+        "Your own two blades",
+        &[
             "blades_collide",
             "blades_collide_speed",
-            "own_blade_sparks",
             "blades_part_speed",
+            "own_blade_sparks",
             "own_blade_clang",
-            "hands_collide",
         ],
     ),
     (
@@ -1620,12 +1651,25 @@ mod tests {
         let older = "panel_distance = 1.7\nmelee_turn = 90\ngesture_up = shock!\n";
         let again = laid_out(&read(older).0, &read_gestures(older));
         assert!(again.starts_with(LAYOUT));
-        assert!(again.contains("\n[Menu panel]\n"), "{again}");
+        assert!(again.contains("\n[Menu panel and HUD]\n"), "{again}");
         assert_eq!(read(&again).0.panel_distance, 1.7);
         assert_eq!(read_gestures(&again).ways[4], "shock!");
         assert!(!again.contains("melee_turn"));
         assert!(read(&again).1.is_empty());
         assert!(missing(&again).is_empty());
+    }
+
+    #[test]
+    fn a_layout_2_file_is_laid_out_again_in_the_new_chapters() {
+        let older = "# kjk VR settings (layout 2).\n[View and turning]\nown_idle = 1\nenemy_bars = 0.5\nwrist_parallel = 0\nwrist_steady = 1\n";
+        assert!(!older.starts_with(LAYOUT));
+        let (settings, unread) = read(older);
+        assert!(unread.is_empty(), "{unread:?}");
+        let again = laid_out(&settings, &read_gestures(older));
+        assert_eq!(read(&again).0.own_idle, 1.0);
+        assert_eq!(read(&again).0.enemy_bars, 0.5);
+        let body = again.find("\n[Body]\n").unwrap();
+        assert!(again.find("own_idle =").unwrap() > body);
     }
 
     #[test]
