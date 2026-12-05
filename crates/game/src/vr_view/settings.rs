@@ -33,6 +33,7 @@ pub struct VrSettings {
     pub talk_scale: f32,
     pub talk_right: f32,
     pub talk_down: f32,
+    pub talk_turn: f32,
     pub talk_alpha: f32,
     pub talk_column: f32,
     pub bark_height: f32,
@@ -47,7 +48,7 @@ pub struct VrSettings {
     pub wrist_back: f32,
     pub wrist_up: f32,
     pub wrist_tilt: f32,
-    pub wrist_steady: f32,
+    pub wrist_parallel: f32,
     pub crosshair: f32,
     pub wrist_hidden: f32,
     pub crosshair_distance: f32,
@@ -156,6 +157,7 @@ impl Default for VrSettings {
             talk_scale: 0.0,
             talk_right: 0.0,
             talk_down: 0.0,
+            talk_turn: 0.0,
             talk_alpha: 0.0,
             talk_column: 0.0,
             bark_height: 0.0,
@@ -170,7 +172,7 @@ impl Default for VrSettings {
             wrist_back: 0.0,
             wrist_up: 0.0,
             wrist_tilt: 0.0,
-            wrist_steady: 0.0,
+            wrist_parallel: 0.0,
             crosshair: 0.0,
             wrist_hidden: 0.0,
             crosshair_distance: 0.0,
@@ -285,7 +287,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 118] = [
+const KEYS: [Key; 119] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -355,6 +357,13 @@ const KEYS: [Key; 118] = [
         default: 0.05,
         range: (-1.0, 1.0),
         field: |s| &mut s.talk_down,
+    },
+    Key {
+        name: "talk_turn",
+        about: "How far the conversation box is turned about its upright middle toward you (degrees; 0 = flat on the panel; more turns its face left, toward you while it stands right of the middle; less turns it right).",
+        default: 0.0,
+        range: (-80.0, 80.0),
+        field: |s| &mut s.talk_turn,
     },
     Key {
         name: "talk_alpha",
@@ -427,11 +436,11 @@ const KEYS: [Key; 118] = [
         field: |s| &mut s.wrist_tilt,
     },
     Key {
-        name: "wrist_steady",
-        about: "1: the forearm HUD keeps its place by the left controller however you turn or roll it, as if you held it level and pointing ahead (it moves only as the controller moves); 0: it turns and rolls with the controller like a watch. Its size is vitals_length.",
+        name: "wrist_parallel",
+        about: "1: the forearm HUD lies along your forearm: bending your hand at the wrist (in, out, up, down) leaves it be, rolling your forearm turns it; 0: it moves with every turn of the controller, as before. Its size is vitals_length; if it sits at an odd angle, retune wrist_tilt.",
         default: 1.0,
         range: (0.0, 1.0),
-        field: |s| &mut s.wrist_steady,
+        field: |s| &mut s.wrist_parallel,
     },
     Key {
         name: "wrist_hidden",
@@ -1183,7 +1192,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "wrist_up",
             "wrist_hidden",
             "wrist_tilt",
-            "wrist_steady",
+            "wrist_parallel",
             "vitals_roll",
             "vitals_turn",
             "vitals_length",
@@ -1196,6 +1205,7 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "talk_scale",
             "talk_right",
             "talk_down",
+            "talk_turn",
             "talk_alpha",
         ],
     ),

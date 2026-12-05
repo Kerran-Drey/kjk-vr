@@ -354,6 +354,35 @@ impl Ui {
         ])
     }
 
+    /// Where the status summaries (an experience gain's, a journal entry's
+    /// notice) stand in a window of `window` pixels while any shows, as
+    /// shares of the window (left, top, right, bottom): the extent of what
+    /// `summary_layer` draws, for the VR fork's panel, which keeps it whole.
+    pub fn summary_rect(&mut self, window: (f32, f32)) -> Option<[f32; 4]> {
+        let ok = self.summary_ok;
+        let drawn = summary_layer(self, window);
+        self.summary_ok = ok;
+        let drawn = drawn?;
+        let (scale, [x, y]) = drawn.placed(window);
+        let shown = drawn.quads.iter().filter(|quad| quad.color[3] > 0.0);
+        let [mut left, mut top, mut right, mut bottom] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for quad in shown {
+            let [l, t, w, h] = quad.rect;
+            left = left.min(l);
+            top = top.min(t);
+            right = right.max(l + w);
+            bottom = bottom.max(t + h);
+        }
+        (left < right && top < bottom).then(|| {
+            [
+                (x + left * scale) / window.0.max(1.0),
+                (y + top * scale) / window.1.max(1.0),
+                (x + right * scale) / window.0.max(1.0),
+                (y + bottom * scale) / window.1.max(1.0),
+            ]
+        })
+    }
+
     /// Where the area transition panel stands in a window of `window`
     /// pixels while it shows (`transition_layer`), as shares of the window
     /// (left, top, right, bottom): for the VR fork's panel, which keeps it

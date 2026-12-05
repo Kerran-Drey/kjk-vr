@@ -880,6 +880,8 @@ struct Theatre {
     /// The eyes' clear colour while they see the world, kept while they
     /// clear to black.
     kept: Option<ClearColorConfig>,
+    /// The world hidden while an area loads (logged as it changes).
+    dark: bool,
 }
 
 /// Our camera drawing the theatre's view into its image.
@@ -901,9 +903,11 @@ fn theatre(
         Option<Res<crate::play_view::CameraTaken>>,
         Option<Res<crate::movie_view::Showing>>,
     ),
-    (presented, own): (
+    (presented, own, loading, hold): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
+        Option<Res<crate::sim_host::Loading>>,
+        Option<Res<crate::lifecycle_view::SceneHold>>,
     ),
     movies: Query<
         (&Projection, &Transform, &RenderLayers),
@@ -944,11 +948,15 @@ fn theatre(
 ) {
     let movie = showing.is_some_and(|showing| showing.0);
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
+    // A terminal's camera feed (`CameraTaken::1`): the window's view on the
+    // console, the world round it as it is.
+    let feed = !movie && taken.as_deref().is_some_and(|taken| taken.1);
     let scene = (settings.flat_scenes >= 0.5
         && anchor.present
         && !anchor.first_person
-        && taken.is_some_and(|taken| taken.0))
-        || (minigame && settings.swoop_view < 0.5);
+        && taken.as_deref().is_some_and(|taken| taken.0))
+        || (minigame && settings.swoop_view < 0.5)
+        || feed;
     let source = if movie {
         movies
             .iter()
@@ -967,12 +975,22 @@ fn theatre(
     };
     let on = source.is_some();
     if theatre.on != on {
-        info!("vr: flat on the panel: {on} (a movie: {movie})");
+        info!("vr: flat on the panel: {on} (a movie: {movie}, a camera feed: {feed})");
         theatre.on = on;
     }
+    // Until an area is loaded and its pipelines are ready (the window's
+    // scene camera held, `lifecycle_view::hold_scene`), black round the
+    // panel as round a flat view.
+    let dark = loading.as_deref().is_some_and(|loading| loading.active)
+        || hold.as_deref().is_some_and(|hold| hold.0);
+    if theatre.dark != dark {
+        info!("vr: the world hidden while it loads: {dark}");
+        theatre.dark = dark;
+    }
+    let hidden = (on && !feed) || dark;
     // The eyes see the world, or only the panel (nothing while the panel
     // eyes draw all of it: `PanelOver`).
-    let wanted = match (on, over.0) {
+    let wanted = match (hidden, over.0) {
         (true, false) => RenderLayers::from_layers(&[vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER]),
         (true, true) => RenderLayers::layer(31),
         (false, over) => eye_layers(over),
@@ -982,7 +1000,7 @@ fn theatre(
             *layers = wanted.clone();
         }
         // Black round the panel, whatever the scene's sky or fog.
-        if on {
+        if hidden {
             if !matches!(camera.clear_color, ClearColorConfig::Custom(color) if color == Color::BLACK)
             {
                 theatre.kept.get_or_insert(camera.clear_color);
@@ -992,7 +1010,7 @@ fn theatre(
             camera.clear_color = kept;
         }
     }
-    if !on {
+    if !hidden {
         theatre.kept = None;
     }
     let size = windows
@@ -1528,6 +1546,22 @@ fn column_piece(
     }
 }
 
+/// `rects` with each two that meet made one (the box round both), so
+/// what is kept whole is drawn once and in one place.
+fn merged(rects: impl IntoIterator<Item = Rect>) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    for mut rect in rects {
+        while let Some(i) = out
+            .iter()
+            .position(|other| !other.intersect(rect).is_empty())
+        {
+            rect = rect.union(out.swap_remove(i));
+        }
+        out.push(rect);
+    }
+    out
+}
+
 /// `whole` without each of `holes`.
 fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
     holes.iter().fold(vec![whole], |parts, hole| {
@@ -1738,10 +1772,13 @@ const TALK_MARGIN: f32 = 12.0;
 /// In a conversation, of each image only its two bars (the line, the
 /// replies: `ui::screens::dialog::Placed::bars`) cut down to the text's
 /// width and stacked as one box, the line over the replies, off to the
-/// right of sight, half see-through: no bars framing the world.
+/// right of sight, half see-through: no bars framing the world. A bar
+/// with no words (`worded`: the line's, the replies') is left out, so an
+/// empty box shows nothing.
 fn talk_pieces(
     images: &[Handle<Image>],
     placed: &ui::screens::dialog::Placed,
+    worded: [bool; 2],
     settings: &VrSettings,
 ) -> Vec<vr::Piece> {
     let extent = placed.gui.extent;
@@ -1761,16 +1798,18 @@ fn talk_pieces(
     let boxes: Vec<Rect> = placed
         .bars
         .iter()
-        .filter(|[_, _, _, height]| *height > 1.0)
+        .zip(worded)
+        .filter(|([_, _, _, height], worded)| *height > 1.0 && *worded)
+        .map(|(bar, _)| bar)
         .map(|[_, top, _, height]| Rect::new(left, top / tall, right, (top + height) / tall))
         .collect();
     stacked(images, &boxes, settings)
 }
 
-/// `boxes` (parts of each image) stacked one over the next, drawn
-/// `talk_scale` times as large, right-aligned at `talk_right` and centred
-/// `talk_down` below the panel's middle, faded to `talk_alpha`
-/// (`settings`).
+/// `boxes` (parts of each image, all as wide) stacked one over the next,
+/// drawn `talk_scale` times as large, right-aligned at `talk_right` and
+/// centred `talk_down` below the panel's middle, faded to `talk_alpha`,
+/// turned `talk_turn` about their shared upright middle (`settings`).
 fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> Vec<vr::Piece> {
     let (scale, right, alpha) = (
         settings.talk_scale,
@@ -1800,6 +1839,7 @@ fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> V
                 mount: vr::Mount::Panel,
                 opaque: false,
                 tested: false,
+                yaw: -settings.talk_turn.to_radians(),
             })
         })
         .collect()
@@ -1972,6 +2012,15 @@ fn feed_panel(
                 .inflate(BUBBLE_MARGIN)
                 .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
         });
+    // The status summaries' (an experience gain's notice by the minimap),
+    // kept whole so too: else the minimap's and the columns' cuts slice it.
+    let summary = window
+        .and_then(|window| ui_state.as_deref_mut()?.summary_rect(window))
+        .map(|[left, top, right, bottom]| {
+            Rect::new(left, top, right, bottom)
+                .inflate(BUBBLE_MARGIN)
+                .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+        });
     let aspect = size.x as f32 / size.y.max(1) as f32;
     // Where the HUD draws its minimap, action bar, portraits, quick menu
     // and the own bars (none on a menu's screen or with `wrist_hud` off).
@@ -2038,7 +2087,7 @@ fn feed_panel(
         // The minimap cut out and put back `map_scale` times as large. The
         // lit status icons (the journal's, an item's) and the area label
         // stay where they are, whole, whatever is cut round them.
-        let whole: Vec<Rect> = label.into_iter().chain(status).collect();
+        let whole = merged(label.into_iter().chain(status).chain(summary));
         let holes: Vec<Rect> = quick
             .into_iter()
             .chain(map)
@@ -2059,7 +2108,14 @@ fn feed_panel(
         }
         pieces
     } else if let Some(placed) = &talk {
-        talk_pieces(&images, placed, &settings)
+        // The line's bar worded while it says something; the replies'
+        // while there are replies (or the Leave row) to show.
+        let said = ui_state
+            .as_deref()
+            .and_then(|ui| ui.vm.dialog.as_ref())
+            .is_some_and(|dialog| dialog.said.iter().any(|b| !b.is_ascii_whitespace()));
+        let answered = !placed.rows.is_empty() || placed.leave.is_some();
+        talk_pieces(&images, placed, [said, answered], &settings)
     } else {
         // The crosshair along the right hand; the quick menu's buttons
         // nowhere (the menu button opens them all); the portraits, the
@@ -2078,7 +2134,7 @@ fn feed_panel(
         // Kept whole, each in the column it stands in: the area
         // transition panel (across the middle column's edges), the status
         // icons (over the minimap's corner, which hangs elsewhere).
-        let kept: Vec<Rect> = label.into_iter().chain(status).collect();
+        let kept = merged(label.into_iter().chain(status).chain(summary));
         let mut pieces = hud_pieces(&images, &settings, (bubble, &kept), &holes);
         // The kept parts drawn last (over the minimap, the bar and the
         // portraits, which stand by them).
@@ -2112,10 +2168,18 @@ fn feed_panel(
         pieces
     };
     panel.mounts = mounts(&settings);
-    // The forearm's places kept still as the controller turns
-    // (`wrist_steady`); never the crosshair, which goes where it points.
-    let steady = settings.wrist_steady >= 0.5;
-    panel.steady = [steady, steady, steady, false];
+    // The forearm's places along the forearm, not the bent hand
+    // (`wrist_parallel`); never the crosshair, which goes where it points.
+    let parallel = settings.wrist_parallel >= 0.5;
+    panel.parallel = [parallel, parallel, parallel, false];
+    panel.arm = vr::ArmGuess {
+        length: if settings.arm_length > 0.0 {
+            settings.arm_length
+        } else {
+            vr::ArmGuess::default().length
+        },
+        elbow_out: settings.elbow_out,
+    };
     // Both hands on a gun: the crosshair along its barrel, the way both
     // hands point it, not the right controller's.
     if two_handed.0
@@ -2128,10 +2192,11 @@ fn feed_panel(
     panel.focus = menu || flat.is_some();
     panel.shown = !composite.held || flat.is_some();
     // A computer's screen stands before the player as a console, smaller
-    // and leaning back (`terminal_*`), while the view stays its eyes'.
+    // and leaning back (`terminal_*`), while the view stays its eyes'; its
+    // camera feed shows in the same place.
     let computer = ui_state
         .as_deref()
-        .is_some_and(|ui| ui.vm.computer.is_some());
+        .is_some_and(|ui| ui.vm.computer.is_some() || ui.vm.camera_feed);
     let console = computer.then(|| vr::Console {
         distance: settings.terminal_distance,
         width: settings.terminal_width,
@@ -2312,6 +2377,12 @@ fn anchor_to_camera(
         return;
     };
     anchor.present = true;
+    // A terminal's camera feed films from the area's camera: the play
+    // space stays where the player stood (the feed shows on the console).
+    if ui.as_deref().is_some_and(|ui| ui.vm.camera_feed) {
+        anchor.held = true;
+        return;
+    }
     // A lock turns the character to its foe whatever the head does.
     let who = held.as_deref().and_then(|held| held.who);
     let locked = presented
@@ -2470,6 +2541,17 @@ fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>)
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn kept_parts_that_meet_are_kept_as_one() {
+        let icon = Rect::new(0.7, 0.1, 0.75, 0.16);
+        let notice = Rect::new(0.74, 0.12, 0.95, 0.15);
+        let label = Rect::new(0.3, 0.4, 0.6, 0.45);
+        let kept = merged([icon, notice, label]);
+        assert_eq!(kept.len(), 2);
+        assert!(kept.contains(&Rect::new(0.7, 0.1, 0.95, 0.16)));
+        assert!(kept.contains(&label));
+    }
 
     #[test]
     fn the_eye_height_asked_for_holds_and_crouches_in_proportion() {

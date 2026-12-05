@@ -239,9 +239,11 @@ pub struct Aim(pub Option<sim::target::Look>);
 
 /// Whether a conversation, a fixed camera or another player's view has the
 /// camera this frame. The player's own camera modes, a side camera
-/// included, leave it false.
+/// included, leave it false. The second: the VR fork's, a computer's
+/// conversation on a camera feed this frame (`terminal::talk_feeds`),
+/// which its eyes show on the console.
 #[derive(Resource, Default)]
-pub struct CameraTaken(pub bool);
+pub struct CameraTaken(pub bool, pub bool);
 
 /// The set the view's drawing runs in, for what reads `Aim` after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -1856,6 +1858,7 @@ fn draw(
     aim.0 = None;
     near.0 = None;
     taken.0 = false;
+    taken.1 = false;
     view.following = false;
     taken_shot.shot = None;
     taken_shot.me = view.me;
@@ -2284,8 +2287,16 @@ fn draw(
     });
     // Where computers keep the eyes (the VR fork's), a computer's
     // conversation films nothing: the player looks on through its eyes.
-    let computer_kept = eyes_kept.is_some()
+    // A computer's line on its camera feed (`terminal::talk_feeds`) is
+    // filmed all the same: the VR fork shows it on the console
+    // (`CameraTaken::1`).
+    let computer_talk = eyes_kept.is_some()
         && talk_shown(view, seat.0).is_some_and(|talk| crate::dialogue_view::computer(&swap, talk));
+    let feed = computer_talk
+        && talk_shown(view, seat.0)
+            .is_some_and(|talk| crate::terminal::talk_feeds(&view.level, talk));
+    taken.1 = feed;
+    let computer_kept = computer_talk && !feed;
     // The VR fork's: a conversation logged as it starts (whether it is a
     // computer's, whether the eyes keep the view) and where the player
     // stands while it lasts, as it moves (a terminal's pull in KOTOR 2).

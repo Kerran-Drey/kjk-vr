@@ -38,7 +38,9 @@ pub use controls::{
     VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;
-pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
+pub use panel::{
+    ArmGuess, Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer,
+};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin. The reference space is `LOCAL`:

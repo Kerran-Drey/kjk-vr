@@ -184,8 +184,13 @@ fn on_feed(
     let Some(talk) = shown(snapshot, seat, followed) else {
         return false;
     };
-    let dlg = swap
-        .level
+    talk_feeds(&swap.level, talk)
+}
+
+/// Whether `talk` is a computer's conversation on a camera feed (`feeds`)
+/// in `level`: for the VR fork's eyes, which film the feed for the console.
+pub(crate) fn talk_feeds(level: &sim::Level, talk: &sim::script::dialogue::Conversation) -> bool {
+    let dlg = level
         .scripts()
         .and_then(|library| library.dialogue(&talk.dialog));
     dlg.is_some_and(|dlg| {
