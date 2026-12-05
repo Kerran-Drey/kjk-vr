@@ -48,7 +48,6 @@ pub struct VrSettings {
     pub wrist_back: f32,
     pub wrist_up: f32,
     pub wrist_tilt: f32,
-    pub wrist_parallel: f32,
     pub crosshair: f32,
     pub wrist_hidden: f32,
     pub crosshair_distance: f32,
@@ -172,7 +171,6 @@ impl Default for VrSettings {
             wrist_back: 0.0,
             wrist_up: 0.0,
             wrist_tilt: 0.0,
-            wrist_parallel: 0.0,
             crosshair: 0.0,
             wrist_hidden: 0.0,
             crosshair_distance: 0.0,
@@ -287,7 +285,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 119] = [
+const KEYS: [Key; 118] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -434,13 +432,6 @@ const KEYS: [Key; 119] = [
         default: 10.0,
         range: (-90.0, 180.0),
         field: |s| &mut s.wrist_tilt,
-    },
-    Key {
-        name: "wrist_parallel",
-        about: "1: the forearm HUD lies along your forearm: bending your hand at the wrist (in, out, up, down) leaves it be, rolling your forearm turns it; 0: it moves with every turn of the controller, as before. Its size is vitals_length; if it sits at an odd angle, retune wrist_tilt.",
-        default: 1.0,
-        range: (0.0, 1.0),
-        field: |s| &mut s.wrist_parallel,
     },
     Key {
         name: "wrist_hidden",
@@ -1192,7 +1183,6 @@ const CHAPTERS: [(&str, &[&str]); 14] = [
             "wrist_up",
             "wrist_hidden",
             "wrist_tilt",
-            "wrist_parallel",
             "vitals_roll",
             "vitals_turn",
             "vitals_length",

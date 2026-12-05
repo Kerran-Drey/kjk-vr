@@ -1773,8 +1773,8 @@ const TALK_MARGIN: f32 = 12.0;
 /// replies: `ui::screens::dialog::Placed::bars`) cut down to the text's
 /// width and stacked as one box, the line over the replies, off to the
 /// right of sight, half see-through: no bars framing the world. A bar
-/// with no words (`worded`: the line's, the replies') is left out, so an
-/// empty box shows nothing.
+/// with no words (`worded`: the top one's, the bottom one's) is left out,
+/// so an empty box shows nothing.
 fn talk_pieces(
     images: &[Handle<Image>],
     placed: &ui::screens::dialog::Placed,
@@ -1811,6 +1811,18 @@ fn talk_pieces(
 /// centred `talk_down` below the panel's middle, faded to `talk_alpha`,
 /// turned `talk_turn` about their shared upright middle (`settings`).
 fn stacked(images: &[Handle<Image>], boxes: &[Rect], settings: &VrSettings) -> Vec<vr::Piece> {
+    {
+        use std::sync::Mutex;
+        static TURN: Mutex<Option<f32>> = Mutex::new(None);
+        let mut seen = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *seen != Some(settings.talk_turn) {
+            info!(
+                "vr: the conversation box turned {}° toward you",
+                settings.talk_turn
+            );
+            *seen = Some(settings.talk_turn);
+        }
+    }
     let (scale, right, alpha) = (
         settings.talk_scale,
         settings.talk_right,
@@ -2108,14 +2120,20 @@ fn feed_panel(
         }
         pieces
     } else if let Some(placed) = &talk {
-        // The line's bar worded while it says something; the replies'
-        // while there are replies (or the Leave row) to show.
-        let said = ui_state
-            .as_deref()
-            .and_then(|ui| ui.vm.dialog.as_ref())
-            .is_some_and(|dialog| dialog.said.iter().any(|b| !b.is_ascii_whitespace()));
-        let answered = !placed.rows.is_empty() || placed.leave.is_some();
-        talk_pieces(&images, placed, [said, answered], &settings)
+        // While the line plays it stands in the bottom bar and the top one
+        // is empty; once the replies show, the line moves to the top bar
+        // and the replies (and the Leave row) fill the bottom one
+        // (`ui::screens::dialog`).
+        let dialog = ui_state.as_deref().and_then(|ui| ui.vm.dialog.as_ref());
+        let said =
+            dialog.is_some_and(|dialog| dialog.said.iter().any(|b| !b.is_ascii_whitespace()));
+        let answering = dialog.is_some_and(|dialog| !dialog.replies.is_empty());
+        talk_pieces(
+            &images,
+            placed,
+            [said && answering, said || answering],
+            &settings,
+        )
     } else {
         // The crosshair along the right hand; the quick menu's buttons
         // nowhere (the menu button opens them all); the portraits, the
@@ -2168,18 +2186,6 @@ fn feed_panel(
         pieces
     };
     panel.mounts = mounts(&settings);
-    // The forearm's places along the forearm, not the bent hand
-    // (`wrist_parallel`); never the crosshair, which goes where it points.
-    let parallel = settings.wrist_parallel >= 0.5;
-    panel.parallel = [parallel, parallel, parallel, false];
-    panel.arm = vr::ArmGuess {
-        length: if settings.arm_length > 0.0 {
-            settings.arm_length
-        } else {
-            vr::ArmGuess::default().length
-        },
-        elbow_out: settings.elbow_out,
-    };
     // Both hands on a gun: the crosshair along its barrel, the way both
     // hands point it, not the right controller's.
     if two_handed.0

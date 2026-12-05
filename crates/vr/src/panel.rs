@@ -255,34 +255,10 @@ pub struct VrPanel {
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
     pub mounts: [Transform; 4],
-    /// Which mounts lie along the forearm rather than the controller: the
-    /// hand's bend at the wrist (in, out, up, down) undone, its roll about
-    /// the forearm kept (`Mount::HUNG`'s order; the forearm guessed by
-    /// `arm`).
-    pub parallel: [bool; 4],
-    /// The player's arm, to guess where the forearm lies.
-    pub arm: ArmGuess,
     /// Set, the panel stands as a console instead (a computer's screen):
     /// how far before the head and how wide (metres), how far lower, and
     /// its angle to the floor (degrees: 90 upright, less leaning back).
     pub console: Option<Console>,
-}
-
-/// The player's arm (`VrPanel::arm`): shoulder to wrist (metres) and how far
-/// the elbow bends out against down.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ArmGuess {
-    pub length: f32,
-    pub elbow_out: f32,
-}
-
-impl Default for ArmGuess {
-    fn default() -> ArmGuess {
-        ArmGuess {
-            length: 0.58,
-            elbow_out: 0.5,
-        }
-    }
 }
 
 /// The panel placed as a console (`VrPanel::console`).
@@ -467,35 +443,13 @@ fn anchor(
     }
 }
 
-/// The mounts placed as the game asks, shown while the panel is; one along
-/// the forearm (`VrPanel::parallel`) turned with it, not with the hand.
-#[allow(clippy::type_complexity)]
+/// The mounts placed as the game asks, shown while the panel is.
 fn place_mounts(
     wanted: Res<VrPanel>,
     mut anchors: Query<(&MountAnchor, &mut Transform, &mut Visibility)>,
-    aims: Query<
-        (&Transform, Has<LeftAim>),
-        (Or<(With<LeftAim>, With<RightAim>)>, Without<MountAnchor>),
-    >,
-    eyes: Query<
-        (&XrCamera, &Transform),
-        (Without<MountAnchor>, Without<LeftAim>, Without<RightAim>),
-    >,
 ) {
-    let head = eyes.iter().min_by_key(|(eye, _)| eye.0).map(|(_, t)| *t);
     for (anchor, mut place, mut visibility) in &mut anchors {
-        let left = matches!(Mount::HUNG[anchor.0], Mount::LeftWrist | Mount::LeftOuter);
-        let aim = aims
-            .iter()
-            .find(|(_, is_left)| *is_left == left)
-            .map(|(t, _)| *t);
-        let mount = wanted.mounts[anchor.0];
-        let at = match (wanted.parallel[anchor.0], aim, head) {
-            (true, Some(aim), Some(head)) => {
-                along_forearm(mount, &aim, &head, left, wanted.arm).unwrap_or(mount)
-            }
-            _ => mount,
-        };
+        let at = wanted.mounts[anchor.0];
         if *place != at {
             *place = at;
         }
@@ -508,64 +462,6 @@ fn place_mounts(
             *visibility = shown;
         }
     }
-}
-
-/// How far below the eyes the shoulders are, how far to each side and how
-/// far back (metres); the share of the arm the upper arm is; how far
-/// behind the aim pose the wrist is (metres).
-const SHOULDER_DOWN: f32 = 0.22;
-const SHOULDER_SIDE: f32 = 0.17;
-const SHOULDER_BACK: f32 = 0.05;
-const UPPER_SHARE: f32 = 0.52;
-const WRIST_BACK: f32 = 0.06;
-
-/// Where the forearm points (elbow to wrist) with the controller at `aim`,
-/// the head at `head` (tracking space): the arm from a shoulder guessed
-/// under the head bent as a two-bone limb, its elbow down, back and out.
-fn forearm_way(aim: &Transform, head: &Transform, left: bool, arm: ArmGuess) -> Option<Vec3> {
-    let forward = (head.rotation * Vec3::NEG_Z * Vec3::new(1.0, 0.0, 1.0)).try_normalize()?;
-    let right = forward.cross(Vec3::Y);
-    let out = if left { -right } else { right };
-    let shoulder =
-        head.translation - Vec3::Y * SHOULDER_DOWN + out * SHOULDER_SIDE - forward * SHOULDER_BACK;
-    let wrist = aim.translation + aim.rotation * Vec3::Z * WRIST_BACK;
-    let (upper, lower) = (arm.length * UPPER_SHARE, arm.length * (1.0 - UPPER_SHARE));
-    let to = wrist - shoulder;
-    let reach = to.length();
-    if reach < 1e-3 || upper < 1e-3 {
-        return None;
-    }
-    let way = to / reach;
-    let d = reach.clamp((upper - lower).abs() + 1e-3, upper + lower - 1e-3);
-    let a = (upper * upper - lower * lower + d * d) / (2.0 * d);
-    let h = (upper * upper - a * a).max(0.0).sqrt();
-    let pole = -Vec3::Y + out * arm.elbow_out - forward * 0.5;
-    let bend = (pole - way * pole.dot(way))
-        .try_normalize()
-        .unwrap_or_else(|| way.any_orthonormal_vector());
-    let elbow = shoulder + way * a + bend * h;
-    (wrist - elbow).try_normalize()
-}
-
-/// `mount`'s place under the aim pose `aim` turned so it keeps to the
-/// forearm: as if the controller pointed along the forearm (`forearm_way`)
-/// but kept its roll about it, so the hand's bend at the wrist leaves it.
-fn along_forearm(
-    mount: Transform,
-    aim: &Transform,
-    head: &Transform,
-    left: bool,
-    arm: ArmGuess,
-) -> Option<Transform> {
-    let way = aim.rotation.inverse() * forearm_way(aim, head, left, arm)?;
-    Some(Transform::from_rotation(straightened(way)) * mount)
-}
-
-/// The turn taking the controller's aim (-Z) onto `way` (the forearm, in
-/// the controller's frame) by the shortest swing: its roll about the
-/// forearm left as it is.
-fn straightened(way: Vec3) -> Quat {
-    Quat::from_rotation_arc(Vec3::NEG_Z, way.normalize())
 }
 
 fn make(
@@ -941,6 +837,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_turned_pieces_quad_is_turned() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<PanelMaterial>()
+            .init_resource::<crate::VrTuning>()
+            .add_systems(Update, (anchor, make).chain());
+        app.world_mut()
+            .spawn((XrTrackingRoot, Transform::default()));
+        let piece = |yaw| Piece {
+            size: Vec2::new(0.3, 0.2),
+            yaw,
+            ..Piece::whole(Handle::default())
+        };
+        app.insert_resource(VrPanel {
+            pieces: vec![piece(0.5)],
+            aspect: 1.78,
+            shown: true,
+            ..default()
+        });
+        app.update();
+        let turned = |app: &mut App| {
+            let mut quads = app.world_mut().query_filtered::<&Transform, With<Mesh3d>>();
+            quads
+                .iter(app.world())
+                .map(|t| t.rotation.angle_between(Quat::IDENTITY))
+                .fold(0.0f32, f32::max)
+        };
+        assert!(turned(&mut app) > 0.3, "{}", turned(&mut app));
+        // Turned further in place (the same image).
+        app.world_mut().resource_mut::<VrPanel>().pieces = vec![piece(1.0)];
+        app.update();
+        assert!(turned(&mut app) > 0.8, "{}", turned(&mut app));
+    }
+
+    #[test]
     fn a_turned_piece_turns_true_under_the_panels_stretch() {
         let width = 1.6;
         let piece = Piece {
@@ -956,39 +889,6 @@ mod tests {
         let half = 0.3 * width / 2.0;
         assert!((edge.length() - half).abs() < 1e-4, "{edge:?}");
         assert!((edge.z + half * 0.5f32.sin()).abs() < 1e-4, "{edge:?}");
-    }
-
-    #[test]
-    fn a_mount_along_the_forearm_ignores_the_wrists_bend_but_not_its_roll() {
-        let head = Transform::from_xyz(0.0, 1.6, 0.0);
-        let mount = Transform::from_xyz(0.0, 0.05, 0.1).with_rotation(Quat::from_rotation_x(-1.2));
-        let wrist = Vec3::new(-0.25, 1.15, -0.3);
-        // The hand turned about the wrist.
-        let world = |turn: Quat| {
-            let aim = Transform::from_translation(wrist - turn * Vec3::Z * WRIST_BACK)
-                .with_rotation(turn);
-            let local = along_forearm(mount, &aim, &head, true, ArmGuess::default()).unwrap();
-            aim.to_matrix() * local.to_matrix()
-        };
-        // The hand bent up, in, or both at the wrist: the place keeps to
-        // the forearm (a hair of roll about it comes with the bend).
-        let base = world(Quat::IDENTITY);
-        let (_, base_turn, _) = base.to_scale_rotation_translation();
-        for bend in [
-            Quat::from_rotation_x(0.5),
-            Quat::from_rotation_y(0.4),
-            Quat::from_rotation_x(0.5) * Quat::from_rotation_y(0.4),
-        ] {
-            let (_, bent_turn, _) = world(bend).to_scale_rotation_translation();
-            let off = base_turn.angle_between(bent_turn);
-            assert!(off < 0.07, "{bend:?}: {off}");
-        }
-        // The forearm rolled: the place rolls with it.
-        let rolled = world(Quat::from_rotation_z(0.8));
-        let (_, rolled_turn, _) = rolled.to_scale_rotation_translation();
-        assert!(base_turn.angle_between(rolled_turn) > 0.6);
-        // Pointing along the forearm already: as the controller hangs it.
-        assert!(straightened(Vec3::NEG_Z).abs_diff_eq(Quat::IDENTITY, 1e-5));
     }
 
     #[test]
