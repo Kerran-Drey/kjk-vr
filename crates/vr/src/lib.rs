@@ -105,6 +105,14 @@ pub struct PlaySpace {
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct HeadTurn(pub Vec2);
 
+/// Set (by the game, a frame ahead), the play space keeps its facing while
+/// the camera is not the character's eyes, rather than turning with the
+/// chase camera: a gun aimed by the right controller in third person turns
+/// the character to where it points, and the space turning with it would
+/// carry the controller round after it (only a snap turns it then).
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct HoldSpace(pub bool);
+
 /// Snap turn: degrees a flick of the right stick turns the play space, by
 /// default (`VrTuning`).
 pub const SNAP_DEGREES: f32 = 45.0;
@@ -159,6 +167,7 @@ impl Plugin for VrPlugin {
             .init_resource::<VrTuning>()
             .init_resource::<PlaySpace>()
             .init_resource::<HeadTurn>()
+            .init_resource::<HoldSpace>()
             .add_plugins((
                 controls::ControlsPlugin,
                 panel::PanelPlugin,
@@ -306,7 +315,7 @@ fn turn(
     mut since: Local<f32>,
     mut still: Local<f32>,
     mut last_facing: Local<Option<f32>>,
-    tuning: Res<VrTuning>,
+    (tuning, hold): (Res<VrTuning>, Res<HoldSpace>),
     (mut was_first, mut astray): (Local<Option<bool>>, Local<f32>),
 ) {
     let eye = anchor.present.then_some(anchor.eye);
@@ -372,7 +381,10 @@ fn turn(
         facing,
     );
     let aligning = !space.aligned && head.is_some() && facing.is_some();
-    let (yaw, turn) = if cinematic && space.aligned {
+    let (yaw, turn) = if cinematic && space.aligned && hold.0 {
+        // Held (`HoldSpace`): a snap turns the space, nothing turns the view.
+        (wrapped(space.yaw - snapped.to_radians()), Vec2::ZERO)
+    } else if cinematic && space.aligned {
         cinematic_step(done.yaw, facing, *last_facing, snapped)
     } else {
         (done.yaw, done.turn)

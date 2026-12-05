@@ -83,7 +83,12 @@ pub(crate) struct BodyArms {
     /// The left hand's fingers round the right's hilt held in both hands
     /// (`Cast::ready_fingers`): on a one-ended blade, on a staff, on a gun.
     pub gripping: [Vec<(Entity, Quat)>; 3],
+    /// The body posed (its arms reaching for the controllers, `full_body`
+    /// 1 or 2), whether drawn or not.
     pub shown: bool,
+    /// The whole body drawn (`full_body` 1); posed but only its hands drawn
+    /// (2, `own_hand::hands_only`) leaves it hidden.
+    pub drawn: bool,
 }
 
 /// A model's arms and upper torso by their node indices, and its left
@@ -331,6 +336,10 @@ pub(super) fn find_arms(
     let shown = found.is_some() && settings.full_body >= 0.5;
     if arms.shown != shown {
         arms.shown = shown;
+    }
+    let drawn = shown && settings.full_body < 1.5;
+    if arms.drawn != drawn {
+        arms.drawn = drawn;
     }
 }
 

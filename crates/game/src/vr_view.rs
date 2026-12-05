@@ -126,6 +126,8 @@ impl Plugin for VrViewPlugin {
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
             .init_resource::<hands::GunLine>()
+            .init_resource::<hands::AimTurn>()
+            .init_resource::<crate::play_view::AimFromHand>()
             .init_resource::<crate::scene::BladesFollowHilts>()
             .init_resource::<crate::grenade_view::HeldInHand>()
             .add_systems(
@@ -179,9 +181,14 @@ impl Plugin for VrViewPlugin {
                     body::find_arms.before(hands::hold),
                     hands::hold,
                     hands::own_clash_fx.after(hands::hold),
-                    own_hand::own_hand,
+                    own_hand::own_hand::<0>,
+                    own_hand::own_hand::<1>,
+                    own_hand::hands_only.after(body::find_arms),
                     hands::feedback,
-                    body::reach.after(hands::hold).after(own_hand::own_hand),
+                    body::reach
+                        .after(hands::hold)
+                        .after(own_hand::own_hand::<0>)
+                        .after(own_hand::own_hand::<1>),
                     body::uncull.after(body::find_arms),
                 )
                     .after(crate::play_view::OwnHeldSet)
@@ -225,13 +232,13 @@ fn layer_buttons(claim: Res<vr::PointerClaim>, mut bindings: ResMut<vr::VrBindin
 /// trigger does not hold the aim (the shoulder camera's zoom and the
 /// raised gun's tighter spread): the hands aim.
 fn into_actions(
-    turn: Res<vr::HeadTurn>,
+    (turn, aimed): (Res<vr::HeadTurn>, Res<hands::AimTurn>),
     sticks: Res<vr::VrSticks>,
     wheel: Option<ResMut<crate::wheel_view::Wheel>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
 ) {
-    actions.turn += turn.0;
+    actions.turn += turn.0 + aimed.0;
     actions.set_held(crate::settings::Action::Aim, false);
     // The wheel's highlight is the entry nearest its dot, held by no margin.
     let wheeling = wheel.is_some_and(|mut wheel| {
@@ -1939,9 +1946,11 @@ fn feed_panel(
     // blade, lit or not (a companion cannot holster one, its blade only
     // off: the game's own crosshair shows then, which is not for it).
     let armed = held.as_ref().is_some_and(|held| {
-        held.hands
-            .iter()
-            .any(|hand| hand.is_some_and(|in_hand| in_hand.gun.is_some()))
+        held.third_gun
+            || held
+                .hands
+                .iter()
+                .any(|hand| hand.is_some_and(|in_hand| in_hand.gun.is_some()))
     });
     if portraits.0 != who {
         *portraits = (who, settings.portraits_shown);
@@ -2743,7 +2752,9 @@ mod piece_tests {
         check(free_cursor);
         check(anchor_to_camera);
         check(hands::hold);
-        check(own_hand::own_hand);
+        check(own_hand::own_hand::<0>);
+        check(own_hand::own_hand::<1>);
+        check(own_hand::hands_only);
         check(hands::feedback);
         check(body::find_arms);
         check(body::reach);

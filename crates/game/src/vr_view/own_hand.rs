@@ -1,17 +1,19 @@
-//! The character's own left hand on the left controller (the VR fork's),
-//! drawn while the body itself is not: cut from the body's own
+//! The character's own hands on the controllers (the VR fork's), drawn
+//! while the body itself is not (the left while it holds nothing, the right
+//! while it holds no weapon out: none, or holstered): cut from the body's own
 //! skinned meshes at the left wrist, so it is the outfit's hand (a glove
 //! with gloved armour) and changes as the outfit or the character does.
 //!
-//! The body (hidden in first person) is skinned to its bones; the hand is
-//! the part of its skin that leans to the `lhand_g` bone (or `lhand`; found
+//! The body (hidden in first person) is skinned to its bones; a hand is
+//! the part of its skin that leans to the `lhand_g` bone (or `lhand`, the
+//! right's `rhand_g`/`rhand`; found
 //! by the model's node names, `body::find_arms`: the drawn bones have none) and
 //! the bones under it (the fingers), parted from the rest as a severed limb is
 //! (`ragdoll::cut`, `severing`) and closed at the wrist. It is posed once,
 //! as the body's bones stand when it is cut, into the hand bone's frame,
-//! and drawn as a plain mesh under the left controller's aim: the fingers
-//! along the forearm reaching forward (-Z), the palm inward (+X), the back
-//! of the hand up (+Y), the wrist `WRIST_M` behind the aim's point. It is
+//! and drawn as a plain mesh under its controller's aim: the fingers
+//! along the forearm reaching forward (-Z), the palm inward (the left's
+//! +X, the right's -X), the wrist `WRIST_M` behind the aim's point. It is
 //! cut again when the body's meshes change (an outfit, another character).
 //! No hand bone, or nothing of the skin on it (a droid's body): no hand
 //! is drawn.
@@ -31,13 +33,14 @@ const WRIST_M: f32 = 0.1;
 /// How far from the wrist the hand's open loop may lie to be closed.
 const WOUND_REACH: f32 = 0.12;
 
-/// The own hand drawn on the left controller (`own_hand`).
+/// An own hand drawn on a controller (`own_hand`): its side (0 the right,
+/// 1 the left, as `BodyArms::arms`).
 #[derive(Component)]
-pub(super) struct OwnHand;
+pub(super) struct OwnHand(usize);
 
-/// Whether the body had a hand to cut.
+/// Whether the body had each hand to cut (right, left).
 #[derive(Resource, Default)]
-pub(crate) struct HasOwnHand(pub bool);
+pub(crate) struct HasOwnHand(pub [bool; 2]);
 
 /// What the hand was cut from: the body and its meshes.
 #[derive(Default, PartialEq)]
@@ -46,8 +49,9 @@ pub(super) struct CutFrom {
     meshes: Vec<AssetId<Mesh>>,
 }
 
+/// One own hand: `SIDE` 0 the right, 1 the left (`BodyArms::arms`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn own_hand(
+pub(super) fn own_hand<const SIDE: usize>(
     mut commands: Commands,
     (held, settings, claim, open, two_handed, arms): (
         Option<Res<OwnHeld>>,
@@ -57,7 +61,10 @@ pub(super) fn own_hand(
         Res<super::hands::TwoHanded>,
         Res<super::body::BodyArms>,
     ),
-    aims: Query<(Entity, &vr::Tracked), With<vr::LeftAim>>,
+    every_aim: Query<
+        (Entity, &vr::Tracked, Has<vr::LeftAim>),
+        Or<(With<vr::LeftAim>, With<vr::RightAim>)>,
+    >,
     (children, parents, places): (Query<&Children>, Query<&ChildOf>, Query<&GlobalTransform>),
     skins: Query<(
         &Mesh3d,
@@ -69,7 +76,7 @@ pub(super) fn own_hand(
         ResMut<Assets<Mesh>>,
         Res<Assets<SkinnedMeshInverseBindposes>>,
     ),
-    mut hands: Query<(Entity, &mut Visibility, &mut Transform), With<OwnHand>>,
+    mut hands: Query<(Entity, &OwnHand, &mut Visibility, &mut Transform)>,
     mut has: ResMut<HasOwnHand>,
     mut cut_from: Local<CutFrom>,
 ) {
@@ -91,8 +98,10 @@ pub(super) fn own_hand(
         .copied()
         .filter(|e| skins.contains(*e))
         .collect();
-    // The left hand bone, by the model's names (`body::find_arms`).
-    let lhand = arms.arms.map(|arms| arms[1].hand);
+    let left = SIDE == 1;
+    let aims = || every_aim.iter().filter(|(.., is_left)| *is_left == left);
+    // The hand bone, by the model's names (`body::find_arms`).
+    let lhand = arms.arms.map(|arms| arms[SIDE].hand);
     let now = CutFrom {
         body: body.filter(|_| lhand.is_some()),
         meshes: skinned
@@ -103,14 +112,16 @@ pub(super) fn own_hand(
     };
     let ready = now.meshes.iter().all(|id| meshes.get(*id).is_some());
     if *cut_from != now && ready {
-        for (hand, ..) in &hands {
-            commands.entity(hand).despawn();
+        for (hand, side, ..) in &hands {
+            if side.0 == SIDE {
+                commands.entity(hand).despawn();
+            }
         }
-        has.0 = false;
-        let aim = aims.iter().next().map(|(aim, _)| aim);
+        has.0[SIDE] = false;
+        let aim = aims().next().map(|(aim, ..)| aim);
         if let (Some(body), Some(aim), Some(lhand)) = (body, aim, lhand) {
             let found = cut_hand(
-                (body, lhand),
+                (body, lhand, left),
                 &under,
                 &skinned,
                 (&parents, &places, &skins),
@@ -120,8 +131,8 @@ pub(super) fn own_hand(
                 Some(parts) => {
                     let hand = commands
                         .spawn((
-                            OwnHand,
-                            hand_place(&settings),
+                            OwnHand(SIDE),
+                            hand_place(&settings, left),
                             Visibility::Hidden,
                             ChildOf(aim),
                         ))
@@ -139,28 +150,36 @@ pub(super) fn own_hand(
                             part.insert(tag);
                         }
                     }
-                    has.0 = true;
-                    info!("vr: the character's own left hand cut from its body ({count} meshes)");
+                    has.0[SIDE] = true;
+                    let side = if left { "left" } else { "right" };
+                    info!("vr: the character's own {side} hand cut from its body ({count} meshes)");
                 }
-                None => info!("vr: no left hand to cut from the body: none drawn"),
+                None => {
+                    let side = if left { "left" } else { "right" };
+                    info!("vr: no {side} hand to cut from the body: none drawn")
+                }
             }
         }
         *cut_from = now;
     }
-    // Shown with an empty left hand, no menu up and no hilt in both hands.
+    // Shown with that hand empty (the right's weapon none or holstered),
+    // no menu up and, for the left, no hilt in both hands.
     let menu = claim.0 || open.is_some_and(|open| open.0);
     let empty = held
         .as_deref()
-        .is_some_and(|held| held.body.is_some() && held.hands[1].is_none());
-    let tracked = aims.iter().next().is_some_and(|(_, tracked)| tracked.0);
-    let gripping = two_handed.0 && two_handed.1.blade;
+        .is_some_and(|held| held.body.is_some() && held.hands[SIDE].is_none());
+    let tracked = aims().next().is_some_and(|(_, tracked, _)| tracked.0);
+    let gripping = left && two_handed.0 && two_handed.1.blade;
     let shown = if empty && tracked && !menu && !gripping && !arms.shown {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    let place = hand_place(&settings);
-    for (_, mut visibility, mut transform) in &mut hands {
+    let place = hand_place(&settings, left);
+    for (_, side, mut visibility, mut transform) in &mut hands {
+        if side.0 != SIDE {
+            continue;
+        }
         visibility.set_if_neq(shown);
         if *transform != place {
             *transform = place;
@@ -168,10 +187,16 @@ pub(super) fn own_hand(
     }
 }
 
-/// Where the hand's wrist stands under the aim (`WRIST_M`, `hand_*`).
-fn hand_place(settings: &super::VrSettings) -> Transform {
+/// Where the hand's wrist stands under the aim (`WRIST_M`, `hand_*`; the
+/// right's roll mirrored).
+fn hand_place(settings: &super::VrSettings, left: bool) -> Transform {
+    let roll = if left {
+        settings.hand_roll
+    } else {
+        -settings.hand_roll
+    };
     Transform::from_xyz(0.0, settings.hand_up, WRIST_M + settings.hand_back)
-        .with_rotation(Quat::from_rotation_z(settings.hand_roll.to_radians()))
+        .with_rotation(Quat::from_rotation_z(roll.to_radians()))
         .with_scale(Vec3::splat(settings.hand_scale.max(0.1)))
 }
 
@@ -179,7 +204,7 @@ fn hand_place(settings: &super::VrSettings) -> Transform {
 /// frame (`own_hand`), each with its material and tag.
 #[allow(clippy::type_complexity)]
 fn cut_hand(
-    (body, lhand): (Entity, Entity),
+    (body, lhand, left): (Entity, Entity, bool),
     under: &[Entity],
     skinned: &[Entity],
     (parents, places, skins): (
@@ -222,7 +247,7 @@ fn cut_hand(
     let wrist = places.get(lhand).ok()?.to_matrix();
     let elbow = places.get(forearm).ok()?.translation();
     let middle = places.get(body).ok()?.translation();
-    let into_hand = hand_frame(wrist.w_axis.truncate(), elbow, middle)?.inverse();
+    let into_hand = hand_frame(wrist.w_axis.truncate(), elbow, middle, left)?.inverse();
     let mut parts = Vec::new();
     for &entity in skinned {
         let Ok((mesh, skin, material, tag)) = skins.get(entity) else {
@@ -300,23 +325,206 @@ fn cut_hand(
 }
 
 /// The hand's frame (hand space to the world's) from the wrist, the elbow
-/// and the body's middle: +X inward (the palm toward the middle), -Z along
-/// the forearm to the fingers, +Y the back of the hand; `None` if the
-/// three are in a line.
-fn hand_frame(wrist: Vec3, elbow: Vec3, middle: Vec3) -> Option<Mat4> {
+/// and the body's middle: inward (the palm toward the middle) +X for the
+/// left hand, -X for the right, -Z along the forearm to the fingers, +Y up
+/// over them alike; `None` if the three are in a line.
+fn hand_frame(wrist: Vec3, elbow: Vec3, middle: Vec3, left: bool) -> Option<Mat4> {
     let along = (wrist - elbow).normalize_or_zero();
     let toward = middle - wrist;
     let inward = (toward - along * toward.dot(along)).normalize_or_zero();
     if along == Vec3::ZERO || inward == Vec3::ZERO {
         return None;
     }
-    let up = inward.cross(along);
+    let x = if left { inward } else { -inward };
+    let up = (-along).cross(x);
     Some(Mat4::from_cols(
-        inward.extend(0.0),
+        x.extend(0.0),
         up.extend(0.0),
         (-along).extend(0.0),
         wrist.extend(1.0),
     ))
+}
+
+/// A hand drawn in hands-only mode (`full_body` 2): a piece of the body's
+/// skin cut at the wrist, skinned to the body's bones still.
+#[derive(Component)]
+pub(super) struct BodyHand;
+
+/// In hands-only mode (`full_body` 2), the posed body's two hands drawn
+/// while the body itself is hidden: each skinned mesh's hands cut from it
+/// at the wrists (`ragdoll::cut`, closed there), kept skinned to the same
+/// bones, so they stand, turn and close their fingers as the posed body's
+/// would; drawn whatever the hidden body (`Visibility::Visible`). Cut again
+/// when the body's meshes change.
+#[allow(clippy::type_complexity)]
+pub(super) fn hands_only(
+    mut commands: Commands,
+    (held, arms): (Option<Res<OwnHeld>>, Res<super::body::BodyArms>),
+    (children, parents): (Query<&Children>, Query<&ChildOf>),
+    skins: Query<(
+        &Mesh3d,
+        &Skin,
+        &MeshMaterial3d<OdysseyMaterial>,
+        Option<&bevy::mesh::MeshTag>,
+    )>,
+    (mut meshes, bindposes): (
+        ResMut<Assets<Mesh>>,
+        Res<Assets<SkinnedMeshInverseBindposes>>,
+    ),
+    drawn: Query<Entity, With<BodyHand>>,
+    mut cut_from: Local<CutFrom>,
+) {
+    let body = held
+        .as_deref()
+        .and_then(|held| held.body)
+        .filter(|_| arms.shown && !arms.drawn);
+    let hands = arms.arms.map(|both| [both[0].hand, both[1].hand]);
+    let mut under = Vec::new();
+    if let Some(body) = body {
+        let mut stack = vec![body];
+        while let Some(at) = stack.pop() {
+            under.push(at);
+            stack.extend(children.get(at).into_iter().flatten().copied());
+        }
+    }
+    let skinned: Vec<Entity> = under
+        .iter()
+        .copied()
+        .filter(|e| skins.contains(*e))
+        .collect();
+    let now = CutFrom {
+        body: body.filter(|_| hands.is_some()),
+        meshes: skinned
+            .iter()
+            .filter_map(|e| skins.get(*e).ok())
+            .map(|(mesh, ..)| mesh.0.id())
+            .collect(),
+    };
+    let ready = now.meshes.iter().all(|id| meshes.get(*id).is_some());
+    if *cut_from == now || !ready {
+        return;
+    }
+    for piece in &drawn {
+        commands.entity(piece).try_despawn();
+    }
+    let (Some(body), Some(hands)) = (now.body, hands) else {
+        *cut_from = now;
+        return;
+    };
+    // Each hand's bones: it and those under it (the fingers).
+    let bones_of = |hand: Entity| -> BTreeSet<Entity> {
+        under
+            .iter()
+            .copied()
+            .filter(|&e| {
+                let mut at = Some(e);
+                while let Some(now) = at {
+                    if now == hand {
+                        return true;
+                    }
+                    if now == body {
+                        return false;
+                    }
+                    at = parents.get(now).ok().map(ChildOf::parent);
+                }
+                false
+            })
+            .collect()
+    };
+    let sides = hands.map(|hand| {
+        (
+            hand,
+            bones_of(hand),
+            parents.get(hand).ok().map(ChildOf::parent),
+        )
+    });
+    let mut count = 0;
+    for &entity in &skinned {
+        let Ok((mesh, skin, material, tag)) = skins.get(entity) else {
+            continue;
+        };
+        let Some(mut rest) = meshes.get(&mesh.0).and_then(crate::severing::piece) else {
+            continue;
+        };
+        let Some(inverse) = bindposes.get(&skin.inverse_bindposes) else {
+            continue;
+        };
+        let slot_of = |bone: Entity| {
+            skin.joints
+                .iter()
+                .position(|&joint| joint == bone)
+                .map(|slot| slot as u16)
+        };
+        for (hand, bones, forearm) in &sides {
+            let on_limb = |slot: u16| {
+                skin.joints
+                    .get(usize::from(slot))
+                    .is_some_and(|joint| bones.contains(joint))
+            };
+            let Some(root) =
+                slot_of(*hand).or_else(|| (0..skin.joints.len() as u16).find(|&s| on_limb(s)))
+            else {
+                continue;
+            };
+            let Some(stump) = forearm
+                .and_then(slot_of)
+                .filter(|&slot| !on_limb(slot))
+                .or_else(|| rest.blended(&on_limb))
+            else {
+                continue;
+            };
+            let (kept, cut) = rest.cut(&Cut {
+                limb: &on_limb,
+                stump,
+                root,
+            });
+            rest = kept;
+            if cut.indices.is_empty() {
+                continue;
+            }
+            let wrist_in_mesh = inverse
+                .get(usize::from(root))
+                .map_or(Vec3::ZERO, |bind| bind.inverse().w_axis.truncate());
+            let caps = cut.caps(&Wound {
+                at: wrist_in_mesh.to_array(),
+                within: WOUND_REACH,
+                slot: root,
+            });
+            for piece in [cut, caps] {
+                if piece.indices.is_empty() {
+                    continue;
+                }
+                let mut part = commands.spawn((
+                    BodyHand,
+                    Mesh3d(meshes.add(skinned_mesh(&piece))),
+                    skin.clone(),
+                    material.clone(),
+                    Transform::IDENTITY,
+                    Visibility::Visible,
+                    bevy::camera::visibility::NoFrustumCulling,
+                    ChildOf(entity),
+                ));
+                if let Some(tag) = tag {
+                    part.insert(tag.clone());
+                }
+                count += 1;
+            }
+        }
+    }
+    info!("vr: hands only: the body's two hands cut from it ({count} meshes)");
+    *cut_from = now;
+}
+
+/// A skinned Bevy mesh of `piece` (its joints and weights kept).
+fn skinned_mesh(piece: &ragdoll::cut::SkinnedMesh) -> Mesh {
+    use bevy::mesh::VertexAttributeValues;
+    let mut mesh = plain_mesh(piece);
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(piece.joints.clone()),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, piece.weights.clone());
+    mesh
 }
 
 /// A plain (unskinned) Bevy mesh of `piece`.
@@ -408,14 +616,43 @@ mod tests {
             Vec3::new(-0.3, 1.2, 0.0),
             Vec3::new(0.0, 1.0, 0.0),
         );
-        let into_hand = hand_frame(wrist, elbow, middle).unwrap().inverse();
+        let into_hand = hand_frame(wrist, elbow, middle, true).unwrap().inverse();
         // A fingertip below the wrist: ahead (-Z) in hand space.
         let tip = into_hand.transform_point3(wrist + Vec3::NEG_Y * 0.1);
         assert!((tip - Vec3::new(0.0, 0.0, -0.1)).length() < 1e-5, "{tip:?}");
         // The palm's side, toward the middle: +X.
         let palm = into_hand.transform_vector3(Vec3::X);
         assert!((palm - Vec3::X).length() < 1e-5, "{palm:?}");
-        assert!(hand_frame(wrist, elbow, wrist + Vec3::NEG_Y).is_none());
+        assert!(hand_frame(wrist, elbow, wrist + Vec3::NEG_Y, true).is_none());
+    }
+
+    #[test]
+    fn the_right_hand_frame_mirrors_the_left() {
+        // A right arm hanging at the body's right side, the middle to its
+        // left (-X): the palm toward it is -X in hand space, a right-handed
+        // frame (no mirror: the mesh keeps its winding).
+        let (wrist, elbow, middle) = (
+            Vec3::new(0.3, 0.9, 0.0),
+            Vec3::new(0.3, 1.2, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let frame = hand_frame(wrist, elbow, middle, false).unwrap();
+        assert!(frame.determinant() > 0.0);
+        let into_hand = frame.inverse();
+        let tip = into_hand.transform_point3(wrist + Vec3::NEG_Y * 0.1);
+        assert!((tip - Vec3::new(0.0, 0.0, -0.1)).length() < 1e-5, "{tip:?}");
+        let palm = into_hand.transform_vector3(Vec3::NEG_X);
+        assert!((palm - Vec3::NEG_X).length() < 1e-5, "{palm:?}");
+        // The left's frame for the mirrored arm: up alike.
+        let left = hand_frame(
+            Vec3::new(-0.3, 0.9, 0.0),
+            Vec3::new(-0.3, 1.2, 0.0),
+            middle,
+            true,
+        )
+        .unwrap();
+        assert!(left.determinant() > 0.0);
+        assert!((frame.y_axis - left.y_axis).length() < 1e-5);
     }
 
     #[test]

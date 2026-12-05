@@ -292,7 +292,17 @@ pub struct OwnHeld {
     /// Each hand's weapon (right, left) a two-ended blade: a lightsaber
     /// staff, or a double-bladed melee weapon.
     pub doubles: [bool; 2],
+    /// Not through its eyes (the chase camera), the player's own character
+    /// holds a gun out: a headset's right hand aims it (`vr_view`).
+    pub third_gun: bool,
 }
+
+/// The VR fork's: in the chase camera with a gun out, where the right
+/// controller is (metres, the game's space). The own commands' crosshair
+/// line runs through it, along the view the controller turns, rather than
+/// through the camera (`Command::aim`).
+#[derive(Resource, Default)]
+pub struct AimFromHand(pub Option<[f32; 3]>);
 
 fn own_held(
     view: Res<View>,
@@ -353,6 +363,17 @@ fn own_held(
     }
     let wielded = me.and_then(|me| view.cast.wielded(me));
     held.hands = wielded.map_or([None; 2], crate::weapons::Wielded::in_hand);
+    held.third_gun = me.is_none()
+        && !minigame
+        && view
+            .me
+            .and_then(|own| view.cast.wielded(own))
+            .is_some_and(|wielded| {
+                wielded
+                    .in_hand()
+                    .iter()
+                    .any(|hand| hand.is_some_and(|in_hand| in_hand.gun.is_some()))
+            });
     held.doubles = [0, 1].map(|hand| {
         wielded
             .and_then(|wielded| wielded.blade(hand))
@@ -1815,7 +1836,7 @@ fn draw(
         mut lives,
         (mut sim_blades, mut audit),
         (mut aim, mut camera_aim, mut near, mut taken),
-        watching,
+        (watching, from_hand),
         (mut taken_shot, photo),
     ): (
         ResMut<LiveBlades>,
@@ -1826,7 +1847,10 @@ fn draw(
             ResMut<crate::camera_tune::OwnNear>,
             ResMut<CameraTaken>,
         ),
-        Option<ResMut<crate::dialogue_view::Watching>>,
+        (
+            Option<ResMut<crate::dialogue_view::Watching>>,
+            Option<Res<AimFromHand>>,
+        ),
         (ResMut<ShotTaken>, Option<Res<crate::photo_mode::PhotoMode>>),
     ),
     mut cameras: Query<(Entity, &mut Projection), SceneCamera>,
@@ -2473,7 +2497,13 @@ fn draw(
                 view: at.view,
                 ..at.state
             };
-            sim::combat::mind::aim_for(&player, look.from.map(|metres| metres / UNIT))
+            // A headset's right hand aiming in the chase camera: the line
+            // through it (`AimFromHand`).
+            let from = from_hand
+                .as_deref()
+                .and_then(|hand| hand.0)
+                .unwrap_or(look.from);
+            sim::combat::mind::aim_for(&player, from.map(|metres| metres / UNIT))
         });
     view.frames.push_back(time.delta_secs() * 1000.0);
     if view.frames.len() > FRAMES_KEPT {

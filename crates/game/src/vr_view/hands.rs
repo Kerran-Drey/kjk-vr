@@ -206,6 +206,33 @@ struct Hand {
     aim: Option<Affine3A>,
 }
 
+/// In the chase camera with a gun out, the turn (degrees, as `Actions::turn`)
+/// that brings the character's view onto where the right controller points
+/// (`hold`, read by `into_actions` the next frame).
+#[derive(Resource, Default)]
+pub(crate) struct AimTurn(pub Vec2);
+
+/// How much of the way to the controller's aim the view turns each frame.
+const AIM_GAIN: f32 = 0.25;
+
+/// The turn (degrees, `Actions::turn`'s: x right, y down) that takes a view
+/// of `pitch` and `yaw` (the game's degrees: pitch down, yaw to the left)
+/// `AIM_GAIN` of the way onto `toward` (Bevy's space).
+pub(super) fn aim_turn(view: [f32; 3], toward: Vec3) -> Vec2 {
+    let to_game = crate::scene::game_to_bevy().inverse();
+    let toward = (to_game * toward).normalize_or_zero();
+    if toward == Vec3::ZERO {
+        return Vec2::ZERO;
+    }
+    let pitch = (-toward.z).clamp(-1.0, 1.0).asin().to_degrees();
+    let yaw = toward.y.atan2(toward.x).to_degrees();
+    let wrap = |degrees: f32| (degrees + 180.0).rem_euclid(360.0) - 180.0;
+    Vec2::new(
+        -wrap(yaw - view[1]) * AIM_GAIN,
+        wrap(pitch - view[0]) * AIM_GAIN,
+    )
+}
+
 /// Seconds since the held blades' ways were last logged.
 #[derive(Default)]
 pub(super) struct Logged(f32);
@@ -258,7 +285,13 @@ pub(super) fn hold(
         Option<ResMut<crate::stealth_view::HeldAway>>,
     ),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
+    (mut hold_space, mut from_hand, mut turned): (
+        ResMut<vr::HoldSpace>,
+        ResMut<crate::play_view::AimFromHand>,
+        ResMut<AimTurn>,
+    ),
 ) {
+    let third_gun = held.as_deref().is_some_and(|held| held.third_gun);
     let (who, body, held_hands, doubles) = held
         .map_or((None, None, [None; 2], [false; 2]), |held| {
             (held.who, held.body, held.hands, held.doubles)
@@ -293,6 +326,33 @@ pub(super) fn hold(
         }
     }
     let menu = claim.0 || open.is_some_and(|open| open.0);
+    // In the chase camera with a gun out, the right controller aims it:
+    // the view turns to where it points (`AimTurn`), the crosshair line
+    // runs through it (`AimFromHand`), and the play space holds its facing
+    // meanwhile (`vr::HoldSpace`), else it would turn the controller on
+    // after the character.
+    let view = presented
+        .as_deref()
+        .zip(own.as_deref())
+        .and_then(|(presented, own)| Some(presented.0.current().body(own.0)?.player?.view));
+    let third = (third_gun && !menu)
+        .then_some(hands[0].aim)
+        .flatten()
+        .zip(view);
+    let wanted_turn = third.map_or(Vec2::ZERO, |(aim, view)| {
+        aim_turn(view, aim.transform_vector3(Vec3::NEG_Z))
+    });
+    if turned.0 != wanted_turn {
+        turned.0 = wanted_turn;
+    }
+    let through = third.map(|(aim, _)| {
+        let at = crate::scene::game_to_bevy().inverse() * Vec3::from(aim.translation);
+        at.to_array()
+    });
+    if from_hand.0 != through {
+        from_hand.0 = through;
+    }
+    hold_space.set_if_neq(vr::HoldSpace(third.is_some()));
     // In a lock, where the two blades grind (Bevy's space): between the
     // hand and the foe's chest.
     let lock_at = presented
@@ -318,7 +378,7 @@ pub(super) fn hold(
     // Shown, its head kept from the eye, its arms reaching for the
     // controllers (`body`), or hidden.
     if let Some((body, _)) = taken.body {
-        let shown = if arms.shown {
+        let shown = if arms.drawn {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -1320,6 +1380,28 @@ pub(super) fn hand_aim(at: Vec3, toward: Vec3, crosshair: [f32; 3]) -> sim::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_turns_toward_where_the_controller_points() {
+        let to_bevy = crate::scene::game_to_bevy();
+        // Looking along the game's +X; the controller points to the left
+        // (+Y): turn left (x < 0), no pitch.
+        let left = aim_turn([0.0, 0.0, 0.0], to_bevy * Vec3::Y);
+        assert!((left.x + 90.0 * AIM_GAIN).abs() < 1e-3, "{left:?}");
+        assert!(left.y.abs() < 1e-3, "{left:?}");
+        // Pointing down 30 degrees ahead: look down (y > 0).
+        let down = Vec3::new(30f32.to_radians().cos(), 0.0, -30f32.to_radians().sin());
+        let turn = aim_turn([0.0, 0.0, 0.0], to_bevy * down);
+        assert!((turn.y - 30.0 * AIM_GAIN).abs() < 1e-3, "{turn:?}");
+        // Across the back: the short way (from yaw 170 to -170 is 20 left).
+        let behind = Vec3::new(
+            (-170f32).to_radians().cos(),
+            (-170f32).to_radians().sin(),
+            0.0,
+        );
+        let turn = aim_turn([0.0, 170.0, 0.0], to_bevy * behind);
+        assert!((turn.x + 20.0 * AIM_GAIN).abs() < 1e-3, "{turn:?}");
+    }
 
     #[test]
     fn crossing_blades_part() {

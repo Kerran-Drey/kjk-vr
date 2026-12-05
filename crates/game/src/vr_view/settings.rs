@@ -827,14 +827,14 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "own_hand",
-        about: "Without full_body, 1: the left hand is your character's own, cut from its body (it changes with the outfit); 0: no hand drawn.",
+        about: "With full_body 0, 1: the floating hands are your character's own, cut from its body (they change with the outfit); 0: no hands drawn.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.own_hand,
     },
     Key {
         name: "hand_back",
-        about: "Moves your hands (the body's, or the left one without it) back on the controllers (metres; negative forward).",
+        about: "Moves your hands (the body's, or the floating ones without it) back on the controllers (metres; negative forward).",
         default: 0.0,
         range: (-0.3, 0.3),
         field: |s| &mut s.hand_back,
@@ -855,7 +855,7 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "hand_scale",
-        about: "Scales your character's own left hand.",
+        about: "Scales the floating hands (full_body 0).",
         default: 1.0,
         range: (0.5, 2.0),
         field: |s| &mut s.hand_scale,
@@ -876,9 +876,9 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "full_body",
-        about: "1: in first person your character's body shows (its head hidden), its arms reaching for the controllers and its hands turning with them; 0: no body, the floating left hand.",
+        about: "1: in first person your character's body shows (its head hidden), its arms reaching for the controllers and its hands turning with them; 2: hands only (the body posed as with 1, but only its two hands drawn: round the weapons they hold too); 0: no body, a floating hand on each controller while it holds nothing (the right's weapon none or holstered).",
         default: 1.0,
-        range: (0.0, 1.0),
+        range: (0.0, 2.0),
         field: |s| &mut s.full_body,
     },
     Key {
