@@ -4179,9 +4179,14 @@ fn shade(in: VertexOutput) -> vec4<f32> {
             let dbg_dyn = ddgi_sample(in.world_position.xyz, shade_normal, view_dir, true);
             return vec4<f32>(sanitize_hdr(dbg_dyn.rgb), 1.0);
         }
+        // The grid was traced for one view (the window's camera): another
+        // view drawing this frame (a VR eye) lights without it rather than
+        // read the window's pixels at its own.
+        let rt_direct_view = all(abs(view.main_pass_viewport.zw - rt_direct.header.vp_bounds.zw) < vec2<f32>(1.5));
         let rt_direct_on = lit && linear_output
             && (lights.enhanced & RT_DIRECT_BIT) != 0u
             && (rt_direct.header.dims_flags.z & 1u) != 0u
+            && rt_direct_view
             && !is_room_emissive
             && (params.flags & ON_TOP) == 0u
             && (params.flags & ROOM) != 0u

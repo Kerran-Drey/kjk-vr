@@ -480,10 +480,15 @@ impl Changed {
     /// Each bone the game left as we left it, as it was before.
     fn put_back(&mut self, transforms: &mut Query<&mut Transform>) {
         for (bone, before, left) in self.0.drain(..) {
-            if let Ok(mut now) = transforms.get_mut(bone)
-                && *now == left
-            {
+            let Ok(mut now) = transforms.get_mut(bone) else {
+                continue;
+            };
+            if *now == left {
                 *now = before;
+            } else if now.scale == left.scale && left.scale != before.scale {
+                // Placed again by the game, which places turns and not size
+                // (a rigid arm sized whole): its size as it was.
+                now.scale = before.scale;
             }
         }
     }
@@ -1220,7 +1225,11 @@ pub(super) fn reach(
                     right_hilt = Some((Vec3::from(weapon.translation), way));
                 }
             }
-            let placed = Transform::from_matrix((grip_at.inverse() * weapon).into());
+            let mut placed = Transform::from_matrix((grip_at.inverse() * weapon).into());
+            // A rigid arm sized whole does not size the weapon in its hand.
+            if arm.rigid {
+                placed.scale = local.scale;
+            }
             if placed.is_finite() {
                 *local = placed;
             }
@@ -1273,6 +1282,7 @@ fn reach_arm(
     let elbow_was = Vec3::from(at(arm.forearm, transforms)?.translation);
     let wrist_was = Vec3::from(at(arm.hand, transforms)?.translation);
     let (upper, lower) = (shoulder.distance(elbow_was), elbow_was.distance(wrist_was));
+    let own = (upper, lower);
     let target = shoulder + (hold.wrist - shoulder) * hold.scale.max(0.1);
     if !target.is_finite() {
         return None;
@@ -1290,9 +1300,10 @@ fn reach_arm(
     } else {
         vec![arm.forearm, arm.hand]
     };
-    // A rigid arm (pieces, not skin) is neither drawn in nor out.
-    let fit = if arm.rigid { 1.0 } else { fit };
-    if (fit - 1.0).abs() > 1e-3 {
+    // A rigid arm (pieces, not skin) is not drawn in or out piece by piece
+    // (its pieces would part): it is sized whole, evenly from the shoulder,
+    // its hand with it (below).
+    if !arm.rigid && (fit - 1.0).abs() > 1e-3 {
         for &bone in &chain {
             if let Ok(mut local) = transforms.get_mut(bone) {
                 local.translation *= fit;
@@ -1302,21 +1313,31 @@ fn reach_arm(
     let (upper, lower) = (upper * fit, lower * fit);
     // Out of reach: the arm drawn out to it, as far as it may, each part
     // in step (the upper arm alone drawn out bent it inward oddly).
-    let most = if arm.rigid {
-        1.0
-    } else {
-        hold.stretch.max(1.0)
-    };
+    let most = hold.stretch.max(1.0);
     let stretch =
         (shoulder.distance(target) / ((upper + lower) * 0.998).max(1e-4)).clamp(1.0, most);
-    if stretch > 1.0 {
+    let rigid_size = arm.rigid.then(|| (fit * stretch).clamp(0.5, most));
+    if let Some(size) = rigid_size {
+        // As long as the player's arm and as far out as the hand reaches,
+        // never more than `arm_stretch` its own size all told. Set, not
+        // multiplied: the game writes the arm's turns each frame, not its
+        // size (KOTOR's nodes stand at size 1).
+        if let Ok(mut local) = transforms.get_mut(arm.bicep)
+            && local.scale != Vec3::splat(size)
+        {
+            local.scale = Vec3::splat(size);
+        }
+    } else if stretch > 1.0 {
         for &bone in &chain {
             if let Ok(mut local) = transforms.get_mut(bone) {
                 local.translation *= stretch;
             }
         }
     }
-    let (upper, lower) = (upper * stretch, lower * stretch);
+    let (upper, lower) = match rigid_size {
+        Some(size) => (own.0 * size, own.1 * size),
+        None => (upper * stretch, lower * stretch),
+    };
     // The elbow pulled down, back and out, and toward where the forearm
     // runs from the held hand (the held frame's +Z, back from the fingers).
     let forearm_guess = target + hold.turn * Vec3::Z * lower;

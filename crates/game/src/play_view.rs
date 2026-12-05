@@ -2286,6 +2286,40 @@ fn draw(
     // conversation films nothing: the player looks on through its eyes.
     let computer_kept = eyes_kept.is_some()
         && talk_shown(view, seat.0).is_some_and(|talk| crate::dialogue_view::computer(&swap, talk));
+    // The VR fork's: a conversation logged as it starts (whether it is a
+    // computer's, whether the eyes keep the view) and where the player
+    // stands while it lasts, as it moves (a terminal's pull in KOTOR 2).
+    {
+        use std::sync::Mutex;
+        static SEEN: Mutex<Option<(String, bool, [f32; 3])>> = Mutex::new(None);
+        let shown = talk_shown(view, seat.0);
+        let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match shown {
+            Some(conversation) => {
+                let computer = crate::dialogue_view::computer(&swap, conversation);
+                let origin = at.origin;
+                let moved = seen.as_ref().is_none_or(|(dialog, _, was)| {
+                    dialog.as_str() != conversation.dialog.as_str()
+                        || (0..3).map(|i| (origin[i] - was[i]).powi(2)).sum::<f32>() > 4.0
+                });
+                if moved {
+                    info!(
+                        "vr: conversation {} (computer: {computer}, eyes kept: {computer_kept}, fixed camera: {}); the player at {origin:?} (units)",
+                        conversation.dialog, view.fixed
+                    );
+                    *seen = Some((conversation.dialog.clone(), computer, origin));
+                }
+            }
+            None => {
+                if let Some((dialog, ..)) = seen.take() {
+                    info!(
+                        "vr: conversation {dialog} over; the player at {:?} (units)",
+                        at.origin
+                    );
+                }
+            }
+        }
+    }
     let talk = (!view.fixed && !computer_kept)
         .then(|| {
             talk_camera(

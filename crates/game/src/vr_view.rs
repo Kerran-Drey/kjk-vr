@@ -1403,14 +1403,21 @@ fn mirror_eye_effects(
             crate::volumetrics::VolumetricsEnabled,
             crate::volumetrics::VolumetricsEnabled
         );
+        // Not the traced light: its passes keep one grid for one view (the
+        // window's: `rt_direct`'s fixed buffers, which the materials read
+        // through one binding, `odyssey.wgsl` using it only on that view)
+        // and one probe volume round the window's camera that every view
+        // reads already (`rt_gi`). The eyes running them traced over the
+        // window's.
+        let _ = (w_passes.2, w_passes.3);
         mirror!(
-            w_passes.2,
+            false,
             passes.2,
             crate::rt_direct::RtDirectEnabled,
             crate::rt_direct::RtDirectEnabled
         );
         mirror!(
-            w_passes.3,
+            false,
             passes.3,
             crate::rt_gi::RtGiEnabled,
             crate::rt_gi::RtGiEnabled
