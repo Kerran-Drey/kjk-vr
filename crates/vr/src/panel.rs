@@ -556,7 +556,9 @@ fn make(
         .spawn((
             Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
             MeshMaterial3d(materials.add(on_top(StandardMaterial {
-                base_color: Color::linear_rgba(0.0, 0.0, 0.0, 0.7),
+                // Opaque: a menu's see-through parts showed the world's
+                // brightest (smoke, a foe's blade) through a lighter one.
+                base_color: Color::linear_rgba(0.0, 0.0, 0.0, 1.0),
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
                 cull_mode: None,

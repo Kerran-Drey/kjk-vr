@@ -1393,48 +1393,6 @@ const fn vr_row(
 
 include!("options_vr.rs");
 
-/// The graphics list with the VR fork's way to its pages first, in a VR
-/// build (`vm.vr`): the one way to them in play, whose options page has
-/// no room for another button.
-const VR_GRAPHICS: [Line; GRAPHICS.len() + 2] = prepended(
-    [
-        section("Virtual Reality"),
-        open_page(
-            "Virtual Reality",
-            "The headset's own settings: comfort, body and hands, weapons, blade fighting, the HUD, consoles, scenes and the headset image. They are kept in vr.ini.",
-            "options_vr",
-        ),
-    ],
-    GRAPHICS,
-);
-
-/// `first` and then `rest`, as one list (`M` = 2 + `N`).
-const fn prepended<const N: usize, const M: usize>(first: [Line; 2], rest: [Line; N]) -> [Line; M] {
-    assert!(M == N + 2);
-    let mut out = [first[0]; M];
-    out[1] = first[1];
-    let mut at = 0;
-    while at < N {
-        out[at + 2] = rest[at];
-        at += 1;
-    }
-    out
-}
-
-/// The pages a VR build shows in place of kjk's own of the same name.
-const VR_IN_PLACE: [Spec; 1] = [Spec {
-    name: "options_graphics",
-    layout: "optfeedback",
-    roles: &[
-        ("LBL_TITLE", Text(strings::GRAPHICS)),
-        ("LB_OPTIONS", List(&VR_GRAPHICS)),
-        ("BTN_DEFAULT", Defaults),
-        ("BTN_BACK", Back),
-    ],
-    first: "LB_OPTIONS",
-    help: &[],
-}];
-
 /// The VR fork's pages, by name.
 pub fn vr_pages() -> Vec<&'static str> {
     VR_PAGES.iter().map(|page| page.name).collect()
@@ -1590,9 +1548,8 @@ pub(crate) fn sample_list(vm: &ViewModel) -> Box<dyn Screen> {
 
 /// The page named `name`, its settings as `vm` has them now.
 pub fn page(name: &str, vm: &ViewModel) -> Option<Box<dyn Screen>> {
-    let in_place = VR_IN_PLACE.iter().filter(|_| vm.vr);
-    let spec = in_place
-        .chain(&PAGES)
+    let spec = PAGES
+        .iter()
         .chain(&VR_PAGES)
         .find(|page| page.name == name)?;
     Some(opened(spec, vm))
@@ -2275,18 +2232,5 @@ mod vr_tests {
                 assert!(page(to, &vm).is_some(), "{to}");
             }
         }
-        // The graphics list leads to them first, the rest kjk's own.
-        assert!(matches!(VR_GRAPHICS[1].kind, LineKind::Open("options_vr")));
-        assert!(
-            VR_GRAPHICS[2..]
-                .iter()
-                .zip(&GRAPHICS)
-                .all(|(a, b)| a.kind.key() == b.kind.key())
-        );
-        assert!(
-            page_keys("options_interface")
-                .iter()
-                .all(|key| !key.starts_with("vr."))
-        );
     }
 }

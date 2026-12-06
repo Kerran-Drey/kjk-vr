@@ -667,6 +667,11 @@ pub struct UseWhereStanding;
 #[derive(Resource, Default)]
 pub struct UsesLogged(pub u32);
 
+/// How much of the host's reach a use from where the player stands counts
+/// on (the VR fork's, `UseWhereStanding`): a little short, so the host
+/// agrees a step later.
+const HOST_REACH_SHARE: f32 = 0.95;
+
 /// How long after a use the player's moves are logged (s).
 const MOVES_LOGGED_S: f32 = 3.0;
 
@@ -1103,21 +1108,30 @@ fn target(
     };
     if let (true, false, Some(&choice)) = (pressed, busy, choices.get(targeted.selected)) {
         let spot = spot(choice);
-        // Where standing is kept (the VR fork's): a placeable within its
-        // plain reach is used from there, not walked to its action point
-        // first (KOTOR 2's terminals, whose walk pulled the headset's
-        // wearer up to them).
-        // Near enough is measured as the host measures a use: to the
-        // nearest of where it stands, its nearest use point and its drawn
-        // body's face toward the player (`uses::Target::aimed_with_rules`),
-        // a terminal's origin often standing in the wall behind it.
-        let here = where_standing.is_some() && kind == sim::module::ObjectKind::Placeable && {
+        // Where standing is kept (the VR fork's): a placeable within the
+        // host's reach is used from there, and one beyond it is not walked
+        // to (KOTOR 2's terminals, whose walk pulled the headset's wearer
+        // up to them): it is out of reach, as the player's own feet are
+        // the headset's to move.
+        // Near enough is measured as the host measures a use
+        // (`uses::may_use_with_rules`): within its reach of the nearest of
+        // where it stands, its nearest use point and its drawn body's face
+        // toward the player (`uses::Target::aimed_with_rules`; a terminal's
+        // origin often stands in the wall behind it), or within a door's
+        // reach of the use point; a little short of each, so the host,
+        // a step later, agrees.
+        let vr_placeable = where_standing.is_some() && kind == sim::module::ObjectKind::Placeable;
+        let here = vr_placeable && {
             let plain = sim::target::Spot::plain(to, choice, kind);
             let from = ps.origin.map(|units| units * collision::UNIT);
             let feet = sim::target::feet_at(ps.origin);
-            let near = |at: [f32; 3]| sim::math::flat_distance(feet, at) <= plain.within;
+            let within = |at: [f32; 3], reach: f32| {
+                sim::math::flat_distance(feet, at) <= reach * HOST_REACH_SHARE
+            };
+            let near = |at: [f32; 3]| within(at, plain.reach);
             near(to)
                 || near(spot.at)
+                || within(spot.at, sim::target::door_point_reach())
                 || sim::uses::body_point(level, index, to, from).is_some_and(near)
         };
         if where_standing.is_some() && kind == sim::module::ObjectKind::Placeable {
@@ -1135,6 +1149,9 @@ fn target(
         }
         if here || Walk::near(&ps, spot) {
             act(&mut targeted, choice);
+        } else if vr_placeable {
+            told.0
+                .push(words(&sim::notice::Notice::OutOfReach, Some(&mut ui)));
         } else {
             targeted.walk = Some(Walk::new(level, &state, &ps, index, spot, choice, sim_ms));
         }

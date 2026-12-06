@@ -164,6 +164,33 @@ impl Screen for Layout {
     fn press(&mut self, _: &str, _: &ViewModel, _: &mut Vec<Intent>) {}
 }
 
+/// A copy of `gui`'s control `from`, tagged `tag`, put in its column right
+/// below it (`copy_below`), the controls under it there (as wide, at the
+/// same left) each moved down a row's pitch to make room (the VR fork's).
+/// Nothing without `from`.
+pub(crate) fn insert_below(gui: &mut fmt_odyssey::gui::Gui, from: &str, tag: &str) {
+    let Some(original) = gui.find(from).cloned() else {
+        return;
+    };
+    let above = gui
+        .controls
+        .iter()
+        .filter(|control| control.extent.left == original.extent.left)
+        .map(|control| control.extent.top)
+        .filter(|top| *top < original.extent.top)
+        .max();
+    let pitch = above.map_or(original.extent.height, |top| original.extent.top - top);
+    for control in &mut gui.controls {
+        if control.extent.left == original.extent.left
+            && control.extent.width == original.extent.width
+            && control.extent.top > original.extent.top
+        {
+            control.extent.top += pitch;
+        }
+    }
+    copy_below(gui, from, tag);
+}
+
 /// A copy of `gui`'s control `from`, tagged `tag`, one row's pitch below it
 /// (the gap above it, from the control over it in its column), its focus
 /// threaded between `from` and what `from` led down to. Nothing without
@@ -347,5 +374,67 @@ pub(crate) fn look_like(gui: &mut fmt_odyssey::gui::Gui, (tag, like): (&str, &st
             moveto: control.moveto.take(),
             ..like
         };
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use fmt_odyssey::gui::{Control, Gui, MoveTo, Rect};
+
+    fn button(tag: &str, id: i32, top: i32, up: i32, down: i32) -> Control {
+        Control {
+            id,
+            tag: tag.into(),
+            extent: Rect {
+                left: 20,
+                top,
+                width: 200,
+                height: 30,
+            },
+            moveto: Some(MoveTo {
+                up,
+                down,
+                left: -1,
+                right: -1,
+            }),
+            ..Control::default()
+        }
+    }
+
+    #[test]
+    fn a_button_put_in_under_another_moves_those_below_down_a_row() {
+        let mut gui = Gui {
+            tag: "t".into(),
+            extent: Rect::default(),
+            border: None,
+            color: None,
+            alpha: None,
+            controls: vec![
+                button("BTN_GRAPHICS", 1, 100, -1, 2),
+                button("BTN_SOUND", 2, 140, 1, 3),
+                button("BTN_QUIT", 3, 180, 2, -1),
+                // Another column's: stays.
+                Control {
+                    extent: Rect {
+                        left: 300,
+                        top: 160,
+                        width: 200,
+                        height: 30,
+                    },
+                    ..button("LB_DESC", 4, 160, -1, -1)
+                },
+            ],
+            unread: Vec::new(),
+        };
+        super::insert_below(&mut gui, "BTN_SOUND", "BTN_VR");
+        let top = |tag: &str| gui.find(tag).map(|control| control.extent.top);
+        assert_eq!(top("BTN_VR"), Some(180));
+        assert_eq!(top("BTN_QUIT"), Some(220));
+        assert_eq!(top("LB_DESC"), Some(160));
+        let links = |tag: &str| gui.find(tag).and_then(|control| control.moveto);
+        let vr = gui.find("BTN_VR").map(|control| control.id);
+        assert_eq!(links("BTN_SOUND").map(|l| l.down), vr);
+        assert_eq!(links("BTN_VR").map(|l| (l.up, l.down)), Some((2, 3)));
+        assert_eq!(links("BTN_QUIT").map(|l| Some(l.up)), Some(vr));
     }
 }

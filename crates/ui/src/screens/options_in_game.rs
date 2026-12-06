@@ -23,6 +23,9 @@ use crate::vm::{BreakButton, ViewModel};
 
 /// The button that quits to the desktop, made from `BTN_QUIT` (`shape`).
 const DESKTOP: &str = "BTN_QUITDESKTOP";
+/// The VR fork's button to its options pages, under Sound (`shape`), only
+/// in a VR build (`ViewModel::vr`).
+const VR: &str = "BTN_VR";
 /// The box that asks before quitting, and what it quits to.
 const ASK: &str = "quit_confirm";
 const TO_MENU: &str = "menu";
@@ -50,6 +53,11 @@ impl Page for OptionsInGame {
             "BTN_LOADGAME" => enabled(vm.load_in_play),
             "BTN_QUIT" => text(strings::QUIT_TO_MENU),
             DESKTOP => text(strings::QUIT_TO_DESKTOP),
+            VR if !vm.vr => ControlState {
+                hidden: true,
+                ..ControlState::default()
+            },
+            VR => text("Virtual Reality"),
             _ => ControlState::default(),
         }
     }
@@ -72,6 +80,7 @@ impl Page for OptionsInGame {
             "BTN_FEEDBACK" => out.push(Intent::Open("options_feedback")),
             "BTN_GRAPHICS" => out.push(Intent::Open("options_graphics")),
             "BTN_SOUND" => out.push(Intent::Open("options_sound")),
+            VR if vm.vr => out.push(Intent::Open("options_vr")),
             _ => {}
         }
     }
@@ -80,9 +89,12 @@ impl Page for OptionsInGame {
         Some("BTN_GAMEPLAY")
     }
 
-    /// `BTN_QUIT`'s copy one button's pitch below it (`copy_below`).
+    /// `BTN_QUIT`'s copy one button's pitch below it (`copy_below`), and
+    /// the VR fork's button put in under Sound, the quits moved down a row
+    /// (`insert_below`; hidden outside a VR build).
     fn shape(&self, gui: &mut Gui) {
         crate::screens::copy_below(gui, "BTN_QUIT", DESKTOP);
+        crate::screens::insert_below(gui, "BTN_SOUND", VR);
     }
 }
 

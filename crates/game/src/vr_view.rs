@@ -2471,6 +2471,10 @@ fn anchor_to_camera(
     ),
     nudge: Res<body::LockNudge>,
     swap: Option<Res<crate::sim_host::SceneSwap>>,
+    (mut recent, mut console_eye): (
+        Local<std::collections::VecDeque<(f32, Vec3)>>,
+        Local<Option<Vec3>>,
+    ),
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
@@ -2496,6 +2500,7 @@ fn anchor_to_camera(
                 .and_then(|body| body.fighter.as_ref())
                 .is_some_and(|f| f.saber.lock.is_some())
         });
+    let console = ui.as_deref().is_some_and(|ui| ui.vm.computer.is_some());
     anchor.held = open.is_some_and(|open| open.0)
         || locked
         || ui.is_some_and(|ui| {
@@ -2574,7 +2579,40 @@ fn anchor_to_camera(
             camera.translation + forward
         }
     };
+    // A console (a computer's conversation through the character's eyes)
+    // holds the eyes where they stood just before it: KOTOR 2 moves the
+    // player onto a terminal's use point as its conversation starts (a
+    // jump of up to 2 m, seen as a pull), and the character's use
+    // animation sways its head meanwhile. Let go when it closes.
+    let now = time.elapsed_secs();
+    while recent
+        .front()
+        .is_some_and(|(at, _)| now - at > CONSOLE_EYE_BEFORE_S)
+    {
+        recent.pop_front();
+    }
+    match (console && anchor.first_person, *console_eye) {
+        (true, Some(held)) => anchor.eye = held,
+        (true, None) => {
+            let held = recent.front().map_or(anchor.eye, |(_, eye)| *eye);
+            info!(
+                "vr: a console's eyes held where they stood, {:.2} m from where the character's are now",
+                held.distance(anchor.eye)
+            );
+            *console_eye = Some(held);
+            anchor.eye = held;
+        }
+        (false, _) => {
+            *console_eye = None;
+            recent.push_back((now, anchor.eye));
+        }
+    }
 }
+
+/// How long before a console opens the eyes it holds were (s): before the
+/// jump onto the terminal's use point, which comes the frame its
+/// conversation starts (or a frame before it shows).
+const CONSOLE_EYE_BEFORE_S: f32 = 0.2;
 
 /// How far forward of the turret rig's camera the eyes stand (metres).
 const TURRET_FORWARD_M: f32 = 0.1;
