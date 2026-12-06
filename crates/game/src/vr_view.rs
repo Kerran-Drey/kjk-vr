@@ -123,6 +123,7 @@ impl Plugin for VrViewPlugin {
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
+            .init_resource::<ConsoleHold>()
             .insert_resource(crate::target_view::CycleHint(
                 ui::icons::VR_CYCLE.map(String::from),
             ))
@@ -2471,9 +2472,10 @@ fn anchor_to_camera(
     ),
     nudge: Res<body::LockNudge>,
     swap: Option<Res<crate::sim_host::SceneSwap>>,
-    (mut recent, mut console_eye): (
+    (mut recent, mut console_eye, mut console_hold): (
         Local<std::collections::VecDeque<(f32, Vec3)>>,
         Local<Option<Vec3>>,
+        ResMut<ConsoleHold>,
     ),
 ) {
     let Ok(camera) = cameras.single() else {
@@ -2591,6 +2593,7 @@ fn anchor_to_camera(
     {
         recent.pop_front();
     }
+    let actual = anchor.eye;
     match (console && anchor.first_person, *console_eye) {
         (true, Some(held)) => anchor.eye = held,
         (true, None) => {
@@ -2607,7 +2610,19 @@ fn anchor_to_camera(
             recent.push_back((now, anchor.eye));
         }
     }
+    // The drawn body goes with the held eyes (`body::reach`), not ahead of
+    // them where the game put the character.
+    let offset = anchor.eye - actual;
+    if console_hold.0 != offset {
+        console_hold.0 = offset;
+    }
 }
+
+/// How far the eyes are held from where the character's are while a
+/// console is up (`anchor_to_camera`; zero otherwise): the drawn own body
+/// is moved by as much (`body::reach`).
+#[derive(Resource, Default)]
+pub(crate) struct ConsoleHold(pub Vec3);
 
 /// How long before a console opens the eyes it holds were (s): before the
 /// jump onto the terminal's use point, which comes the frame its

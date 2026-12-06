@@ -582,10 +582,11 @@ pub(super) fn reach(
         Local<f32>,
     ),
     mut nudge: ResMut<LockNudge>,
-    (swap, doors, heights): (
+    (swap, doors, heights, console_hold): (
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::sim_host::PresentedDoors>>,
         Option<Res<crate::cast::BodyHeights>>,
+        Res<super::ConsoleHold>,
     ),
 ) {
     changed.put_back(&mut transforms);
@@ -675,8 +676,11 @@ pub(super) fn reach(
     ) && let Some(over) = world(parent, &transforms)
     {
         let wanted = head_at + back * settings.body_back - shoulders;
+        // A console holding the eyes back (`ConsoleHold`): the body held
+        // with them, not left where the game put the character.
         let wanted = Vec3::new(wanted.x, 0.0, wanted.z)
-            .clamp_length_max(settings.body_follow + settings.body_back.abs());
+            .clamp_length_max(settings.body_follow + settings.body_back.abs())
+            + console_hold.0;
         let moved = over.inverse().transform_vector3(wanted * w + nudge.0);
         if let Ok(mut root) = transforms.get_mut(body) {
             root.translation += moved;

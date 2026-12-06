@@ -24,6 +24,26 @@ reone    https://github.com/seedhartha/reone  GNU GPL v3
 xoreos   https://github.com/xoreos/xoreos     GNU GPL v3
 iw4L     https://github.com/vladtrc/iw4L      Apache License 2.0 (structure and working method)
 
+The VR fork (kjk VR, unofficial)
+--------------------------------
+The VR fork's own code (crates/vr, crates/game/src/vr_view and its hooks
+elsewhere, VR.md) is MIT licensed like the rest. It was written with an
+AI programming assistant (Claude, Anthropic). Unlike the behaviour
+references above, it is not a clean-room work as to the following
+project, whose source code was read while it was written, as a reference
+for how VR lightsaber play, weapon alignment and Touch controls can work:
+
+JKXR (Jedi Academy VR, Team Beef)  https://github.com/DrBeef/JKXR  GNU GPL v2
+
+No code from JKXR (or from OpenJK, on which it is built) is included,
+translated or adapted: kjk VR is written in Rust for a different engine,
+and only ideas (such as a swing past a speed counting as an attack) are
+shared.
+
+kjk VR is built with bevy_oxr (https://github.com/awtterpip/bevy_oxr, MIT
+or Apache-2.0) and, on Windows, links the Khronos OpenXR loader
+(Apache-2.0); THIRD-PARTY-LICENSES.html lists them with the other crates.
+
 Steam
 -----
 Binary releases do not include Steam. A build made from source with the

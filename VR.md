@@ -1,0 +1,128 @@
+# kjk VR (unofficial)
+
+**kjk VR** is an unofficial fork of [kjk](https://github.com/kjk-engine/kjk) that plays *Star Wars: Knights of the Old Republic* (with Jedi Academy's combat) in a PC VR headset. You see the game through the character's eyes and use the controllers as hands: you swing a lightsaber yourself, aim a blaster with your hand, throw grenades and cast Force powers with gestures.
+
+It is a fan project. It is not made, endorsed or supported by the kjk maintainers, Lucasfilm, Disney, BioWare, Obsidian, Raven, Aspyr or Meta. Please report problems with the VR fork to the fork, not to kjk.
+
+> Status: **first alpha**. Tested end to end on a Meta Quest 3 over Virtual Desktop on Windows. Expect rough edges (see *Known issues*).
+
+## What you need
+
+- **Windows 10/11 PC** that runs kjk well. VR renders the scene twice, so leave headroom. Development used an RTX 5070 Ti.
+- **A PC VR headset with an OpenXR runtime**, for example:
+  - Meta Quest over Virtual Desktop (VDXR), Air Link or Link;
+  - any SteamVR headset.
+
+  The controls are written for Meta Touch controllers. Other controllers work only as far as your runtime maps them to Touch.
+- **Your own copies of the games**, the same as for kjk:
+  - *Star Wars: Knights of the Old Republic*: the campaign.
+  - *Star Wars Jedi Knight: Jedi Academy*: movement, sabers and the Force.
+  - *Star Wars: Knights of the Old Republic II*: the menus' look.
+
+  No game data comes with kjk VR.
+
+## Installing and starting
+
+1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
+2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
+3. Run `kjk.exe`. The first start asks for your game installs, as kjk does.
+4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
+
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
+
+## What it does
+
+### Playing in first person
+- **Head tracking and room scale.** Your head turns the character's view, and you can lean and look around. The view sits at the character's standing eye height, which you can change in the settings.
+- **Turning:** snap turning by default. Smooth turning (45–360°/s) is in the settings.
+- **Third person:** a long press of the menu button switches between first and third person. In third person with a gun out, you aim with the right controller.
+- **Scenes:** conversations and cutscenes play around you, or on a flat screen if you prefer. Movies always play on a screen. Swoop races and the Ebon Hawk's turret put you in the seat.
+- **Loading:** the world stays black until a level has fully loaded.
+
+### Your body
+Choose one of three body modes:
+- **Full body:** in first person you see your character's body, without its head. Its arms reach for the controllers and its hands turn with them.
+- **Weapons only:** no body. You have floating hands, which disappear while they hold a weapon.
+- **Hands only:** no body. You have floating hands, which stay visible while they grip a weapon.
+
+### Fighting
+- **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks.
+- **Calmer foes.** Enemies take turns, back off and circle instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
+- **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
+- **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
+- **The Force:**
+  - Powers come from your left hand.
+  - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose.
+  - The power wheel opens in front of you.
+
+### Interface
+- **Menu panel:** menus, the HUD and the map float in front of you.
+- **Forearm HUD:** health and Force bars, plus status toggles, on your left forearm.
+- **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
+- **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
+
+### Settings
+Everything VR-specific (about 120 settings) can be set in the game:
+- **Options → Virtual Reality**, in the main menu and in the in-game menu;
+- or by editing `vr.ini`. The game picks up changes while running.
+
+The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+
+## Controls (Meta Touch)
+
+| Action | Controls |
+|---|---|
+| Look | your head |
+| Move | left stick |
+| Turn | right stick across (snap, or smooth) |
+| Jump / crouch | right stick up / down |
+| Attack | right trigger; with 1:1 blades, swing the saber (an unlit one lights) |
+| Saber throw | right trigger held, swing sideways, let go |
+| Grenade throw | grenade ready: right trigger held, throw, let go |
+| Saber lock | press the right trigger fast |
+| Two-handed grip | left grip on the right hand's weapon |
+| Force power | left trigger: the action bar's left slot |
+| Force gesture | hold the left stick in and move the left hand |
+| Use / interact | X |
+| Choose an action on a target | right grip + right stick up / down |
+| Saber throw / kata / ranged feat | B |
+| Next feat attack | right grip + B |
+| Action bar's right slot | A (tap) |
+| Cycle an action bar slot | left grip + X; right grip + A |
+| Switch party leader | A (double tap) |
+| Weapon set | Y (tap), or right grip + Y |
+| Solo mode | Y (double tap) |
+| Stealth | Y (long press) |
+| Holster | right stick click (tap) |
+| Saber style (staff single/double) | right stick click (long press) |
+| Power wheel | grip + trigger of the same hand |
+| Skip a movie or cutscene line | A |
+| Menu | menu button (tap) |
+| First / third person | menu button (long press) |
+| Aim in third person (gun out) | point the right controller |
+| Swoop race | left stick across steers; right trigger, A, right stick up |
+| Ebon Hawk turret | right stick turns and tilts; right trigger fires |
+| Menus | point with the right controller, right trigger chooses |
+
+## Known issues (alpha)
+
+- No shadows in the headset (the flat window has them).
+- In hands-only and weapons-only modes the hands' lighting may flicker.
+- A few of KOTOR 2's terminals move your character onto their spot when used. Your view stays put while the console is open, then catches up when it closes.
+- Some story moments are untested in VR: disguises and suits, the Handmaiden's sparring, the Leviathan's space suits, Malachor's Remote, party splits.
+- Comments you add to `vr.ini` by hand are lost when the in-game menu saves it.
+- Windows only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
+
+## Credits
+
+- **kjk** by the kjk contributors (MIT License), which this fork builds on. All of kjk's credits apply: see `NOTICE.txt`.
+- **bevy_oxr** (OpenXR for Bevy) by its contributors (MIT / Apache-2.0).
+- **The Khronos OpenXR loader**, linked into `kjk.exe` (Apache-2.0).
+- **Jedi Academy VR (JKXR)** by Team Beef was an inspiration and a reference for how VR lightsaber play and Touch controls can work. No code from it is included: see `NOTICE.txt`.
+- The VR fork's code was written with Claude (Anthropic) as the programming assistant.
+
+Star Wars, Knights of the Old Republic and Jedi Academy are trademarks of their respective owners. kjk VR is not affiliated with or endorsed by them.
+
+## Licence
+
+The fork is MIT-licensed like kjk (`LICENSE.txt`). The libraries it is built from keep their own licences (`THIRD-PARTY-LICENSES.html`).
