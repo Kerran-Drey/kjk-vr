@@ -71,13 +71,14 @@ Choose one of three body modes:
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
 - **The Force:**
-  - Powers come from your left hand.
-  - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose.
-  - The power wheel opens in front of you.
+  - Your active force power fires from your left hand when you press the left trigger.
+  - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose. You can configure which force power fires with which gesture in the VR options in the menu, or configure them in the ini. In the ini, you also have the option to fire a force power at a lower level than you currently have.
 
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
 - **Forearm HUD:** health and Force bars, plus status toggles, on your left forearm.
+- **Power Wheel:** pressing grip and trigger on any controller opens the power wheel, where you can select any item or force power your character has.
+- **Action Bar:** configure your action bar from the ingame menu, adding feats, force powers or items. In game, pressing grip on the left hand let's you cycle through force powers with X. Pressing the right grip lets you cycle through your items.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 
