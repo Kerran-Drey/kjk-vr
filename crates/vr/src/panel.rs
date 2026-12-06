@@ -151,7 +151,9 @@ pub(crate) fn on_top(base: StandardMaterial) -> PanelMaterial {
 fn on_top_or_tested(mut base: StandardMaterial, tested: bool) -> PanelMaterial {
     base.fog_enabled = false;
     if !tested {
-        base.depth_bias = ON_TOP_SORT_M;
+        // On top of the bias it was given: the menu pointer's (laser.rs)
+        // keeps it drawn after the panel it points at.
+        base.depth_bias += ON_TOP_SORT_M;
     }
     ExtendedMaterial {
         base,
