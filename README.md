@@ -5,15 +5,13 @@
 
 <p align="center"><img src="docs/logo/banner.png" alt="kjk: KOTOR 1, KOTOR 2, in co-op with Jedi Academy combat"></p>
 
-# kjk
+# kjk VR
 
-<p align="center">
-  <a href="https://github.com/kjk-engine/kjk-launcher/releases/latest"><b>Download the launcher</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://kjkengine.com"><b>Website</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://discord.gg/Htk4tTXCbA"><b>Join the Discord</b></a>
-</p>
+**kjk VR** is an unofficial fork of [kjk](https://github.com/kjk-engine/kjk) that plays *Star Wars: Knights of the Old Republic* (with Jedi Academy's combat) in a PC VR headset. You see the game through the character's eyes and use the controllers as hands: you swing a lightsaber yourself, aim a blaster with your hand, throw grenades and cast Force powers with gestures.
+
+It is a fan project. It is not made, endorsed or supported by the kjk maintainers, Lucasfilm, Disney, BioWare, Obsidian, Raven, Aspyr or Meta. Please report problems with the VR fork to the fork, not to kjk.
+
+> Status: **first alpha**. Tested end to end on a Meta Quest 3 over Virtual Desktop on Windows. Expect rough edges (see *Known issues*).
 
 A Rust engine (Bevy, wgpu) that plays **KOTOR** and **KOTOR II** with
 **Jedi Academy**'s real-time movement, sabers and Force, plus native co-op.
@@ -26,15 +24,7 @@ in any release.**
 - **[The Discord](https://discord.gg/Htk4tTXCbA)** is where players ask for
   help, report bugs and share mods. New releases are announced there.
 
-## How to play
-
-# kjk VR (unofficial)
-
-**kjk VR** is an unofficial fork of [kjk](https://github.com/kjk-engine/kjk) that plays *Star Wars: Knights of the Old Republic* (with Jedi Academy's combat) in a PC VR headset. You see the game through the character's eyes and use the controllers as hands: you swing a lightsaber yourself, aim a blaster with your hand, throw grenades and cast Force powers with gestures.
-
-It is a fan project. It is not made, endorsed or supported by the kjk maintainers, Lucasfilm, Disney, BioWare, Obsidian, Raven, Aspyr or Meta. Please report problems with the VR fork to the fork, not to kjk.
-
-> Status: **first alpha**. Tested end to end on a Meta Quest 3 over Virtual Desktop on Windows. Expect rough edges (see *Known issues*).
+# How to play
 
 ## What you need
 
