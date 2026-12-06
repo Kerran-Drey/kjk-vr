@@ -231,8 +231,16 @@ struct MenuScene {
 /// upgrade benches), and when each view kept its layer for good, the 49th
 /// asked Bevy for layer 64 and the game crashed (issue 530).
 fn free_layer(taken: &BTreeSet<usize>) -> Option<usize> {
-    (FIRST_LAYER..END_LAYER).find(|layer| !taken.contains(layer))
+    (FIRST_LAYER..END_LAYER)
+        .filter(|layer| !RESERVED_LAYERS.contains(layer))
+        .find(|layer| !taken.contains(layer))
 }
+
+/// Layers no view takes: the VR fork's headset panel (20, 21: its eyes draw
+/// them, so a view there showed its model and smoke in the world beside
+/// the player, character creation's fifth class tile) and its eyes'
+/// nothing-layer (31).
+pub(crate) const RESERVED_LAYERS: [usize; 3] = [20, 21, 31];
 
 /// The views, by their texture id.
 #[derive(Resource, Default)]

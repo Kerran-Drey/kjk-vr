@@ -141,19 +141,28 @@ impl MaterialExtension for OnTop {
 pub(crate) type PanelMaterial = ExtendedMaterial<StandardMaterial, OnTop>;
 
 pub(crate) fn on_top(base: StandardMaterial) -> PanelMaterial {
-    ExtendedMaterial {
-        base,
-        extension: OnTop { tested: false },
-    }
+    on_top_or_tested(base, false)
 }
 
-/// `on_top`, or depth tested (`Piece::tested`).
-fn on_top_or_tested(base: StandardMaterial, tested: bool) -> PanelMaterial {
+/// `on_top`, or depth tested (`Piece::tested`). Never fogged (an area's
+/// fog greyed a menu, Kashyyyk's); one on top also drawn after everything
+/// see-through nearer than it (grass, smoke, a blade between the panel and
+/// the eyes drew over it): its sorting distance `ON_TOP_SORT_M` nearer.
+fn on_top_or_tested(mut base: StandardMaterial, tested: bool) -> PanelMaterial {
+    base.fog_enabled = false;
+    if !tested {
+        base.depth_bias = ON_TOP_SORT_M;
+    }
     ExtendedMaterial {
         base,
         extension: OnTop { tested },
     }
 }
+
+/// How much nearer than it stands a piece drawn on top sorts among what is
+/// see-through (metres; Bevy's `depth_bias`, which only sorts it: it writes
+/// no depth and tests none).
+const ON_TOP_SORT_M: f32 = 1000.0;
 
 /// A piece of an image on the panel: the part `uv` (0 to 1, from the
 /// image's top left) of `image`, its middle at `at` and `size` across and

@@ -84,9 +84,10 @@ pub(super) fn own_hand<const SIDE: usize>(
         &MeshMaterial3d<OdysseyMaterial>,
         Option<&bevy::mesh::MeshTag>,
     )>,
-    (mut meshes, bindposes): (
+    (mut meshes, bindposes, mut materials): (
         ResMut<Assets<Mesh>>,
         Res<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<OdysseyMaterial>>,
     ),
     mut hands: Query<(Entity, &OwnHand, &mut Visibility, &mut Transform)>,
     mut has: ResMut<HasOwnHand>,
@@ -151,7 +152,14 @@ pub(super) fn own_hand<const SIDE: usize>(
                         ))
                         .id();
                     let count = parts.len();
+                    let test = hand_test();
                     for (mesh, material, tag) in parts {
+                        let material = test.material(material, &mut materials);
+                        if test.attrs
+                            && let Some(mut mesh) = meshes.get_mut(&mesh)
+                        {
+                            with_body_attributes(&mut mesh);
+                        }
                         let mut part = commands.spawn((
                             Mesh3d(mesh),
                             material,
@@ -159,7 +167,7 @@ pub(super) fn own_hand<const SIDE: usize>(
                             bevy::camera::visibility::NoFrustumCulling,
                             ChildOf(hand),
                         ));
-                        if let Some(tag) = tag {
+                        if let Some(tag) = tag.filter(|_| !test.untag) {
                             part.insert(tag);
                         }
                     }
@@ -400,9 +408,10 @@ pub(super) fn hands_only(
         &MeshMaterial3d<OdysseyMaterial>,
         Option<&bevy::mesh::MeshTag>,
     )>,
-    (mut meshes, bindposes): (
+    (mut meshes, bindposes, mut materials): (
         ResMut<Assets<Mesh>>,
         Res<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<OdysseyMaterial>>,
     ),
     drawn: Query<Entity, With<BodyHand>>,
     (mut cut_from, mut retry, time): (Local<CutFrom>, Local<Retry>, Res<Time>),
@@ -528,17 +537,22 @@ pub(super) fn hands_only(
                 if piece.indices.is_empty() {
                     continue;
                 }
+                let test = hand_test();
+                let mut mesh = skinned_mesh(&piece);
+                if test.attrs {
+                    with_body_attributes(&mut mesh);
+                }
                 let mut part = commands.spawn((
                     BodyHand,
-                    Mesh3d(meshes.add(skinned_mesh(&piece))),
+                    Mesh3d(meshes.add(mesh)),
                     skin.clone(),
-                    material.clone(),
+                    test.material(material.clone(), &mut materials),
                     Transform::IDENTITY,
                     Visibility::Visible,
                     bevy::camera::visibility::NoFrustumCulling,
                     ChildOf(entity),
                 ));
-                if let Some(tag) = tag {
+                if let Some(tag) = tag.filter(|_| !test.untag) {
                     part.insert(tag.clone());
                 }
                 count += 1;
@@ -554,6 +568,66 @@ pub(super) fn hands_only(
     info!("vr: hands only: the body's two hands cut from it ({count} meshes)");
     *retry = Retry::default();
     *cut_from = now;
+}
+
+/// A trial of the drawn hands' look (`KJK_VR_HANDS`, words joined by
+/// commas), to find what makes their light flicker without the body
+/// (modes 0 and 2): `untag` draws them without the body's tag (its probe
+/// light, shadows and tiles), `copy` with a copy of its material, `attrs`
+/// with the vertex attributes the body's meshes have (`UV_1`, colours).
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct HandTest {
+    untag: bool,
+    copy: bool,
+    attrs: bool,
+}
+
+impl HandTest {
+    /// The material a hand is drawn with: the body's, or a copy.
+    fn material(
+        self,
+        body: MeshMaterial3d<OdysseyMaterial>,
+        materials: &mut Assets<OdysseyMaterial>,
+    ) -> MeshMaterial3d<OdysseyMaterial> {
+        match materials.get(&body.0).filter(|_| self.copy).cloned() {
+            Some(copy) => MeshMaterial3d(materials.add(copy)),
+            None => body,
+        }
+    }
+}
+
+/// `KJK_VR_HANDS`, read once (and logged when set).
+fn hand_test() -> HandTest {
+    static TEST: std::sync::OnceLock<HandTest> = std::sync::OnceLock::new();
+    *TEST.get_or_init(|| {
+        let words = std::env::var("KJK_VR_HANDS").unwrap_or_else(|_| String::new());
+        let has = |word: &str| {
+            words
+                .split(',')
+                .any(|w| w.trim().eq_ignore_ascii_case(word))
+        };
+        let test = HandTest {
+            untag: has("untag"),
+            copy: has("copy"),
+            attrs: has("attrs"),
+        };
+        if !words.is_empty() {
+            info!("vr: the hands drawn as a trial: {test:?} (KJK_VR_HANDS={words})");
+        }
+        test
+    })
+}
+
+/// The vertex attributes a body's mesh has and a cut piece lacks: the
+/// second UVs (zero) and the colours (white).
+fn with_body_attributes(mesh: &mut Mesh) {
+    let count = mesh.count_vertices();
+    if mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none() {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; count]);
+    }
+    if mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_none() {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count]);
+    }
 }
 
 /// A skinned Bevy mesh of `piece` (its joints and weights kept).

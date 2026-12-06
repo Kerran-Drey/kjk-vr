@@ -1665,6 +1665,9 @@ const STATUS_MARGIN: f32 = 0.008;
 /// How much is kept round each part hung on a forearm (share of the view).
 const WRIST_MARGIN: f32 = 0.004;
 
+/// The room round the action bar cut out of the HUD (share of the view).
+const BAR_MARGIN: f32 = 0.012;
+
 /// The middle of the view a crosshair is drawn in: `size` of its height
 /// tall, as wide (a square) in a view `aspect` wide to its height.
 fn crosshair_rect(aspect: f32, size: f32) -> Rect {
@@ -2174,7 +2177,14 @@ fn feed_panel(
     }
     // The lit stealth and solo toggles, on the forearm past the bars.
     let toggles: Vec<Rect> = [stealth, solo].into_iter().flatten().collect();
-    let [map, bar, portraits, quick] = [map, bar, portraits, quick].map(grown);
+    let [map, portraits, quick] = [map, portraits, quick].map(grown);
+    // The action bar with more room: its slots' frames stand a little past
+    // their controls, and a sliver of one stayed on the HUD when the bar
+    // hid (seen on the ground, lower left).
+    let bar = bar.map(|part| {
+        part.inflate(BAR_MARGIN)
+            .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
+    });
     // A menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
     // columns spread.
@@ -2724,6 +2734,16 @@ fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>)
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn the_screens_3d_views_keep_off_the_headsets_layers() {
+        for layer in [vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER, 31] {
+            assert!(
+                crate::gui_scene::RESERVED_LAYERS.contains(&layer),
+                "{layer}"
+            );
+        }
+    }
 
     #[test]
     fn the_room_round_the_icons_stops_short_of_their_neighbours() {
