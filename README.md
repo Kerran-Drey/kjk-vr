@@ -1,3 +1,8 @@
+> **This is kjk VR (unofficial)**, a fork of kjk that plays in a PC VR headset.
+> Read **[VR.md](VR.md)** for what it does, how to install it and its controls,
+> and get it from this repository's Releases. It is not made or supported by the
+> kjk maintainers: report its problems here. The rest of this page is kjk's own.
+
 <p align="center"><img src="docs/logo/banner.png" alt="kjk: KOTOR 1, KOTOR 2, in co-op with Jedi Academy combat"></p>
 
 # kjk

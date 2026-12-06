@@ -25,11 +25,27 @@
 //! SDK's development ones), the SDK's licence and the third-party notices
 //! of its programming guide (section 9.5 on), read out of the PDF by
 //! `pdftotext`.
+//!
+//! `--vr` (Windows; the VR fork's, kjk VR) builds kjk with the `vr`
+//! feature (OpenXR; its loader is linked in, so no DLL ships) and stages
+//! `VR.md` beside it as `README-VR.txt`, the readme saying so first.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::{git, repo_root};
+
+/// What a kjk VR package's readme says first (`--vr`).
+const VR_README: &str = "\
+kjk VR (unofficial)
+===================
+
+This is kjk VR, an unofficial fork of kjk that plays in a PC VR headset
+through OpenXR. Read README-VR.txt first: what you need, how to start it,
+the controls and the known issues. It is not made or supported by the kjk
+maintainers: report its problems to the fork.
+
+";
 
 /// What the player reads first, beside the program.
 const PLAYERS_README: &str = "\
@@ -133,12 +149,14 @@ the code in it. NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut skip_build = false;
     let mut dlss = false;
+    let mut vr = false;
     let mut profile: Option<PathBuf> = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--skip-build" => skip_build = true,
             "--dlss" => dlss = true,
+            "--vr" => vr = true,
             "--pgo" => {
                 let path = args
                     .next()
@@ -151,17 +169,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             other => {
                 return Err(format!(
-                    "dist: unknown option {other} (--skip-build, --dlss, --pgo <profile>)"
+                    "dist: unknown option {other} (--skip-build, --dlss, --vr, --pgo <profile>)"
                 ));
             }
         }
     }
     // The SDK's folder, checked before a build that would need it.
     let dlss_sdk = dlss.then(Dlss::from_env).transpose()?;
-    let kjk_features: &[&str] = if dlss {
-        &["--no-default-features", "--features", "dlss"]
-    } else {
-        &["--no-default-features"]
+    if vr && std::env::consts::OS != "windows" {
+        return Err("dist: --vr packs for Windows only (PC VR through OpenXR)".to_string());
+    }
+    let kjk_features: &[&str] = match (dlss, vr) {
+        (true, true) => &["--no-default-features", "--features", "dlss,vr"],
+        (true, false) => &["--no-default-features", "--features", "dlss"],
+        (false, true) => &["--no-default-features", "--features", "vr"],
+        (false, false) => &["--no-default-features"],
     };
     // Each program and the features it is built (and its licences read) with.
     let programs = [(KJK, kjk_features), (EDITOR, &[])];
@@ -263,6 +285,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             format!("{PLAYERS_README}{LEGAL_README_DLSS}{DLSS_README}")
         }
         None => format!("{PLAYERS_README}{LEGAL_README}"),
+    };
+    let readme = if vr {
+        copy(&root.join("VR.md"), &stage.join("README-VR.txt"))?;
+        format!("{VR_README}{readme}")
+    } else {
+        readme
     };
     write(&stage.join("README.txt"), &readme)?;
     copy(&root.join("LICENSE"), &stage.join("LICENSE.txt"))?;
