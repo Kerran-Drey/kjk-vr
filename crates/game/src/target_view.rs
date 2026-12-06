@@ -641,7 +641,13 @@ impl Plugin for TargetViewPlugin {
                     headless.is_some_and(|headless| headless.0)
                 }),
             )
-            .add_systems(PostUpdate, transition.after(crate::play_view::Drawn));
+            .add_systems(PostUpdate, transition.after(crate::play_view::Drawn))
+            .add_systems(
+                PostUpdate,
+                moves_after_use
+                    .after(target)
+                    .run_if(resource_exists::<UseWhereStanding>),
+            );
     }
 }
 
@@ -655,12 +661,62 @@ type Shown = (ObjectKind, String, Option<(i32, i32)>, Vec<Choice>, bool);
 #[derive(Resource, Default)]
 pub struct UseWhereStanding;
 
+/// The uses logged so far (the VR fork's, with `UseWhereStanding`): the
+/// player's moves in the seconds after each are logged (`moves_after_use`),
+/// to tell a walk from a move made by a script or the conversation.
+#[derive(Resource, Default)]
+pub struct UsesLogged(pub u32);
+
+/// How long after a use the player's moves are logged (s).
+const MOVES_LOGGED_S: f32 = 3.0;
+
+/// After each use logged (`UsesLogged`), every step the player's body moves
+/// in the next `MOVES_LOGGED_S` (more than 2 cm), logged with how far and
+/// how long after the use: a walk shows as many short steps, a script's
+/// jump as one long one.
+fn moves_after_use(
+    presented: Option<Res<PresentedSnapshot>>,
+    own: Option<Res<OwnSeat>>,
+    uses: Option<Res<UsesLogged>>,
+    time: Res<Time<Real>>,
+    mut watched: Local<(u32, f32, Option<[f32; 3]>)>,
+) {
+    let Some(uses) = uses else {
+        return;
+    };
+    let origin = presented
+        .as_deref()
+        .zip(own.as_deref())
+        .and_then(|(presented, own)| Some(presented.0.current().standing(own.0)?.player?.origin));
+    if watched.0 != uses.0 {
+        *watched = (uses.0, 0.0, origin);
+        return;
+    }
+    if watched.1 >= MOVES_LOGGED_S {
+        return;
+    }
+    watched.1 += time.delta_secs();
+    let (Some(now), Some(before)) = (origin, watched.2) else {
+        watched.2 = origin;
+        return;
+    };
+    let moved = sim::math::flat_distance(now, before) * collision::UNIT;
+    if moved > 0.02 {
+        info!(
+            "vr: after the use, {:.2} s: the player moved {moved:.2} m to {now:?} (units)",
+            watched.1
+        );
+        watched.2 = Some(now);
+    }
+}
+
 /// Present (the VR fork's), the buttons shown for stepping through a
 /// target's actions, back then on, whatever plays (its controllers' grip
 /// and stick, `ui::icons::VR_CYCLE`).
 #[derive(Resource)]
 pub struct CycleHint(pub [String; 2]);
 
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn target(
     presented: Option<Res<PresentedSnapshot>>,
     (own, swap, aim, fire): (
@@ -684,12 +740,16 @@ fn target(
     ),
     time: Res<Time<Real>>,
     mut targeted: ResMut<Targeted>,
-    (mut facts, dump_due, pinned, doors, (where_standing, cycle_hint)): (
+    (mut facts, dump_due, pinned, doors, (where_standing, cycle_hint, mut uses_logged)): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
         Res<Pinned>,
         Res<crate::sim_host::PresentedDoors>,
-        (Option<Res<UseWhereStanding>>, Option<Res<CycleHint>>),
+        (
+            Option<Res<UseWhereStanding>>,
+            Option<Res<CycleHint>>,
+            Option<ResMut<UsesLogged>>,
+        ),
     ),
     (mut made, mut spread): (Local<sim::walk::MadeWalls>, Local<Option<f32>>),
 ) {
@@ -1063,10 +1123,15 @@ fn target(
         if where_standing.is_some() && kind == sim::module::ObjectKind::Placeable {
             let feet = sim::target::feet_at(ps.origin);
             info!(
-                "vr: use {choice:?} on placeable {index}: from where standing {here} (to its feet {:.2} m, its use point {:.2} m)",
+                "vr: use {choice:?} on placeable {index}: from where standing {here} (to its feet {:.2} m, its use point {:.2} m); the player at {:?}, its use point at {:?} (units)",
                 sim::math::flat_distance(feet, to),
                 sim::math::flat_distance(feet, spot.at),
+                ps.origin,
+                spot.at.map(|metres| metres / collision::UNIT),
             );
+            if let Some(uses) = uses_logged.as_deref_mut() {
+                uses.0 = uses.0.wrapping_add(1);
+            }
         }
         if here || Walk::near(&ps, spot) {
             act(&mut targeted, choice);

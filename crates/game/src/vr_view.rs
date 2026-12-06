@@ -122,6 +122,7 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .init_resource::<crate::target_view::UseWhereStanding>()
+            .init_resource::<crate::target_view::UsesLogged>()
             .insert_resource(crate::target_view::CycleHint(
                 ui::icons::VR_CYCLE.map(String::from),
             ))

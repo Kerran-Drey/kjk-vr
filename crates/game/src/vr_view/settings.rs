@@ -1764,18 +1764,10 @@ mod tests {
 
     #[test]
     fn every_key_is_on_a_vr_options_page_and_its_numbers_are_shown_as_written() {
-        let on_pages: Vec<&str> = [
-            "options_vr",
-            "options_vr_body",
-            "options_vr_weapons",
-            "options_vr_blades",
-            "options_vr_hud",
-            "options_vr_wrist",
-            "options_vr_talk",
-        ]
-        .into_iter()
-        .flat_map(ui::screens::options::page_keys)
-        .collect();
+        let on_pages: Vec<&str> = ui::screens::options::vr_pages()
+            .into_iter()
+            .flat_map(ui::screens::options::page_keys)
+            .collect();
         for entry in &KEYS {
             let key = format!("{MENU_PREFIX}{}", entry.name);
             assert!(on_pages.contains(&key.as_str()), "{key} on no page");

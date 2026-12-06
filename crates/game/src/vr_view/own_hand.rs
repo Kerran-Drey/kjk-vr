@@ -42,6 +42,18 @@ pub(super) struct OwnHand(usize);
 #[derive(Resource, Default)]
 pub(crate) struct HasOwnHand(pub [bool; 2]);
 
+/// How often a hand that could not be cut yet is tried again (s), and how
+/// many times in all, before it is taken to have none.
+const CUT_RETRY_S: f32 = 0.25;
+const CUT_TRIES: u32 = 40;
+
+/// The tries at cutting a hand from a body not posed yet (`CUT_RETRY_S`).
+#[derive(Default)]
+pub(super) struct Retry {
+    wait: f32,
+    tries: u32,
+}
+
 /// What the hand was cut from: the body and its meshes.
 #[derive(Default, PartialEq)]
 pub(super) struct CutFrom {
@@ -78,7 +90,7 @@ pub(super) fn own_hand<const SIDE: usize>(
     ),
     mut hands: Query<(Entity, &OwnHand, &mut Visibility, &mut Transform)>,
     mut has: ResMut<HasOwnHand>,
-    mut cut_from: Local<CutFrom>,
+    (mut cut_from, mut retry, time): (Local<CutFrom>, Local<Retry>, Res<Time>),
 ) {
     let body = held
         .as_deref()
@@ -111,7 +123,8 @@ pub(super) fn own_hand<const SIDE: usize>(
             .collect(),
     };
     let ready = now.meshes.iter().all(|id| meshes.get(*id).is_some());
-    if *cut_from != now && ready {
+    retry.wait -= time.delta_secs();
+    if *cut_from != now && ready && retry.wait <= 0.0 {
         for (hand, side, ..) in &hands {
             if side.0 == SIDE {
                 commands.entity(hand).despawn();
@@ -152,24 +165,44 @@ pub(super) fn own_hand<const SIDE: usize>(
                     }
                     has.0[SIDE] = true;
                     let side = if left { "left" } else { "right" };
-                    info!("vr: the character's own {side} hand cut from its body ({count} meshes)");
+                    info!(
+                        "vr: the character's own {side} hand cut from its body ({count} meshes, try {})",
+                        retry.tries + 1
+                    );
+                    *retry = Retry::default();
+                }
+                // Not posed yet (its bones all in one place the first
+                // frames): tried again shortly, a few times.
+                None if retry.tries + 1 < CUT_TRIES => {
+                    retry.tries += 1;
+                    retry.wait = CUT_RETRY_S;
+                    return;
                 }
                 None => {
                     let side = if left { "left" } else { "right" };
-                    info!("vr: no {side} hand to cut from the body: none drawn")
+                    info!(
+                        "vr: no {side} hand to cut from the body after {CUT_TRIES} tries: none drawn"
+                    );
+                    *retry = Retry::default();
                 }
             }
+        } else if body.is_some() && lhand.is_some() {
+            // No controller to hang it from yet: tried again.
+            retry.wait = CUT_RETRY_S;
+            return;
         }
         *cut_from = now;
     }
     // Shown with that hand empty (the right's weapon none or holstered),
-    // no menu up and, for the left, no hilt in both hands.
+    // no menu up and, for the left, not on the right's weapon.
     let menu = claim.0 || open.is_some_and(|open| open.0);
     let empty = held
         .as_deref()
         .is_some_and(|held| held.body.is_some() && held.hands[SIDE].is_none());
     let tracked = aims().next().is_some_and(|(_, tracked, _)| tracked.0);
-    let gripping = left && two_handed.0 && two_handed.1.blade;
+    // The left hand on the right's weapon (any: a hilt or a gun) shows
+    // neither: the weapon is held.
+    let gripping = left && two_handed.0;
     let shown = if empty && tracked && !menu && !gripping && !arms.shown {
         Visibility::Inherited
     } else {
@@ -372,7 +405,7 @@ pub(super) fn hands_only(
         Res<Assets<SkinnedMeshInverseBindposes>>,
     ),
     drawn: Query<Entity, With<BodyHand>>,
-    mut cut_from: Local<CutFrom>,
+    (mut cut_from, mut retry, time): (Local<CutFrom>, Local<Retry>, Res<Time>),
 ) {
     let body = held
         .as_deref()
@@ -401,7 +434,8 @@ pub(super) fn hands_only(
             .collect(),
     };
     let ready = now.meshes.iter().all(|id| meshes.get(*id).is_some());
-    if *cut_from == now || !ready {
+    retry.wait -= time.delta_secs();
+    if *cut_from == now || !ready || retry.wait > 0.0 {
         return;
     }
     for piece in &drawn {
@@ -511,7 +545,14 @@ pub(super) fn hands_only(
             }
         }
     }
+    // None cut (the body not posed yet): tried again shortly, a few times.
+    if count == 0 && retry.tries + 1 < CUT_TRIES {
+        retry.tries += 1;
+        retry.wait = CUT_RETRY_S;
+        return;
+    }
     info!("vr: hands only: the body's two hands cut from it ({count} meshes)");
+    *retry = Retry::default();
     *cut_from = now;
 }
 

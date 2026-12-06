@@ -765,6 +765,13 @@ enum Reshape {
     Under(&'static str, &'static str),
     /// A control drawn as another is.
     Like(&'static str, &'static str),
+    /// Copies of a button (`style`) stacked under the lowest of a column of
+    /// controls, whichever it is in the game's layout (the VR fork's).
+    StackLowest(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
 }
 
 /// Each page's changes to its layout: the camera page's three buttons under
@@ -774,7 +781,17 @@ enum Reshape {
 const RESHAPED: [(&str, Reshape); 5] = [
     (
         "options",
-        Reshape::Stack(("BTN_SOUND", "BTN_AUTOPAUSE"), &["BTN_VR"]),
+        Reshape::StackLowest(
+            "BTN_SOUND",
+            &[
+                "BTN_GAMEPLAY",
+                "BTN_FEEDBACK",
+                "BTN_GRAPHICS",
+                "BTN_SOUND",
+                "BTN_AUTOPAUSE",
+            ],
+            &["BTN_VR"],
+        ),
     ),
     (
         "options_camera",
@@ -1376,6 +1393,53 @@ const fn vr_row(
 
 include!("options_vr.rs");
 
+/// The graphics list with the VR fork's way to its pages first, in a VR
+/// build (`vm.vr`): the one way to them in play, whose options page has
+/// no room for another button.
+const VR_GRAPHICS: [Line; GRAPHICS.len() + 2] = prepended(
+    [
+        section("Virtual Reality"),
+        open_page(
+            "Virtual Reality",
+            "The headset's own settings: comfort, body and hands, weapons, blade fighting, the HUD, consoles, scenes and the headset image. They are kept in vr.ini.",
+            "options_vr",
+        ),
+    ],
+    GRAPHICS,
+);
+
+/// `first` and then `rest`, as one list (`M` = 2 + `N`).
+const fn prepended<const N: usize, const M: usize>(first: [Line; 2], rest: [Line; N]) -> [Line; M] {
+    assert!(M == N + 2);
+    let mut out = [first[0]; M];
+    out[1] = first[1];
+    let mut at = 0;
+    while at < N {
+        out[at + 2] = rest[at];
+        at += 1;
+    }
+    out
+}
+
+/// The pages a VR build shows in place of kjk's own of the same name.
+const VR_IN_PLACE: [Spec; 1] = [Spec {
+    name: "options_graphics",
+    layout: "optfeedback",
+    roles: &[
+        ("LBL_TITLE", Text(strings::GRAPHICS)),
+        ("LB_OPTIONS", List(&VR_GRAPHICS)),
+        ("BTN_DEFAULT", Defaults),
+        ("BTN_BACK", Back),
+    ],
+    first: "LB_OPTIONS",
+    help: &[],
+}];
+
+/// The VR fork's pages, by name.
+pub fn vr_pages() -> Vec<&'static str> {
+    VR_PAGES.iter().map(|page| page.name).collect()
+}
+
 /// The settings a page's rows change (its Default puts them back): the VR
 /// fork's, which keeps them itself.
 pub fn page_keys(name: &str) -> Vec<&'static str> {
@@ -1526,8 +1590,9 @@ pub(crate) fn sample_list(vm: &ViewModel) -> Box<dyn Screen> {
 
 /// The page named `name`, its settings as `vm` has them now.
 pub fn page(name: &str, vm: &ViewModel) -> Option<Box<dyn Screen>> {
-    let spec = PAGES
-        .iter()
+    let in_place = VR_IN_PLACE.iter().filter(|_| vm.vr);
+    let spec = in_place
+        .chain(&PAGES)
         .chain(&VR_PAGES)
         .find(|page| page.name == name)?;
     Some(opened(spec, vm))
@@ -1963,6 +2028,16 @@ impl Screen for Page {
                     crate::screens::move_under(gui, (tag, after), RESHAPE_GAP)
                 }
                 Reshape::Like(tag, like) => crate::screens::look_like(gui, (tag, like)),
+                Reshape::StackLowest(style, column, tags) => {
+                    let lowest = column
+                        .iter()
+                        .filter_map(|tag| gui.find(tag))
+                        .max_by_key(|control| control.extent.top + control.extent.height)
+                        .map(|control| control.tag.clone());
+                    if let Some(lowest) = lowest {
+                        crate::screens::stack_under(gui, (style, &lowest), tags, RESHAPE_GAP)
+                    }
+                }
             }
         }
     }
@@ -2186,6 +2261,28 @@ mod vr_tests {
             assert!(page(name, &vm).is_some(), "{name}");
         }
         assert!(page_keys("options_vr_body").contains(&"vr.full_body"));
+        // Every page a VR row opens is there.
+        for line in VR_PAGES
+            .iter()
+            .flat_map(|page| page.roles.iter())
+            .filter_map(|(_, role)| match role {
+                List(lines) => Some(*lines),
+                _ => None,
+            })
+            .flatten()
+        {
+            if let LineKind::Open(to) = line.kind {
+                assert!(page(to, &vm).is_some(), "{to}");
+            }
+        }
+        // The graphics list leads to them first, the rest kjk's own.
+        assert!(matches!(VR_GRAPHICS[1].kind, LineKind::Open("options_vr")));
+        assert!(
+            VR_GRAPHICS[2..]
+                .iter()
+                .zip(&GRAPHICS)
+                .all(|(a, b)| a.kind.key() == b.kind.key())
+        );
         assert!(
             page_keys("options_interface")
                 .iter()
