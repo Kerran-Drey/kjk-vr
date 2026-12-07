@@ -106,7 +106,7 @@ The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, 
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
 | Choose an action on a target | right grip + right stick up / down |
-| Saber throw / kata / ranged feat | B |
+| Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |
 | Cycle an action bar slot | left grip + X; right grip + A |
@@ -123,7 +123,7 @@ The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, 
 | Aim in third person (gun out) | point the right controller |
 | Swoop race | left stick across steers; right trigger, A, right stick up |
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
-| Menus | point with the right controller, right trigger chooses |
+| Menus | point with the right controller, A button chooses |
 
 ## Known issues (alpha)
 
