@@ -26,7 +26,7 @@ It is a fan project. It is not made, endorsed or supported by the kjk maintainer
 1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
 2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
 3. Run `kjk.exe`. The first start asks for your game installs, as kjk does.
-4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
+4. Put the headset on. The menus float in front of you. Point at them with the right controller and press A to choose.
 
 kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
 
@@ -85,7 +85,7 @@ The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, 
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
 | Choose an action on a target | right grip + right stick up / down |
-| Saber throw / kata / ranged feat | B |
+| Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |
 | Cycle an action bar slot | left grip + X; right grip + A |
@@ -102,7 +102,7 @@ The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, 
 | Aim in third person (gun out) | point the right controller |
 | Swoop race | left stick across steers; right trigger, A, right stick up |
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
-| Menus | point with the right controller, right trigger chooses |
+| Menus | point with the right controller, A button chooses |
 
 ## Known issues (alpha)
 
