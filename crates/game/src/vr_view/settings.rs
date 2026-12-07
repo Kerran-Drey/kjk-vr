@@ -331,7 +331,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "talk_column",
         about: "How wide a conversation's text column is, in the game's conversation pixels (narrower is squarer and wraps sooner; a 16:9 window's own layout runs the replies about 1600 across and the spoken line at most 680).",
-        default: 740.0,
+        default: 440.0,
         range: (200.0, 1600.0),
         field: |s| &mut s.talk_column,
     },
@@ -919,7 +919,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "shoulder_width",
         about: "How far apart the body's shoulders are, times the character's own, to match yours.",
-        default: 1.7,
+        default: 1.0,
         range: (0.5, 2.0),
         field: |s| &mut s.shoulder_width,
     },
@@ -1280,7 +1280,7 @@ const CHAPTERS: [(&str, &[&str]); 19] = [
         ],
     ),
     (
-        "Blade fighting",
+        "VR combat",
         &[
             "one_to_one",
             "swing_speed",
@@ -1538,7 +1538,7 @@ const MENU_PAGES: &str = "options_vr";
 /// description box, whenever it changed (on a page or in vr.ini by hand).
 fn menu(
     mut intents: ResMut<crate::ui_view::UiIntents>,
-    (mut settings, gestures): (ResMut<VrSettings>, Res<ForceGestures>),
+    (mut settings, mut gestures): (ResMut<VrSettings>, ResMut<ForceGestures>),
     mut watched: ResMut<Watched>,
     ui: Option<ResMut<crate::ui_view::Ui>>,
 ) {
@@ -1556,12 +1556,31 @@ fn menu(
                     *(entry.field)(&mut settings) = entry.default;
                     changed = true;
                 }
+                if let Some(n) = (wanted.strip_prefix(MENU_PREFIX))
+                    .and_then(|name| GESTURES.iter().position(|(key, _)| *key == name))
+                    && gestures.ways[n] != GESTURES[n].1
+                {
+                    gestures.ways[n] = GESTURES[n].1.to_string();
+                    changed = true;
+                }
             }
             return false;
         }
         let Some(name) = key.strip_prefix(MENU_PREFIX) else {
             return true;
         };
+        // A gesture's power: the row steps through the menu's choices.
+        if let Some(n) = GESTURES.iter().position(|(key, _)| *key == name) {
+            let choice = (value.trim().parse::<usize>().ok())
+                .and_then(|at| ui::screens::options::VR_GESTURE_CHOICES.get(at));
+            if let Some(word) = choice
+                && gestures.ways[n] != *word
+            {
+                gestures.ways[n] = word.to_string();
+                changed = true;
+            }
+            return false;
+        }
         if let (Some(entry), Ok(number)) = (
             KEYS.iter().find(|entry| entry.name == name),
             value.trim().parse::<f32>(),
@@ -1609,9 +1628,38 @@ fn menu(
             ui.vm.setting_help.insert(key, entry.about.to_string());
         }
     }
+    for (n, (name, _)) in GESTURES.iter().enumerate() {
+        let key = format!("{MENU_PREFIX}{name}");
+        let value = gesture_choice(&gestures.ways[n]).to_string();
+        if ui.vm.settings.get(&key) != Some(&value) {
+            ui.vm.settings.insert(key.clone(), value);
+            shown = true;
+        }
+        #[allow(clippy::map_entry)]
+        if !ui.vm.setting_help.contains_key(&key) {
+            let way = name.trim_start_matches("gesture_");
+            ui.vm.setting_help.insert(
+                key,
+                format!(
+                    "The Force power cast by moving your left hand {way}, the left stick held in (Force gestures on): the best of that power's line the character knows. None: nothing. A gesture written in vr.ini as one power exactly (\"exact ...\") shows as its line here."
+                ),
+            );
+        }
+    }
     if shown {
         ui.settings_revision = ui.settings_revision.wrapping_add(1);
     }
+}
+
+/// The menu's choice (`VR_GESTURE_CHOICES`' index) for a gesture's words:
+/// the choice of the same family; 0 (none) for none or an unknown word.
+fn gesture_choice(words: &str) -> usize {
+    let Some(family) = super::powers::family_of(words) else {
+        return 0;
+    };
+    (ui::screens::options::VR_GESTURE_CHOICES.iter())
+        .position(|choice| super::powers::family_of(choice) == Some(family))
+        .unwrap_or(0)
 }
 
 /// A key's value as the options' pages read it: as short as it goes
@@ -1760,6 +1808,25 @@ mod tests {
         assert!(!again.contains("melee_turn"));
         assert!(read(&again).1.is_empty());
         assert!(missing(&again).is_empty());
+    }
+
+    #[test]
+    fn every_gesture_choice_names_a_power_and_shows_back_as_itself() {
+        for (at, choice) in ui::screens::options::VR_GESTURE_CHOICES.iter().enumerate() {
+            assert_eq!(gesture_choice(choice), at, "{choice}");
+            assert_eq!(crate::vr_view::powers::named(choice).is_some(), at != 0, "{choice}");
+        }
+        assert_eq!(gesture_choice("force lightning"), gesture_choice("shock"));
+        assert_eq!(gesture_choice("exact master heal"), gesture_choice("cure"));
+        assert_eq!(gesture_choice("nonsense"), 0);
+        for (key, default) in GESTURES {
+            let on_page = ui::screens::options::page_keys("options_vr_blades");
+            assert!(
+                on_page.contains(&format!("{MENU_PREFIX}{key}").as_str()),
+                "{key}"
+            );
+            assert_ne!(gesture_choice(default) == 0, default != "none", "{key}");
+        }
     }
 
     #[test]

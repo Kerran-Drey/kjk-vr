@@ -66,7 +66,7 @@ Everything VR-specific (about 120 settings) can be set in the game:
 - **Options → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, Blade fighting, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
 ## Controls (Meta Touch)
 

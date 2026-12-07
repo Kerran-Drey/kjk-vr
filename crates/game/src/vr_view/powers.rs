@@ -169,6 +169,18 @@ pub struct Named {
     pub rows: Vec<u16>,
 }
 
+/// The family (`FAMILIES`' index) of the power `text` names, whatever
+/// tier and however marked exact; `None` for nothing or an unknown word.
+pub fn family_of(text: &str) -> Option<usize> {
+    let words = text.trim().to_lowercase();
+    let words = words.strip_suffix('!').unwrap_or(&words).trim();
+    let words = words.strip_prefix("exact ").unwrap_or(words);
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    FAMILIES
+        .iter()
+        .position(|family| (family.tiers.iter()).any(|(names, _)| names.contains(&words.as_str())))
+}
+
 /// What `text` names (`None` for nothing, or a word no power has).
 pub fn named(text: &str) -> Option<Named> {
     let mut words = text.trim().to_lowercase();

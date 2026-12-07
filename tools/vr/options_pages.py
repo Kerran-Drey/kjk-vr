@@ -36,12 +36,24 @@ def share(key,label,lo,hi,step,dec=2): return num(key,label,lo,hi,step,'',dec)
 # minus and plus arrows (characters).
 LONGEST = 26
 
+# The powers a Force gesture may name in the menu (each family by its first
+# power: the character casts the best it knows of that family), "none"
+# first. The game reads them from VR_GESTURE_CHOICES (`vr_view::settings`).
+GESTURE_CHOICES = ["none", "force push", "shock", "stun", "cure", "burst of speed",
+    "force aura", "force valor", "wound", "drain life", "slow", "fear", "affect mind",
+    "stun droid", "force resistance", "energy resistance", "force suppression",
+    "throw lightsaber", "drain force", "force scream", "fury", "revitalize",
+    "force barrier", "force body", "force crush", "force sight", "force repulsion",
+    "force redirection", "battle meditation", "mind trick"]
+def gesture(key, label):
+    return (key, label, [(str(n), word[0].upper() + word[1:]) for n, word in enumerate(GESTURE_CHOICES)])
+
 PAGES = [
  ("options_vr","VR_TITLE","Virtual Reality",[
    ("->","Comfort","options_vr_comfort"),
    ("->","Body and hands","options_vr_body"),
    ("->","Weapons","options_vr_weapons"),
-   ("->","Blade fighting","options_vr_blades"),
+   ("->","VR combat","options_vr_blades"),
    ("->","Foes and locks","options_vr_foes"),
    ("->","Menu panel and HUD","options_vr_hud"),
    ("->","Forearm HUD","options_vr_wrist"),
@@ -113,7 +125,7 @@ PAGES = [
    m("grenade_out","Out of palm",-0.1,0.1,0.01),
    m("grenade_side","Sideways",-0.1,0.1,0.01),
  ]),
- ("options_vr_blades","VR_BLADES","VR: Blade fighting",[
+ ("options_vr_blades","VR_BLADES","VR: Combat",[
    ("#","1:1 blades"),
    tog("one_to_one","1:1 blades"),
    ms("swing_speed","Swing (1:1 off)",0.0,6.0,0.25),
@@ -136,6 +148,12 @@ PAGES = [
    ("#","Force gestures"),
    tog("force_gestures","Gestures"),
    m("gesture_distance","Gesture move",0.05,0.6,0.05),
+   gesture("gesture_forward","Forward"),
+   gesture("gesture_back","Back"),
+   gesture("gesture_left","Left"),
+   gesture("gesture_right","Right"),
+   gesture("gesture_up","Up"),
+   gesture("gesture_down","Down"),
  ]),
  ("options_vr_foes","VR_FOES","VR: Foes and locks",[
    ("#","Saber locks"),
@@ -248,6 +266,7 @@ for name,const,title,rows in PAGES:
         help: &[],
     }},""")
 out.append("];\n")
+out.append(f"/// The powers a Force gesture may name, by the number its row steps\n/// through (`vr.gesture_*`).\npub const VR_GESTURE_CHOICES: [&str; {len(GESTURE_CHOICES)}] = [" + ", ".join(rs_str(w) for w in GESTURE_CHOICES) + "];\n")
 open(__import__('os').path.join(__import__('os').path.dirname(__file__), '../../crates/ui/src/screens/options_vr.rs'),'w').write("\n".join(out))
 import collections
 print(len(allkeys), [k for k,c in collections.Counter(allkeys).items() if c>1])
