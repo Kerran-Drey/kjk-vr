@@ -1,7 +1,7 @@
 > **This is kjk VR (unofficial)**, a fork of kjk that plays in a PC VR headset.
 > Read **[VR.md](VR.md)** for what it does, how to install it and its controls,
 > and get it from this repository's Releases. It is not made or supported by the
-> kjk maintainers: report its problems here. The rest of this page is kjk's own.
+> kjk maintainers: report its problems here.
 
 <p align="center"><img src="docs/logo/banner.png" alt="kjk: KOTOR 1, KOTOR 2, in co-op with Jedi Academy combat"></p>
 
@@ -45,7 +45,7 @@ in any release.**
 
 1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
 2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-3. Run `kjk.exe`. The first start asks for your game installs, as kjk does.
+3. Run `kjk.exe`. The first start asks for the location of your game installs.
 4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
 5. To switch from third person into first person VR mode, long-press the menu button.
 
