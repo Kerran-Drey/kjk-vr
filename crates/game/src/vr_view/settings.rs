@@ -289,14 +289,14 @@ const KEYS: [Key; 118] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
-        default: 1.3,
+        default: 1.7,
         range: (0.5, 5.0),
         field: |s| &mut s.panel_distance,
     },
     Key {
         name: "panel_width",
         about: "How wide the menu panel is (metres).",
-        default: 1.5,
+        default: 2.0,
         range: (0.3, 6.0),
         field: |s| &mut s.panel_width,
     },
@@ -331,7 +331,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "talk_column",
         about: "How wide a conversation's text column is, in the game's conversation pixels (narrower is squarer and wraps sooner; a 16:9 window's own layout runs the replies about 1600 across and the spoken line at most 680).",
-        default: 440.0,
+        default: 740.0,
         range: (200.0, 1600.0),
         field: |s| &mut s.talk_column,
     },
@@ -393,8 +393,8 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "saber_angle",
-        about: "How far a lightsaber's or a melee weapon's blade stands up from where the controller points (degrees: 90 = straight up with the controller held level, 70 = up and leaning 20 away from you, 0 = straight ahead like a gun's barrel).",
-        default: 70.0,
+        about: "How far a lightsaber's or a melee weapon's blade stands up from where the controller points (degrees: 90 = straight up with the controller held level, 60 = up and leaning 30 away from you, 0 = straight ahead like a gun's barrel).",
+        default: 60.0,
         range: (-180.0, 180.0),
         field: |s| &mut s.saber_angle,
     },
@@ -450,7 +450,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "crosshair_distance",
         about: "In play the crosshair floats this far along where your right hand points (metres; 0 = it stays in the middle of the view).",
-        default: 3.0,
+        default: 5.0,
         range: (0.0, 20.0),
         field: |s| &mut s.crosshair_distance,
     },
@@ -737,7 +737,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "flat_scenes",
         about: "1: conversations and cutscenes show flat on the panel, the world around you black (as the main menu); 0: you stand in them.",
-        default: 1.0,
+        default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.flat_scenes,
     },
@@ -995,8 +995,8 @@ const KEYS: [Key; 118] = [
     },
     Key {
         name: "left_grip_turn",
-        about: "Your left hand on a one-ended blade's hilt (both hands on it) turned this far (degrees) about the hilt from where the flat stance has it; negative turns it the way that sits better for most (about -20 to -55).",
-        default: -20.0,
+        about: "Your left hand on a one-ended blade's hilt (both hands on it) turned this far (degrees) about the hilt from where the flat stance has it; negative turns it the way that sits better (-80 tried best in play).",
+        default: -80.0,
         range: (-180.0, 180.0),
         field: |s| &mut s.left_grip_turn,
     },
@@ -1010,7 +1010,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "staff_single_slide",
         about: "A lightsaber staff with one blade lit is held this much further up (metres), toward the lit blade; with both lit, back at its middle.",
-        default: 0.25,
+        default: 0.08,
         range: (-1.0, 1.0),
         field: |s| &mut s.staff_single_slide,
     },
@@ -1024,7 +1024,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "staff_grip_in",
         about: "With both hands on a lightsaber staff (both blades lit), your left hand this much nearer its middle than where it took it (metres).",
-        default: 0.05,
+        default: 0.03,
         range: (-0.5, 0.5),
         field: |s| &mut s.staff_grip_in,
     },
@@ -1052,7 +1052,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "staff_single_left_out",
         about: "Both hands on a staff lit at one end only: your left hand this much further out in front of you, off the hilt (metres; negative nearer you).",
-        default: 0.025,
+        default: 0.03,
         range: (-0.2, 0.2),
         field: |s| &mut s.staff_single_left_out,
     },
@@ -1805,7 +1805,7 @@ mod tests {
         let older = "panel_distance = 1.5\n# saber_angle = 3\n";
         let added = missing(older);
         assert!(!added.contains("panel_distance ="), "{added}");
-        assert!(added.contains("\nsaber_angle = 70\n"), "{added}");
+        assert!(added.contains("\nsaber_angle = 60\n"), "{added}");
         assert!(added.contains("\nswing_speed = 2\n"), "{added}");
         // Together they read as the older file did.
         let whole = format!("{older}{added}");

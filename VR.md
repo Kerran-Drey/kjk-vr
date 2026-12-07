@@ -34,7 +34,7 @@ kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings 
 
 ### Playing in first person
 - **Head tracking and room scale.** Your head turns the character's view, and you can lean and look around. The view sits at the character's standing eye height, which you can change in the settings.
-- **Turning:** snap turning by default. Smooth turning (45–360°/s) is in the settings.
+- **Turning:** smooth turning by default (120°/s). Snap turning, in 45° steps by default, is in the settings.
 - **Third person:** a long press of the menu button switches between first and third person. In third person with a gun out, you aim with the right controller.
 - **Scenes:** conversations and cutscenes play around you, or on a flat screen if you prefer. Movies always play on a screen. Swoop races and the Ebon Hawk's turret put you in the seat.
 - **Loading:** the world stays black until a level has fully loaded.
