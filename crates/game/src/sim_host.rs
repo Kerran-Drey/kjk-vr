@@ -1006,6 +1006,12 @@ fn duel(
 /// The music's volume a script set (`SetMusicVolume`): the music bus plays
 /// at it until the settings set the volumes again, as the executables set
 /// their sound system's.
+/// The VR fork's co-op side channel through the host's session
+/// (`Solo::coop`).
+fn coop(mut authority: ResMut<Authority>, mut coop: ResMut<crate::coop::Coop>) {
+    authority.solo.coop(&mut coop);
+}
+
 fn script_music(mut authority: ResMut<Authority>, volumes: Option<ResMut<crate::sound::Volumes>>) {
     if let (Some(volume), Some(mut volumes)) = (authority.music_asked.take(), volumes) {
         volumes.0.insert(audio::Bus::Music, volume);
@@ -1030,6 +1036,14 @@ impl Plugin for SimHostPlugin {
             .add_systems(
                 Update,
                 publish_host_net_graph.run_if(resource_exists::<Authority>),
+            )
+            .add_systems(
+                Update,
+                (
+                    coop.run_if(resource_exists::<Authority>),
+                    crate::net_join::coop.run_if(resource_exists::<crate::net_join::Joined>),
+                )
+                    .run_if(resource_exists::<crate::coop::Coop>),
             )
             .add_systems(
                 PreUpdate,

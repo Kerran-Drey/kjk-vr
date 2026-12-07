@@ -259,7 +259,7 @@ pub fn run(options: RunOptions) -> AppExit {
             .add_plugins(crate::window_icon::WindowIconPlugin)
             .insert_resource(CaptureTarget::PrimaryWindow);
         #[cfg(feature = "vr")]
-        app.add_plugins(crate::vr_view::VrViewPlugin);
+        app.add_plugins((crate::vr_view::VrViewPlugin, crate::coop::CoopPlugin));
     }
     #[cfg(dlss)]
     app.add_plugins((

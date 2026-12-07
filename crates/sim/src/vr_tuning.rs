@@ -96,3 +96,98 @@ pub fn set(tuning: Option<VrTuning>) {
         *now = tuning;
     }
 }
+
+/// The coding's version (`VrTuning::to_bytes`).
+const TUNING_VERSION: u8 = 1;
+
+impl VrTuning {
+    /// Its bytes, as a co-op host shares them with its players (the VR
+    /// fork's `net::session::Server::share_tuning`): a version, then each
+    /// field little-endian in the struct's order, the flags last.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![TUNING_VERSION];
+        out.extend(self.tracked_speed.to_le_bytes());
+        out.extend(self.tracked_gap_ms.to_le_bytes());
+        out.extend(self.lock_odds.to_le_bytes());
+        out.extend(self.lock_push.to_le_bytes());
+        out.extend(self.lock_foe_rate.to_le_bytes());
+        out.extend(self.lock_delay_ms.to_le_bytes());
+        out.extend(self.walk_within.to_le_bytes());
+        out.extend(self.circling_odds.to_le_bytes());
+        out.extend(self.chain_most.to_le_bytes());
+        out.extend(self.swing_speed.to_le_bytes());
+        out.extend(self.retreat_ms[0].to_le_bytes());
+        out.extend(self.retreat_ms[1].to_le_bytes());
+        out.extend(self.rest_scale.to_le_bytes());
+        out.extend(self.rest_ms.to_le_bytes());
+        out.push(u8::from(self.calm) | (u8::from(self.own_idle) << 1));
+        out
+    }
+
+    /// The tuning `to_bytes` coded; `None` for other bytes (another
+    /// version, the wrong length).
+    pub fn from_bytes(bytes: &[u8]) -> Option<VrTuning> {
+        let (&version, mut rest) = bytes.split_first()?;
+        if version != TUNING_VERSION {
+            return None;
+        }
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let (head, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            Some(head)
+        };
+        let f32_ = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap_or([0; 4]));
+        let u64_ = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+        let i64_ = |b: &[u8]| i64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+        let i32_ = |b: &[u8]| i32::from_le_bytes(b.try_into().unwrap_or([0; 4]));
+        let tuning = VrTuning {
+            tracked_speed: f32_(take(4)?),
+            tracked_gap_ms: u64_(take(8)?),
+            lock_odds: i32_(take(4)?),
+            lock_push: i32_(take(4)?),
+            lock_foe_rate: f32_(take(4)?),
+            lock_delay_ms: u64_(take(8)?),
+            walk_within: f32_(take(4)?),
+            circling_odds: i64_(take(8)?),
+            chain_most: i64_(take(8)?),
+            swing_speed: f32_(take(4)?),
+            retreat_ms: [u64_(take(8)?), u64_(take(8)?)],
+            rest_scale: f32_(take(4)?),
+            rest_ms: u64_(take(8)?),
+            calm: false,
+            own_idle: false,
+        };
+        let flags = take(1)?[0];
+        if !take(0)?.is_empty() || !rest.is_empty() {
+            return None;
+        }
+        Some(VrTuning {
+            calm: flags & 1 != 0,
+            own_idle: flags & 2 != 0,
+            ..tuning
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tuning_comes_back_from_its_bytes() {
+        let tuning = VrTuning {
+            lock_push: 6,
+            lock_foe_rate: 12.0,
+            calm: false,
+            own_idle: true,
+            retreat_ms: [700, 1500],
+            ..VrTuning::default()
+        };
+        let bytes = tuning.to_bytes();
+        assert_eq!(VrTuning::from_bytes(&bytes), Some(tuning));
+        assert_eq!(VrTuning::from_bytes(&bytes[..bytes.len() - 1]), None);
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(VrTuning::from_bytes(&longer), None);
+    }
+}

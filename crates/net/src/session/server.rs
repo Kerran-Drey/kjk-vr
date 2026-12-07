@@ -62,6 +62,7 @@ use super::msg::{
     ClockReport, Commands, FRAGMENT, Fragment, InstallRequest, LevelRequest, MAX_FRAGMENTS,
     MAX_SAVE_PARTS, Message, SAVE_PART, SavePart, Welcome, put_payload_body_for, put_payload_head,
 };
+use super::poses;
 use crate::codec::{
     Confirmed, FrameHeader, SERVER_RING, ServerRing, Stepped, encode_frame, encode_parts_frame,
 };
@@ -503,6 +504,10 @@ struct Connection {
     pinned_view: Option<(u64, Arc<Parts>)>,
     /// Consecutive budget-skips per entity id in `seats > 4` interest culling.
     entity_skips: BTreeMap<u32, u8>,
+    /// The VR fork's: this player's newest tracked pose and when it came,
+    /// and when the others' poses last went to it (`poses`).
+    pose: Option<(Vec<u8>, NetTime)>,
+    poses_sent: Option<NetTime>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -612,6 +617,9 @@ pub struct Server {
     host_seat: u8,
     /// Consecutive unchanged ticks with default commands and no actions.
     idle_ticks: u32,
+    /// The VR fork's: the host's 1:1 combat tuning, sent to every player
+    /// as it changes and to each as it is welcomed (`share_tuning`).
+    tuning: Option<Vec<u8>>,
 }
 
 impl Server {
@@ -631,6 +639,7 @@ impl Server {
             in_process: Vec::new(),
             in_process_every: 1,
             idle_ticks: 0,
+            tuning: None,
             seats,
             ring: ServerRing::new(0),
             epoch: 0,
@@ -827,8 +836,12 @@ impl Server {
             };
             let (seat, token, name) = (slot.conn.seat, slot.conn.token, slot.conn.name.clone());
             let welcome = self.welcome(seat, token);
+            let tuning = self.tuning_message();
             if let Some(slot) = self.connections[idx].as_mut() {
                 let _ = slot.conn.link.send_reliable(&welcome);
+                if let Some(tuning) = tuning {
+                    let _ = slot.conn.link.send_reliable(&tuning);
+                }
             }
             self.events
                 .push_back(ServerEvent::Joined { peer, seat, name });
@@ -1197,6 +1210,9 @@ impl Server {
         match self.lobby {
             None => {
                 let _ = link.send_reliable(&self.welcome(seat, token));
+                if let Some(tuning) = self.tuning_message() {
+                    let _ = link.send_reliable(&tuning);
+                }
             }
             Some(Lobby::Starting) => {
                 let _ = link.send_reliable(&Message::Start.to_bytes());
@@ -1234,6 +1250,8 @@ impl Server {
                 sent_views: VecDeque::new(),
                 pinned_view: None,
                 entity_skips: BTreeMap::new(),
+                pose: None,
+                poses_sent: None,
             },
         });
         self.peer_to_slot.insert(peer, index);
@@ -1288,6 +1306,9 @@ impl Server {
         };
         let mut commands = None;
         for frame in received.frames() {
+            if frame.kind == frame::POSES && frame.payload.len() <= poses::MOST_POSE {
+                connection.pose = Some((frame.payload.to_vec(), now));
+            }
             if frame.kind == frame::COMMANDS
                 && let Ok(frame) = Commands::decode(frame.payload)
             {
@@ -2167,6 +2188,8 @@ impl Server {
             attach_clock_report(&mut slot.conn, &mut self.scratch);
         }
         feed_copy(&mut slot.conn);
+        self.attach_poses(now, slot_idx);
+        let slot = self.connections[slot_idx].as_mut()?;
         slot.conn.link.poll_transmit(now)
     }
 
@@ -2209,6 +2232,10 @@ impl Server {
                 attach_clock_report(&mut slot.conn, &mut self.scratch);
             }
             feed_copy(&mut slot.conn);
+            self.attach_poses(now, idx);
+            let Some(slot) = self.connections[idx].as_mut() else {
+                continue;
+            };
             if let Some(bytes) = slot.conn.link.poll_transmit(now) {
                 self.poll_cursor = (idx + 1) % len;
                 return Some((peer, bytes));
@@ -2567,6 +2594,54 @@ impl Server {
     pub fn view_lag(&self, seat: Seat) -> Option<u16> {
         let state = self.seats.get(usize::from(seat.0))?;
         state.last.map(|(_, lag)| lag)
+    }
+
+    /// The VR fork's: shares the host's 1:1 combat tuning (bytes the game
+    /// codes, at most `poses::MOST_TUNING`) with every player now and with
+    /// each welcomed later. Nothing when unchanged.
+    pub fn share_tuning(&mut self, bytes: &[u8]) {
+        if bytes.len() > poses::MOST_TUNING || self.tuning.as_deref() == Some(bytes) {
+            return;
+        }
+        self.tuning = Some(bytes.to_vec());
+        let message = Message::Tuning(bytes).to_bytes();
+        for slot in self.connections.iter_mut().flatten() {
+            let _ = slot.conn.link.send_reliable(&message);
+        }
+    }
+
+    /// The tuning shared, as a message (`share_tuning`).
+    fn tuning_message(&self) -> Option<Vec<u8>> {
+        (self.tuning.as_deref()).map(|bytes| Message::Tuning(bytes).to_bytes())
+    }
+
+    /// The VR fork's: every other player's pose to the player in slot
+    /// `idx`, at most every `poses::EVERY_US`, when there is any fresh.
+    fn attach_poses(&mut self, now: NetTime, idx: usize) {
+        let Some(slot) = self.connections[idx].as_ref() else {
+            return;
+        };
+        let (seat, sent) = (slot.conn.seat, slot.conn.poses_sent);
+        if sent.is_some_and(|sent| now.since(sent) < poses::EVERY_US) {
+            return;
+        }
+        let mut others: Vec<(Seat, &[u8])> = (self.connections.iter().flatten())
+            .filter(|other| other.conn.seat != seat)
+            .filter_map(|other| {
+                let (bytes, at) = other.conn.pose.as_ref()?;
+                (now.since(*at) < poses::STALE_US).then_some((other.conn.seat, bytes.as_slice()))
+            })
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        others.sort_by_key(|(seat, _)| seat.0);
+        let mut payload = Vec::new();
+        poses::put_others(&mut payload, &others);
+        if let Some(slot) = self.connections[idx].as_mut() {
+            slot.conn.poses_sent = Some(now);
+            let _ = slot.conn.link.queue_unreliable(frame::POSES, &payload);
+        }
     }
 }
 
