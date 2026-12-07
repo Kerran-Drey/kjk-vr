@@ -297,6 +297,38 @@ pub struct OwnHeld {
     pub third_gun: bool,
 }
 
+/// The VR fork's co-op (`crate::coop`): the bodies of the other players
+/// whose tracked poses came, as drawn, by their sim id: each one's model
+/// (the scene's index) and node entities, a KOTOR body's, where `vr_view`
+/// turns their heads and arms to the poses.
+#[derive(Resource, Default)]
+pub struct OthersDrawn(pub std::collections::BTreeMap<SimId, (usize, Vec<Entity>)>);
+
+fn others_drawn(
+    view: Res<View>,
+    coop: Option<Res<crate::coop::Coop>>,
+    presented: Option<Res<crate::sim_host::PresentedSnapshot>>,
+    mut drawn: ResMut<OthersDrawn>,
+) {
+    let now: std::collections::BTreeMap<SimId, (usize, Vec<Entity>)> = coop
+        .as_deref()
+        .zip(presented.as_deref())
+        .map(|(coop, presented)| {
+            let snapshot = presented.0.current();
+            (coop.others.iter())
+                .filter_map(|(seat, _)| {
+                    let id = snapshot.body(*seat)?.id;
+                    let (model, nodes) = view.cast.drawn_body(id)?.kotor?;
+                    Some((id, (model, nodes.to_vec())))
+                })
+                .collect()
+        })
+        .unwrap_or_else(std::collections::BTreeMap::new);
+    if drawn.0 != now {
+        drawn.0 = now;
+    }
+}
+
 /// The VR fork's: in the chase camera with a gun out, where the right
 /// controller is (metres, the game's space). The own commands' crosshair
 /// line runs through it, along the view the controller turns, rather than
@@ -788,6 +820,7 @@ impl Plugin for PlayViewPlugin {
             .init_resource::<crate::severing::Smoulders>()
             .init_resource::<OwnBody>()
             .init_resource::<OwnHeld>()
+            .init_resource::<OthersDrawn>()
             .init_resource::<ShotTaken>()
             .init_resource::<OwnRemote>()
             .init_resource::<Aim>()
@@ -810,7 +843,7 @@ impl Plugin for PlayViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                own_held
+                (own_held, others_drawn)
                     .run_if(resource_exists::<View>)
                     .in_set(OwnHeldSet)
                     .after(Drawn)

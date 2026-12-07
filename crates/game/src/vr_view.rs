@@ -185,6 +185,16 @@ impl Plugin for VrViewPlugin {
             )
             .add_systems(
                 PostUpdate,
+                // The other co-op players' tracked poses on their bodies,
+                // after the game posed them (a flat game draws them too).
+                coop::others_posed
+                    .after(crate::play_view::OwnHeldSet)
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .run_if(resource_exists::<crate::coop::Coop>),
+            )
+            .add_systems(
+                PostUpdate,
                 // The controllers placed in the play space, the weapons in
                 // hand known, before the places and visibility propagate.
                 (
@@ -2860,6 +2870,7 @@ mod piece_tests {
         check(coop::tune_combat);
         check(coop::own_pose);
         check(coop::others_logged);
+        check(coop::others_posed);
         check(minigame_tuning);
         check(force_gestures);
         check(dress_eyes);
