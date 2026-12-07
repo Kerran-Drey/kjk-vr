@@ -6,7 +6,7 @@ const VR_TITLE: [Line; 10] = [
     Line { name: Ours("Comfort"), help: Ours(""), kind: LineKind::Open("options_vr_comfort") },
     Line { name: Ours("Body and hands"), help: Ours(""), kind: LineKind::Open("options_vr_body") },
     Line { name: Ours("Weapons"), help: Ours(""), kind: LineKind::Open("options_vr_weapons") },
-    Line { name: Ours("Blade fighting"), help: Ours(""), kind: LineKind::Open("options_vr_blades") },
+    Line { name: Ours("VR combat"), help: Ours(""), kind: LineKind::Open("options_vr_blades") },
     Line { name: Ours("Foes and locks"), help: Ours(""), kind: LineKind::Open("options_vr_foes") },
     Line { name: Ours("Menu panel and HUD"), help: Ours(""), kind: LineKind::Open("options_vr_hud") },
     Line { name: Ours("Forearm HUD"), help: Ours(""), kind: LineKind::Open("options_vr_wrist") },
@@ -246,7 +246,7 @@ const VR_PAGES: [Spec; 11] = [
         name: "options_vr_blades",
         layout: "optfeedback",
         roles: &[
-            ("LBL_TITLE", Text("VR: Blade fighting")),
+            ("LBL_TITLE", Text("VR: Combat")),
             ("LB_OPTIONS", List(&VR_BLADES)),
             ("BTN_DEFAULT", Defaults),
             ("BTN_BACK", Back),

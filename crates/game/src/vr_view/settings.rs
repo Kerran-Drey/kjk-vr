@@ -331,7 +331,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "talk_column",
         about: "How wide a conversation's text column is, in the game's conversation pixels (narrower is squarer and wraps sooner; a 16:9 window's own layout runs the replies about 1600 across and the spoken line at most 680).",
-        default: 740.0,
+        default: 440.0,
         range: (200.0, 1600.0),
         field: |s| &mut s.talk_column,
     },
@@ -919,7 +919,7 @@ const KEYS: [Key; 118] = [
     Key {
         name: "shoulder_width",
         about: "How far apart the body's shoulders are, times the character's own, to match yours.",
-        default: 1.7,
+        default: 1.0,
         range: (0.5, 2.0),
         field: |s| &mut s.shoulder_width,
     },
@@ -1280,7 +1280,7 @@ const CHAPTERS: [(&str, &[&str]); 19] = [
         ],
     ),
     (
-        "Blade fighting",
+        "VR combat",
         &[
             "one_to_one",
             "swing_speed",

@@ -53,7 +53,7 @@ PAGES = [
    ("->","Comfort","options_vr_comfort"),
    ("->","Body and hands","options_vr_body"),
    ("->","Weapons","options_vr_weapons"),
-   ("->","Blade fighting","options_vr_blades"),
+   ("->","VR combat","options_vr_blades"),
    ("->","Foes and locks","options_vr_foes"),
    ("->","Menu panel and HUD","options_vr_hud"),
    ("->","Forearm HUD","options_vr_wrist"),
@@ -125,7 +125,7 @@ PAGES = [
    m("grenade_out","Out of palm",-0.1,0.1,0.01),
    m("grenade_side","Sideways",-0.1,0.1,0.01),
  ]),
- ("options_vr_blades","VR_BLADES","VR: Blade fighting",[
+ ("options_vr_blades","VR_BLADES","VR: Combat",[
    ("#","1:1 blades"),
    tog("one_to_one","1:1 blades"),
    ms("swing_speed","Swing (1:1 off)",0.0,6.0,0.25),
