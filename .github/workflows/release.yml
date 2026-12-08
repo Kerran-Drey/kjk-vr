@@ -20,8 +20,8 @@ on:
     # that a later tag could read (GitHub keeps a tag's caches to that tag).
     # So main builds the packages again when the dependencies or the
     # compiler change, and saves the caches then.
-    # The VR fork (kjk VR): its branch is `vr`.
-    branches: [vr]
+    # The VR fork (kjk VR): its branch is `main` (`vr` until 2026-12-08).
+    branches: [main]
     paths:
       - Cargo.lock
       - rust-toolchain.toml
@@ -166,7 +166,7 @@ jobs:
       # attest too, so a package added to a Release later is covered.
       - uses: actions/attest-build-provenance@v2
         # Not main's cache-saving builds, which nobody downloads.
-        if: github.ref != 'refs/heads/vr'
+        if: github.ref != 'refs/heads/main'
         with:
           subject-path: |
             target/packages/*.tar.gz
