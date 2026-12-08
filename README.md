@@ -43,11 +43,12 @@ in any release.**
 
 ## Installing and starting
 
-1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
-2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-3. Run `kjk.exe`. The first start asks for the location of your game installs.
-4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
-5. To switch from third person into first person VR mode, long-press the menu button.
+1. Download and unzip the [kjk launcher]([url](https://kjkengine.com/)). Run it once.
+2. Download and unpack the kjk vr zip into a folder of its own, for example `C:\Games\kjk-vr`.
+3. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
+4. Run `kjk.exe`. The first start asks for the location of your game installs.
+5. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
+6. To switch from third person into first person VR mode, long-press the menu button.
 
 kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
 
