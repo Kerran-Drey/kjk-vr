@@ -252,14 +252,27 @@ pub fn run(options: RunOptions) -> AppExit {
             }),
             ..default()
         });
-        // VR: OpenXR makes the render device (`vr_view`).
+        // VR: OpenXR makes the render device (`vr_view`). Not for the
+        // first-run setup: it is a desktop screen (folders chosen with the
+        // platform's dialog), drawn in the window as in the flat game; the
+        // headset starts with the program's next run, which the setup's end
+        // starts (`setup::restart`).
         #[cfg(feature = "vr")]
-        let plugins = vr::with_xr(plugins);
+        let in_headset = setup.is_none();
+        #[cfg(feature = "vr")]
+        let plugins = if in_headset {
+            vr::with_xr(plugins)
+        } else {
+            info!("vr: the first-run setup shows in the window; the headset starts after it");
+            plugins
+        };
         app.add_plugins(plugins)
             .add_plugins(crate::window_icon::WindowIconPlugin)
             .insert_resource(CaptureTarget::PrimaryWindow);
         #[cfg(feature = "vr")]
-        app.add_plugins(crate::vr_view::VrViewPlugin);
+        if in_headset {
+            app.add_plugins(crate::vr_view::VrViewPlugin);
+        }
     }
     #[cfg(dlss)]
     app.add_plugins((
