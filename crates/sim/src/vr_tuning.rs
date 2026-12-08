@@ -51,6 +51,9 @@ pub struct VrTuning {
     pub bolt_blocking: bool,
     pub bolt_cone: [f32; 4],
     pub bolt_reflect: [u32; 4],
+    /// Keep the tracked blades and their cones for the view to draw
+    /// (`shown_blades`): a debug aid.
+    pub bolt_debug: bool,
 }
 
 impl Default for VrTuning {
@@ -74,6 +77,7 @@ impl Default for VrTuning {
             bolt_blocking: true,
             bolt_cone: BOLT_CONE,
             bolt_reflect: BOLT_REFLECT,
+            bolt_debug: false,
         }
     }
 }
@@ -118,4 +122,65 @@ pub fn set(tuning: Option<VrTuning>) {
     if let Ok(mut now) = TUNING.write() {
         *now = tuning;
     }
+}
+
+/// A lightsaber held in a tracked hand as the last authority step had it,
+/// for the view's debug drawing of 1:1 blaster blocking
+/// (`VrTuning::bolt_debug`): its holder (the body's sim id), muzzle and tip
+/// (units), the blade's own reach for bolts either side (units) and the
+/// cone around it (degrees).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShownBlade {
+    pub holder: u32,
+    pub muzzle: [f32; 3],
+    pub tip: [f32; 3],
+    pub reach: f32,
+    pub cone: f32,
+}
+
+static SHOWN: RwLock<Vec<ShownBlade>> = RwLock::new(Vec::new());
+
+/// The tracked blades the last authority step kept (`show_blades`); none
+/// unless `VrTuning::bolt_debug`.
+pub fn shown_blades() -> Vec<ShownBlade> {
+    SHOWN
+        .read()
+        .map(|shown| shown.clone())
+        .unwrap_or_else(|_| Vec::new())
+}
+
+/// Keeps `blades` for the view (`shown_blades`).
+pub fn show_blades(blades: Vec<ShownBlade>) {
+    if let Ok(mut shown) = SHOWN.write() {
+        *shown = blades;
+    }
+}
+
+/// A bolt a tracked blade turned (`VrTuning::bolt_debug`): where, the way
+/// it went, and whether it went back at its shooter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnedBolt {
+    pub at: [f32; 3],
+    pub way: [f32; 3],
+    pub back: bool,
+}
+
+static TURNED: RwLock<Vec<TurnedBolt>> = RwLock::new(Vec::new());
+
+/// Notes a turned bolt for the view's log, while `bolt_debug` is on.
+pub fn note_turned(bolt: TurnedBolt) {
+    if get().bolt_debug
+        && let Ok(mut turned) = TURNED.write()
+        && turned.len() < 64
+    {
+        turned.push(bolt);
+    }
+}
+
+/// The bolts turned since last asked (`note_turned`).
+pub fn take_turned() -> Vec<TurnedBolt> {
+    TURNED
+        .write()
+        .map(|mut turned| std::mem::take(&mut *turned))
+        .unwrap_or_else(|_| Vec::new())
 }

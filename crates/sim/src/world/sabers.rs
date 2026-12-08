@@ -527,6 +527,23 @@ pub(super) fn sabers(
     step.throws(authority);
     cache.0 = step.boxes();
     cache.1 = step.tracked_blades();
+    // The debug drawing of 1:1 blaster blocking: the authority's blades.
+    if authority && crate::vr_tuning::get().bolt_debug {
+        let reach = rulebook.0.sabers.bolts.blade_reach;
+        crate::vr_tuning::show_blades(
+            cache
+                .1
+                .iter()
+                .map(|blade| crate::vr_tuning::ShownBlade {
+                    holder: blade.holder.0,
+                    muzzle: blade.muzzle,
+                    tip: blade.tip,
+                    reach,
+                    cone: blade.cone,
+                })
+                .collect(),
+        );
+    }
     let fences = if authority { step.fences() } else { Vec::new() };
     step.trails();
     for (row, man) in rows.iter_mut().zip(step.men) {
@@ -2571,7 +2588,7 @@ pub(super) fn bolt_block_with_rules(
         return Some(fate);
     }
     if one_to_one && lit_saber {
-        let fate = tracked_bolt_fate(fighter, ps, sheet, bolt, at, shooter, rng, book);
+        let fate = tracked_bolt_fate(fighter, sheet, bolt, at, shooter, rng, book);
         fighter.record(Event {
             sequence: 0,
             tick,
@@ -2657,10 +2674,6 @@ pub(super) fn bolt_block_with_rules(
     Some(fate)
 }
 
-/// How far a bolt that bounces off a tracked blade strays (each axis):
-/// little, so the blade's angle aims it.
-const BOUNCE_SPREAD: f32 = 0.1;
-
 /// The bolt level a lightsaber in tracked hands turns bolts at (1:1
 /// blaster blocking): its holder's Jedi Defense (`Kit::defence`), moved by
 /// the deflection bonus of the weapon, Form and Force Redirection
@@ -2675,12 +2688,11 @@ fn tracked_bolt_level(kit: &Kit, sheet: &Sheet, fighter: &Fighter, book: &rules:
 
 /// Where a bolt goes that met a lightsaber in tracked hands at `at` (1:1
 /// blaster blocking): back at its shooter by the chance of the holder's
-/// bolt level (`VrTuning::bolt_reflect`), else glancing off the blade
-/// (`bounce`).
+/// bolt level (`VrTuning::bolt_reflect`), else off at random, away from
+/// the holder and wide of the shooter (`deflected`).
 #[allow(clippy::too_many_arguments)]
 fn tracked_bolt_fate(
     fighter: &Fighter,
-    ps: &MotionState,
     sheet: &Sheet,
     bolt: &crate::combat::Missile,
     at: Vec3,
@@ -2695,58 +2707,57 @@ fn tracked_bolt_fate(
         && rng.below(100) < chance
         && let Some(back) = blades::toward(at, shooter)
     {
-        return BoltFate::Turned(scatter(back, book.sabers.bolts.reflect_spread, rng));
+        let way = scatter(back, book.sabers.bolts.reflect_spread, rng);
+        crate::vr_tuning::note_turned(crate::vr_tuning::TurnedBolt {
+            at,
+            way,
+            back: true,
+        });
+        return BoltFate::Turned(way);
     }
     let mut came = bolt.velocity;
     if math::normalize(&mut came) <= 0.0 {
         return BoltFate::Absorbed;
     }
-    BoltFate::Turned(scatter(
-        bounce(came, at, nearest_tracked_blade(fighter, ps, at)),
-        BOUNCE_SPREAD,
-        rng,
-    ))
+    let way = deflected(came, rng);
+    crate::vr_tuning::note_turned(crate::vr_tuning::TurnedBolt {
+        at,
+        way,
+        back: false,
+    });
+    BoltFate::Turned(way)
 }
 
-/// Of `fighter`'s tracked blades, the one whose line passes nearest `at`:
-/// its muzzle and way (units).
-fn nearest_tracked_blade(fighter: &Fighter, ps: &MotionState, at: Vec3) -> Option<(Vec3, Vec3)> {
-    let crosshair = mind::crosshair(ps);
-    fighter
-        .last_command
-        .blades
-        .iter()
-        .flatten()
-        .map(|aim| {
-            let muzzle = aim.point(crosshair);
-            let way = math::angle_vectors(aim.view()).0;
-            let off = math::sub(at, muzzle);
-            let across = math::sub(off, math::scale(way, math::dot(off, way)));
-            (math::length(across), (muzzle, way))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, blade)| blade)
-}
+/// How far a bolt turned by a tracked blade (and not sent back) strays off
+/// the way it came, degrees: at random between these, so it flies off away
+/// from the holder and wide of the shooter.
+const DEFLECT_DEGREES: [f32; 2] = [20.0, 60.0];
 
-/// `came` (a unit way) glancing off a blade at `at`: the part along the
-/// blade kept, the part across it turned aside, to the side of the blade
-/// it struck, so the blade's angle aims it and it never comes straight
-/// back (only a reflection, `VrTuning::bolt_reflect`, goes back at the
-/// shooter). Straight back without a blade or when it came along it.
-fn bounce(came: Vec3, at: Vec3, blade: Option<(Vec3, Vec3)>) -> Vec3 {
+/// `came` (a unit way) turned back along itself and strayed at random by
+/// `DEFLECT_DEGREES` about it, never far down into the floor.
+fn deflected(came: Vec3, rng: &mut SimRng) -> Vec3 {
     let back = math::scale(came, -1.0);
-    let Some((muzzle, way)) = blade else {
-        return back;
+    // Two ways across `back`.
+    let up = if back[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
     };
-    let along = math::scale(way, math::dot(came, way));
-    let across = math::length(math::sub(came, along));
-    let mut side = math::cross(way, came);
-    if across < 0.05 || math::normalize(&mut side) <= 0.0 {
-        return back;
+    let mut side = math::cross(back, up);
+    math::normalize(&mut side);
+    let lift = math::cross(side, back);
+    let (sin_around, cos_around) = collision::trig::sin_cos_deg(rng.range(0.0, 360.0));
+    let (sin_off, cos_off) =
+        collision::trig::sin_cos_deg(rng.range(DEFLECT_DEGREES[0], DEFLECT_DEGREES[1]));
+    let mut across = math::add(math::scale(side, cos_around), math::scale(lift, sin_around));
+    // Not steeply down: a bolt sent into the floor is lost at once.
+    if math::dot(across, [0.0, 0.0, 1.0]) * sin_off + back[2] * cos_off < -0.2 {
+        across = math::add(
+            math::scale(side, cos_around),
+            math::scale(lift, -sin_around),
+        );
     }
-    let struck = math::dot(math::sub(at, muzzle), side);
-    let side = math::scale(side, if struck < 0.0 { -across } else { across });
-    let mut out = math::add(along, side);
+    let mut out = math::add(math::scale(back, cos_off), math::scale(across, sin_off));
     if math::normalize(&mut out) <= 0.0 {
         return back;
     }
@@ -3136,4 +3147,53 @@ fn kick_bonus(man: &Man, book: &rules::RuleBook) -> Option<crate::combat::sheet:
     let adds = man.sheet.modifier(Ability::Strength) > 0
         || passive::unarmed_dice_with_rules(&man.sheet.feats, &fists, book) > 0;
     (man.delivery() == Delivery::Unarmed && adds).then_some(fists)
+}
+
+#[cfg(test)]
+mod tracked_bolt_tests {
+    use super::*;
+
+    #[test]
+    fn a_deflected_bolt_flies_back_off_its_line_and_not_into_the_floor() {
+        let mut rng = SimRng::new(7, 1);
+        for came in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.6, 0.0, -0.8]] {
+            let mut came: Vec3 = came;
+            math::normalize(&mut came);
+            for _ in 0..200 {
+                let out = deflected(came, &mut rng);
+                let back = math::scale(came, -1.0);
+                let off = math::dot(out, back).clamp(-1.0, 1.0).acos().to_degrees();
+                assert!((19.0..=61.0).contains(&off), "{off} off its way back");
+                assert!(out[2] >= -0.21 || back[2] < -0.2, "{out:?} into the floor");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bolt_passing_before_the_body_meets_a_blade_held_there() {
+        let blades = Blades(
+            Vec::new(),
+            vec![TrackedBlade {
+                holder: SimId(1),
+                muzzle: [-10.0, 0.0, -20.0],
+                tip: [-10.0, 0.0, 20.0],
+                cone: 0.0,
+            }],
+        );
+        let book = &rules::DEFAULTS;
+        // Met the body's box at x = 0, flying along +x through x = -10.
+        let met = blades.shield(SimId(1), [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0, book);
+        assert!(met.is_some_and(|at| (at[0] + 10.0).abs() < 0.5), "{met:?}");
+        // Well off to the side, it passes; another's body is not shielded.
+        assert!(
+            blades
+                .shield(SimId(1), [0.0, 20.0, 0.0], [1.0, 0.0, 0.0], 1.0, book)
+                .is_none()
+        );
+        assert!(
+            blades
+                .shield(SimId(2), [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0, book)
+                .is_none()
+        );
+    }
 }

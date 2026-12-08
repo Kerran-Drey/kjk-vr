@@ -65,6 +65,7 @@ use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod body;
+mod bolt_cones;
 mod gestures;
 mod hands;
 mod own_hand;
@@ -127,7 +128,15 @@ impl Plugin for VrViewPlugin {
             .insert_resource(crate::target_view::CycleHint(
                 ui::icons::VR_CYCLE.map(String::from),
             ))
-            .add_systems(Update, (tune_combat, minigame_tuning, no_pad_hints))
+            .add_systems(
+                Update,
+                (
+                    tune_combat,
+                    minigame_tuning,
+                    no_pad_hints,
+                    bolt_cones::bolt_cones,
+                ),
+            )
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
             .init_resource::<hands::GunLine>()
@@ -478,6 +487,7 @@ fn tune_combat(settings: Res<VrSettings>) {
         bolt_cone: [0.0, 0.0, settings.bolt_cone_2, settings.bolt_cone_3],
         bolt_reflect: [0.0, 0.0, settings.bolt_reflect_2, settings.bolt_reflect_3]
             .map(|percent: f32| percent.clamp(0.0, 100.0).round() as u32),
+        bolt_debug: settings.bolt_debug >= 0.5,
     };
     info!("vr: combat tuning {tuning:?}");
     sim::vr_tuning::set(Some(tuning));
@@ -2885,6 +2895,7 @@ mod piece_tests {
         check(play_scheme);
         check(gestures);
         check(tune_combat);
+        check(bolt_cones::bolt_cones);
         check(minigame_tuning);
         check(force_gestures);
         check(dress_eyes);

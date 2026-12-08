@@ -104,6 +104,7 @@ pub struct VrSettings {
     pub bolt_cone_3: f32,
     pub bolt_reflect_2: f32,
     pub bolt_reflect_3: f32,
+    pub bolt_debug: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
     pub eye_effects: f32,
@@ -232,6 +233,7 @@ impl Default for VrSettings {
             bolt_cone_3: 0.0,
             bolt_reflect_2: 0.0,
             bolt_reflect_3: 0.0,
+            bolt_debug: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
             eye_effects: 0.0,
@@ -295,7 +297,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 123] = [
+const KEYS: [Key; 124] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -575,6 +577,13 @@ const KEYS: [Key; 123] = [
         default: 30.0,
         range: (0.0, 100.0),
         field: |s| &mut s.bolt_reflect_3,
+    },
+    Key {
+        name: "bolt_debug",
+        about: "Shows the space around your lightsaber that turns blaster bolts: the blade's own width at the hilt, widening by your Jedi Defense's cone to the tip (1 = on). A debug aid; it trails your hand a little.",
+        default: 0.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.bolt_debug,
     },
     Key {
         name: "blade_marks",
@@ -1345,6 +1354,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "bolt_cone_3",
             "bolt_reflect_2",
             "bolt_reflect_3",
+            "bolt_debug",
         ],
     ),
     (

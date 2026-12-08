@@ -140,6 +140,7 @@ PAGES = [
    deg("bolt_cone_3","Cone (Master)",0,30,1),
    share("bolt_reflect_2","Send back % (Adv.)",0,100,5,0),
    share("bolt_reflect_3","Send back % (Master)",0,100,5,0),
+   tog("bolt_debug","Show bolt cone"),
    ("#","Your two blades"),
    tog("blades_collide","Blades meet"),
    ms("blades_collide_speed","Caught to",0.0,40.0,2,0),

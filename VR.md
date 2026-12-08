@@ -47,7 +47,7 @@ Choose one of three body modes:
 
 ### Fighting
 - **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks.
-- **Blaster blocking.** Your lightsaber turns the bolts you hold it in the way of; bolts you miss get through. The bolts glance off the way your blade is angled. Your Jedi Defense feats help: with Advanced Jedi Defense, bolts that pass near the blade are turned too, and a few go back at the shooter; with Master Jedi Defense, more of both. This can be tuned, or turned off to block by your stats as in the flat game.
+- **Blaster blocking.** Your lightsaber turns the bolts you hold it in the way of; bolts you miss get through. Turned bolts fly off away from you at a random angle. Your Jedi Defense feats help: with Advanced Jedi Defense, bolts that pass near the blade are turned too, and a few go back at the shooter; with Master Jedi Defense, more of both. This can be tuned, or turned off to block by your stats as in the flat game; **Show bolt cone** draws the space around your blade that turns bolts.
 - **Calmer foes.** Enemies take turns, back off and circle instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
