@@ -92,7 +92,99 @@ const VIEW_REACH: f32 = 4096.0;
 /// The tick's saber boxes (units), by holder: what bolts clip against
 /// (rulebook 5.6), for `fly`.
 #[derive(Resource, Default)]
-pub(super) struct Blades(pub Vec<(SimId, Vec3, Vec3)>);
+pub(super) struct Blades(pub Vec<(SimId, Vec3, Vec3)>, pub Vec<TrackedBlade>);
+
+/// A lightsaber held in a tracked hand this tick, for 1:1 blaster
+/// blocking: its holder, muzzle and tip (units) and the cone around it
+/// that still turns a bolt (degrees, `VrTuning::bolt_cone`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TrackedBlade {
+    pub holder: SimId,
+    pub muzzle: Vec3,
+    pub tip: Vec3,
+    pub cone: f32,
+}
+
+/// How far back along a bolt's way, from where it met a body's box, a
+/// tracked blade held in front of the body still turns it (units): the
+/// reach of an arm and a blade; and how far on into the box, to about the
+/// body's middle (JA's box reaches 15 units before it): a blade held close
+/// across the chest is inside the box.
+const SHIELD_BEFORE: f32 = 96.0;
+const SHIELD_INTO: f32 = 18.0;
+
+impl Blades {
+    /// Where a bolt that met `holder`'s body at `at`, flying along `way`
+    /// (a unit way), passed one of `holder`'s tracked blades within its
+    /// cone (and the bolt's own `half` size) on its way there or on into
+    /// the body's front (`SHIELD_INTO`): the point on the bolt's line
+    /// nearest the blade. A blade held before the body
+    /// turns the bolt there, though the bolt met the body's box first.
+    pub(super) fn shield(
+        &self,
+        holder: SimId,
+        at: Vec3,
+        way: Vec3,
+        half: f32,
+        book: &rules::RuleBook,
+    ) -> Option<Vec3> {
+        let from = math::mad(at, -SHIELD_BEFORE, way);
+        let to = math::mad(at, SHIELD_INTO, way);
+        self.1
+            .iter()
+            .filter(|blade| blade.holder == holder)
+            .filter_map(|blade| {
+                let (s, t) = closest_between(from, to, blade.muzzle, blade.tip);
+                let on_bolt = math::mad(from, s, math::sub(to, from));
+                let on_blade = math::mad(blade.muzzle, t, math::sub(blade.tip, blade.muzzle));
+                let length = math::length(math::sub(blade.tip, blade.muzzle));
+                let (sin, cos) = collision::trig::sin_cos_deg(blade.cone.clamp(0.0, 45.0));
+                let widen = sin / cos * length * t;
+                let within = book.sabers.bolts.blade_reach + widen + half;
+                let apart = math::length(math::sub(on_bolt, on_blade));
+                (apart <= within).then_some((s, on_bolt))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, at)| at)
+    }
+}
+
+/// The nearest points of the segments `p1`-`q1` and `p2`-`q2`: how far
+/// along each (0 to 1).
+fn closest_between(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f32, f32) {
+    let d1 = math::sub(q1, p1);
+    let d2 = math::sub(q2, p2);
+    let r = math::sub(p1, p2);
+    let a = math::dot(d1, d1);
+    let e = math::dot(d2, d2);
+    let f = math::dot(d2, r);
+    if a <= f32::EPSILON && e <= f32::EPSILON {
+        return (0.0, 0.0);
+    }
+    if a <= f32::EPSILON {
+        return (0.0, (f / e).clamp(0.0, 1.0));
+    }
+    let c = math::dot(d1, r);
+    if e <= f32::EPSILON {
+        return ((-c / a).clamp(0.0, 1.0), 0.0);
+    }
+    let b = math::dot(d1, d2);
+    let denom = a * e - b * b;
+    let mut s = if denom > f32::EPSILON {
+        ((b * f - c * e) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut t = (b * s + f) / e;
+    if t < 0.0 {
+        t = 0.0;
+        s = (-c / a).clamp(0.0, 1.0);
+    } else if t > 1.0 {
+        t = 1.0;
+        s = ((b - c) / a).clamp(0.0, 1.0);
+    }
+    (s, t)
+}
 
 impl Blades {
     /// The saber boxes `owner`'s shots may meet (metres): neither `owner`'s
@@ -434,6 +526,7 @@ pub(super) fn sabers(
     }
     step.throws(authority);
     cache.0 = step.boxes();
+    cache.1 = step.tracked_blades();
     let fences = if authority { step.fences() } else { Vec::new() };
     step.trails();
     for (row, man) in rows.iter_mut().zip(step.men) {
@@ -2174,16 +2267,59 @@ impl Step<'_> {
 
     /// Step 6: The saber boxes bolts clip against: lit lightsabers of those who
     /// block with them, each blade a row of small boxes (`blades::bolt_boxes`).
-    fn boxes(&self) -> Vec<(SimId, Vec3, Vec3)> {
+    /// The lightsabers held in tracked hands this tick, with their cones,
+    /// while 1:1 blaster blocking is on (`Blades::shield`).
+    fn tracked_blades(&self) -> Vec<TrackedBlade> {
         let book = self.book;
+        let tuning = crate::vr_tuning::get();
+        if !tuning.bolt_blocking {
+            return Vec::new();
+        }
         (0..self.men.len())
-            .filter(|&at| self.solid(at) && self.men[at].blade().is_some_and(|b| b.saber))
+            .filter(|&at| {
+                let man = &self.men[at];
+                self.solid(at)
+                    && man.tracked()
+                    && man.saber_out()
+                    && man.blade().is_some_and(|b| b.saber)
+            })
             .flat_map(|at| {
-                let id = self.men[at].id;
+                let man = &self.men[at];
+                let level = tracked_bolt_level(&man.kit, &man.sheet, &man.f, book);
+                let cone = tuning.bolt_cone[usize::from(level)];
                 self.placed[at]
                     .iter()
                     .flatten()
-                    .flat_map(move |slot| blades::bolt_boxes_with_rules(&slot.now, book))
+                    .map(move |slot| TrackedBlade {
+                        holder: man.id,
+                        muzzle: slot.now.muzzle,
+                        tip: slot.now.tip,
+                        cone,
+                    })
+            })
+            .collect()
+    }
+
+    fn boxes(&self) -> Vec<(SimId, Vec3, Vec3)> {
+        let book = self.book;
+        let tuning = crate::vr_tuning::get();
+        (0..self.men.len())
+            .filter(|&at| self.solid(at) && self.men[at].blade().is_some_and(|b| b.saber))
+            .flat_map(|at| {
+                let man = &self.men[at];
+                let id = man.id;
+                // 1:1 blaster blocking: a tracked blade turns bolts a cone
+                // wider of it by its holder's bolt level.
+                let cone = if man.tracked() && tuning.bolt_blocking {
+                    let level = tracked_bolt_level(&man.kit, &man.sheet, &man.f, book);
+                    tuning.bolt_cone[usize::from(level)]
+                } else {
+                    0.0
+                };
+                self.placed[at]
+                    .iter()
+                    .flatten()
+                    .flat_map(move |slot| blades::bolt_boxes_widening(&slot.now, cone, book))
                     .map(move |(min, max)| (id, min, max))
             })
             .collect()
@@ -2396,9 +2532,13 @@ pub(super) fn bolt_block_with_rules(
     if !bolt.blockable || !fighter.can_defend(now) {
         return None;
     }
-    // Blades held in tracked hands turn only the bolts they meet: none on
-    // the body.
-    if !on_blade && fighter.last_command.blades.iter().any(Option::is_some) {
+    // Blades held in tracked hands turn only the bolts they meet (1:1
+    // blaster blocking): none on the body. With it off, they turn them as
+    // any character does, by stats and stance.
+    let tracked = fighter.last_command.blades.iter().any(Option::is_some);
+    let tuning = crate::vr_tuning::get();
+    let one_to_one = tracked && tuning.bolt_blocking;
+    if !on_blade && one_to_one {
         return None;
     }
     let lit_saber = saber_out(fighter, sheet);
@@ -2416,6 +2556,22 @@ pub(super) fn bolt_block_with_rules(
         if lit_saber && (!on_blade || fighter.weapon_wait_ms <= 0) {
             fighter.saber.blocked = defence::parry_for_with_rules(ps, at, true, book);
         }
+        fighter.record(Event {
+            sequence: 0,
+            tick,
+            by: Some(bolt.owner),
+            result: Outcome::Deflected,
+            location: Location::None,
+            damage: 0,
+            weapon: Some(bolt.weapon.delivery),
+            at: Some(Event::units(at)),
+            visual: None,
+            wild: false,
+        });
+        return Some(fate);
+    }
+    if one_to_one && lit_saber {
+        let fate = tracked_bolt_fate(fighter, ps, sheet, bolt, at, shooter, rng, book);
         fighter.record(Event {
             sequence: 0,
             tick,
@@ -2499,6 +2655,111 @@ pub(super) fn bolt_block_with_rules(
         wild: false,
     });
     Some(fate)
+}
+
+/// How far a bolt that bounces off a tracked blade strays (each axis):
+/// little, so the blade's angle aims it.
+const BOUNCE_SPREAD: f32 = 0.1;
+
+/// The bolt level a lightsaber in tracked hands turns bolts at (1:1
+/// blaster blocking): its holder's Jedi Defense (`Kit::defence`), moved by
+/// the deflection bonus of the weapon, Form and Force Redirection
+/// (`defence::bolt_level`), 0 to 3.
+fn tracked_bolt_level(kit: &Kit, sheet: &Sheet, fighter: &Fighter, book: &rules::RuleBook) -> u8 {
+    let Some(blade) = kit.blade(fighter.hand) else {
+        return 0;
+    };
+    let deflect = held_with_rules(sheet, fighter, book).deflect;
+    defence::bolt_level_with_rules(kit.defence(blade), deflect, book).min(3)
+}
+
+/// Where a bolt goes that met a lightsaber in tracked hands at `at` (1:1
+/// blaster blocking): back at its shooter by the chance of the holder's
+/// bolt level (`VrTuning::bolt_reflect`), else glancing off the blade
+/// (`bounce`).
+#[allow(clippy::too_many_arguments)]
+fn tracked_bolt_fate(
+    fighter: &Fighter,
+    ps: &MotionState,
+    sheet: &Sheet,
+    bolt: &crate::combat::Missile,
+    at: Vec3,
+    shooter: Option<Vec3>,
+    rng: &mut SimRng,
+    book: &rules::RuleBook,
+) -> BoltFate {
+    let level = tracked_bolt_level(&Kit::of(sheet), sheet, fighter, book);
+    let chance = crate::vr_tuning::get().bolt_reflect[usize::from(level)];
+    if let Some(shooter) = shooter
+        && chance > 0
+        && rng.below(100) < chance
+        && let Some(back) = blades::toward(at, shooter)
+    {
+        return BoltFate::Turned(scatter(back, book.sabers.bolts.reflect_spread, rng));
+    }
+    let mut came = bolt.velocity;
+    if math::normalize(&mut came) <= 0.0 {
+        return BoltFate::Absorbed;
+    }
+    BoltFate::Turned(scatter(
+        bounce(came, at, nearest_tracked_blade(fighter, ps, at)),
+        BOUNCE_SPREAD,
+        rng,
+    ))
+}
+
+/// Of `fighter`'s tracked blades, the one whose line passes nearest `at`:
+/// its muzzle and way (units).
+fn nearest_tracked_blade(fighter: &Fighter, ps: &MotionState, at: Vec3) -> Option<(Vec3, Vec3)> {
+    let crosshair = mind::crosshair(ps);
+    fighter
+        .last_command
+        .blades
+        .iter()
+        .flatten()
+        .map(|aim| {
+            let muzzle = aim.point(crosshair);
+            let way = math::angle_vectors(aim.view()).0;
+            let off = math::sub(at, muzzle);
+            let across = math::sub(off, math::scale(way, math::dot(off, way)));
+            (math::length(across), (muzzle, way))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, blade)| blade)
+}
+
+/// `came` (a unit way) glancing off a blade at `at`: the part along the
+/// blade kept, the part across it turned aside, to the side of the blade
+/// it struck, so the blade's angle aims it and it never comes straight
+/// back (only a reflection, `VrTuning::bolt_reflect`, goes back at the
+/// shooter). Straight back without a blade or when it came along it.
+fn bounce(came: Vec3, at: Vec3, blade: Option<(Vec3, Vec3)>) -> Vec3 {
+    let back = math::scale(came, -1.0);
+    let Some((muzzle, way)) = blade else {
+        return back;
+    };
+    let along = math::scale(way, math::dot(came, way));
+    let across = math::length(math::sub(came, along));
+    let mut side = math::cross(way, came);
+    if across < 0.05 || math::normalize(&mut side) <= 0.0 {
+        return back;
+    }
+    let struck = math::dot(math::sub(at, muzzle), side);
+    let side = math::scale(side, if struck < 0.0 { -across } else { across });
+    let mut out = math::add(along, side);
+    if math::normalize(&mut out) <= 0.0 {
+        return back;
+    }
+    out
+}
+
+/// `way` strayed by up to `spread` on each axis, a unit way again.
+fn scatter(mut way: Vec3, spread: f32, rng: &mut SimRng) -> Vec3 {
+    for component in &mut way {
+        *component += rng.range(-spread, spread);
+    }
+    math::normalize(&mut way);
+    way
 }
 
 /// A beast's attack as the blade it meets reads it (`strike_block`).

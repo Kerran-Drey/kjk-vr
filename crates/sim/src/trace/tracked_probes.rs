@@ -7,7 +7,10 @@
 //! tracked blade held in its way turns it; and a tracked foe takes
 //! animated swings on its body when its blade is not in the way. A body
 //! holding a tracked blade stands as with none lit, and a creature against
-//! it paces itself calmer (`ai.blades.calm`).
+//! it paces itself calmer (`ai.blades.calm`). A gunner's bolts are turned
+//! by a tracked blade held in their way and get through one held out of it
+//! (1:1 blaster blocking); the cone around the blade turns more of them at
+//! the second level, and at the top one some go back at the gunner.
 
 use super::duels::play;
 use crate::Seat;
@@ -337,6 +340,66 @@ fn trigger_lights(kind: &str) -> Result<String, String> {
     )
 }
 
+/// What a pistol's shots did in 600 ticks to seat 1, a Jedi of Jedi
+/// Defense `defence` (bolt level, no deflection bonus) holding its lit
+/// blade in a tracked hand as `held` (the `x1`/`z1` keys) 200 units off:
+/// the bolts it turned, the health it lost and the gunner's.
+fn tracked_shot(defence: u8, held: &str) -> Result<(usize, i32, i32), String> {
+    use super::duel_probes::{count_events, fighters};
+    let text = format!(
+        "scenario probe\nrules ja\nseed 7\n\
+         fighter 0 pistol x=0 hp=400\n\
+         fighter 1 medium x=200 yaw=180 defence={defence} tiers=2 fp=100 hp=400\n\
+         begin\ntick 1 b1=attack\ntick 60 {held}\ntick 600 b0=attack {held}\n"
+    );
+    let ticks = play(&text)?;
+    let lost = |n: u8| {
+        let f = fighters(&ticks, n);
+        f.first().zip(f.last()).map_or(0, |(a, b)| a.hp - b.hp)
+    };
+    let turned = count_events(
+        &fighters(&ticks, 1),
+        crate::combat::fighter::Outcome::Deflected,
+    );
+    Ok((turned, lost(1), lost(0)))
+}
+
+/// The blade held up from low before the body, tipped toward the gunner,
+/// across the bolts' way to the chest.
+const BLADE_UP: &str = "d1=50 x1=0 z1=-70";
+/// The blade held behind, tipped up: out of the bolts' way.
+const BLADE_AWAY: &str = "d1=50 x1=180 z1=-30";
+
+/// Held in the bolts' way, a tracked blade turns them and the Jedi is
+/// spared; held out of it, they get through.
+fn bolts_turned_where_held() -> Result<String, String> {
+    let (turned, lost, _) = tracked_shot(1, BLADE_UP)?;
+    let (away_turned, away_lost, _) = tracked_shot(1, BLADE_AWAY)?;
+    check(
+        turned > 0 && away_turned == 0 && away_lost > lost,
+        format!(
+            "in the way: {turned} turned, {lost} lost; out of it: {away_turned} turned, {away_lost} lost"
+        ),
+    )
+}
+
+/// At the first level only bolts that meet the blade are turned, and they
+/// glance aside, never hurting the gunner; at the second the cone turns
+/// more of them; at the top level some go back at the gunner.
+fn levels_widen_and_send_back() -> Result<String, String> {
+    let (low_turned, _, low_gunner) = tracked_shot(1, BLADE_UP)?;
+    let (mid_turned, _, _) = tracked_shot(2, BLADE_UP)?;
+    let (top_turned, _, top_gunner) = tracked_shot(3, BLADE_UP)?;
+    check(
+        low_turned > 0 && low_gunner == 0 && mid_turned > low_turned && top_gunner > 0,
+        format!(
+            "level 1: {low_turned} turned, the gunner lost {low_gunner}; \
+             level 2: {mid_turned} turned; \
+             level 3: {top_turned} turned, the gunner lost {top_gunner}"
+        ),
+    )
+}
+
 pub fn probes() -> Checks {
     vec![
         ("tracked_sweep_hurts", swept_hurts()),
@@ -369,6 +432,8 @@ pub fn probes() -> Checks {
         ),
         ("tracked_trigger_lights_a_saber", trigger_lights("medium")),
         ("tracked_trigger_lights_a_staff", trigger_lights("staff")),
+        ("tracked_blade_turns_bolts", bolts_turned_where_held()),
+        ("tracked_bolt_levels", levels_widen_and_send_back()),
     ]
 }
 

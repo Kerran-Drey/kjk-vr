@@ -495,6 +495,9 @@ struct Keys {
     /// degrees down (`z`).
     blade: Option<f32>,
     blade_pitch: f32,
+    /// How far under the crosshair the tracked blade starts (units; the
+    /// `d` key): 30, at the waist, unless told.
+    blade_drop: Option<f32>,
 }
 
 /// `Command::buttons` by names joined by `+`, or a number, with the
@@ -1005,8 +1008,14 @@ impl Duel {
                 holds: k.holds,
                 blades: [
                     k.blade.map(|left| crate::HandAim {
-                        // At the waist: 30 units under the crosshair.
-                        from: [0, 0, -60],
+                        // At the waist: 30 units under the crosshair,
+                        // unless told (`d`).
+                        from: [
+                            0,
+                            0,
+                            (-k.blade_drop.unwrap_or(30.0) / crate::combat::mind::AIM_STEP)
+                                .clamp(-128.0, 127.0) as i8,
+                        ],
                         angles: [
                             (k.blade_pitch * 65_536.0 / 360.0).round() as i32 as i16,
                             ((yaw + k.turn + left) * 65_536.0 / 360.0).round() as i32 as i16,
@@ -1170,6 +1179,7 @@ fn tick_keys(a: &[String], seats: usize) -> Result<(u64, Vec<Keys>), String> {
             "h" => k.holds |= hold_names(value)?,
             "x" => k.blade = Some(float(value)?),
             "z" => k.blade_pitch = float(value)?,
+            "d" => k.blade_drop = Some(float(value)?),
             other => return Err(format!("tick: no key {other}")),
         }
     }

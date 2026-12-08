@@ -206,7 +206,14 @@ pub(super) fn fly(
             });
             // Its target's rules: JA's in a scene (`saber_rules`).
             let rules = scene.saber_rules(&talking.0, hold.target, rules.0);
-            let fate = saw
+            // 1:1 blaster blocking: a tracked blade held before the body
+            // turns it where it passed (`Blades::shield`), seen or not.
+            let mut way = bolt.velocity;
+            let shielded = (math::normalize(&mut way) > 0.0)
+                .then(|| blades.shield(hold.target, at, way, bolt.half_size, rulebook))
+                .flatten();
+            let (at, on_blade) = shielded.map_or((at, false), |met| (met, true));
+            let fate = (saw || on_blade)
                 .then(|| {
                     sabers::bolt_block_with_rules(
                         (rules, played[at_target]),
@@ -215,7 +222,7 @@ pub(super) fn fly(
                         &sheet,
                         bolt,
                         at,
-                        false,
+                        on_blade,
                         (shooter, penalty),
                         (now, clock.tick),
                         &mut streams.authority,
@@ -309,8 +316,21 @@ pub(super) fn fly(
             continue;
         }
         if let Some(entity_hit) = met.entity.filter(|entity| entity & BODY != 0) {
-            let on_blade = entity_hit & sabers::SABER != 0;
+            let mut on_blade = entity_hit & sabers::SABER != 0;
             let target = SimId(entity_hit & !(BODY | sabers::SABER));
+            // 1:1 blaster blocking: a tracked blade held before the body
+            // turns a bolt that passed it on its way there, though the
+            // bolt met the body's box first.
+            let mut at = at;
+            if !on_blade {
+                let mut way = bolt.velocity;
+                if math::normalize(&mut way) > 0.0
+                    && let Some(met) = blades.shield(target, at, way, bolt.half_size, rulebook)
+                {
+                    on_blade = true;
+                    at = met;
+                }
+            }
             // Under the Advanced rules a bolt no blade turns lands on the
             // body behind it; under JA's a blade that turns nothing stops it.
             let mut lands_through_blade = false;

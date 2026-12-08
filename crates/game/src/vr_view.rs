@@ -474,6 +474,10 @@ fn tune_combat(settings: Res<VrSettings>) {
         rest_scale: settings.foe_rest_scale,
         rest_ms: ms(settings.foe_rest_min),
         own_idle: settings.own_idle >= 0.5,
+        bolt_blocking: settings.bolt_blocking >= 0.5,
+        bolt_cone: [0.0, 0.0, settings.bolt_cone_2, settings.bolt_cone_3],
+        bolt_reflect: [0.0, 0.0, settings.bolt_reflect_2, settings.bolt_reflect_3]
+            .map(|percent: f32| percent.clamp(0.0, 100.0).round() as u32),
     };
     info!("vr: combat tuning {tuning:?}");
     sim::vr_tuning::set(Some(tuning));

@@ -99,6 +99,11 @@ pub struct VrSettings {
     pub swoop_steer: f32,
     pub swoop_hud_spread: f32,
     pub own_idle: f32,
+    pub bolt_blocking: f32,
+    pub bolt_cone_2: f32,
+    pub bolt_cone_3: f32,
+    pub bolt_reflect_2: f32,
+    pub bolt_reflect_3: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
     pub eye_effects: f32,
@@ -222,6 +227,11 @@ impl Default for VrSettings {
             swoop_steer: 0.0,
             swoop_hud_spread: 0.0,
             own_idle: 0.0,
+            bolt_blocking: 0.0,
+            bolt_cone_2: 0.0,
+            bolt_cone_3: 0.0,
+            bolt_reflect_2: 0.0,
+            bolt_reflect_3: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
             eye_effects: 0.0,
@@ -285,7 +295,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 118] = [
+const KEYS: [Key; 123] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -530,6 +540,41 @@ const KEYS: [Key; 118] = [
         default: 0.6,
         range: (0.0, 1.0),
         field: |s| &mut s.hit_rumble,
+    },
+    Key {
+        name: "bolt_blocking",
+        about: "1:1 blaster blocking: your lightsaber turns the blaster bolts it is held in the way of and lets the others through (1 = on; 0 = off: the character turns them by its stats, as in the flat game). How near the blade still counts and how many go back at the shooter grow with Jedi Defense.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.bolt_blocking,
+    },
+    Key {
+        name: "bolt_cone_2",
+        about: "With Advanced Jedi Defense (or deflection bonuses worth it), how wide of the blade a bolt is still turned: a cone from the hilt, degrees either side (Jedi Defense alone: only what meets the blade).",
+        default: 6.0,
+        range: (0.0, 30.0),
+        field: |s| &mut s.bolt_cone_2,
+    },
+    Key {
+        name: "bolt_cone_3",
+        about: "With Master Jedi Defense, how wide of the blade a bolt is still turned (degrees either side of it, from the hilt).",
+        default: 12.0,
+        range: (0.0, 30.0),
+        field: |s| &mut s.bolt_cone_3,
+    },
+    Key {
+        name: "bolt_reflect_2",
+        about: "With Advanced Jedi Defense, the chance (percent) that a bolt you turn goes back at its shooter; the others glance off the way your blade is angled.",
+        default: 10.0,
+        range: (0.0, 100.0),
+        field: |s| &mut s.bolt_reflect_2,
+    },
+    Key {
+        name: "bolt_reflect_3",
+        about: "With Master Jedi Defense, the chance (percent) that a bolt you turn goes back at its shooter.",
+        default: 30.0,
+        range: (0.0, 100.0),
+        field: |s| &mut s.bolt_reflect_3,
     },
     Key {
         name: "blade_marks",
@@ -1133,7 +1178,7 @@ const LAYOUT: &str = "# kjk VR settings (layout 3).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 19] = [
+const CHAPTERS: [(&str, &[&str]); 20] = [
     (
         "Comfort and view",
         &[
@@ -1290,6 +1335,16 @@ const CHAPTERS: [(&str, &[&str]); 19] = [
             "blade_stroke_gap",
             "hit_rumble",
             "blade_marks",
+        ],
+    ),
+    (
+        "Blaster bolts",
+        &[
+            "bolt_blocking",
+            "bolt_cone_2",
+            "bolt_cone_3",
+            "bolt_reflect_2",
+            "bolt_reflect_3",
         ],
     ),
     (
@@ -1814,7 +1869,11 @@ mod tests {
     fn every_gesture_choice_names_a_power_and_shows_back_as_itself() {
         for (at, choice) in ui::screens::options::VR_GESTURE_CHOICES.iter().enumerate() {
             assert_eq!(gesture_choice(choice), at, "{choice}");
-            assert_eq!(crate::vr_view::powers::named(choice).is_some(), at != 0, "{choice}");
+            assert_eq!(
+                crate::vr_view::powers::named(choice).is_some(),
+                at != 0,
+                "{choice}"
+            );
         }
         assert_eq!(gesture_choice("force lightning"), gesture_choice("shock"));
         assert_eq!(gesture_choice("exact master heal"), gesture_choice("cure"));

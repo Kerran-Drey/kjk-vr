@@ -40,6 +40,17 @@ pub struct VrTuning {
     /// its idles standing still (`combat::idle`): off, it keeps its stance
     /// (the view rides its head in first person).
     pub own_idle: bool,
+    /// 1:1 blaster blocking (`world::sabers::bolt_block`): a lightsaber
+    /// in a tracked hand turns the bolts it is held in the way of, and
+    /// lets the others through; off, the character turns them as the game
+    /// does, by its stats and stance. By bolt level (0 to 3, the Jedi
+    /// Defense feats moved by the deflection bonus), how wide around the
+    /// blade a bolt is still turned (a cone from the hilt, degrees either
+    /// side) and the chance in a hundred that a turned bolt goes back at
+    /// its shooter.
+    pub bolt_blocking: bool,
+    pub bolt_cone: [f32; 4],
+    pub bolt_reflect: [u32; 4],
 }
 
 impl Default for VrTuning {
@@ -60,9 +71,19 @@ impl Default for VrTuning {
             rest_scale: calm::REST_SCALE,
             rest_ms: calm::REST_MS,
             own_idle: true,
+            bolt_blocking: true,
+            bolt_cone: BOLT_CONE,
+            bolt_reflect: BOLT_REFLECT,
         }
     }
 }
+
+/// 1:1 blaster blocking's defaults by bolt level: the first level (and a
+/// character without Jedi Defense) turns only what meets the blade and
+/// sends none back; each level more turns bolts a little wider of it and
+/// sends more back at the shooter.
+pub const BOLT_CONE: [f32; 4] = [0.0, 0.0, 6.0, 12.0];
+pub const BOLT_REFLECT: [u32; 4] = [0, 0, 10, 30];
 
 static TUNING: RwLock<Option<VrTuning>> = RwLock::new(None);
 
@@ -90,6 +111,8 @@ pub fn set(tuning: Option<VrTuning>) {
             t.retreat_ms[1].max(t.retreat_ms[0]),
         ],
         rest_scale: t.rest_scale.max(0.0),
+        bolt_cone: t.bolt_cone.map(|cone| cone.clamp(0.0, 30.0)),
+        bolt_reflect: t.bolt_reflect.map(|chance| chance.min(100)),
         ..t
     });
     if let Ok(mut now) = TUNING.write() {
