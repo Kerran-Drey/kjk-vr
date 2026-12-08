@@ -375,7 +375,7 @@ fn bolts_turned_where_held() -> Result<String, String> {
     let (turned, lost, _) = tracked_shot(1, BLADE_UP)?;
     let (away_turned, away_lost, _) = tracked_shot(1, BLADE_AWAY)?;
     check(
-        turned > 0 && away_turned == 0 && away_lost > lost,
+        turned > 0 && turned < 50 && away_turned == 0 && away_lost > lost,
         format!(
             "in the way: {turned} turned, {lost} lost; out of it: {away_turned} turned, {away_lost} lost"
         ),

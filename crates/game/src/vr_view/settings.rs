@@ -100,7 +100,10 @@ pub struct VrSettings {
     pub swoop_hud_spread: f32,
     pub own_idle: f32,
     pub bolt_blocking: f32,
+    pub bolt_any: f32,
     pub bolt_width: f32,
+    pub bolt_width_adv: f32,
+    pub bolt_width_master: f32,
     pub bolt_below: f32,
     pub bolt_reflect_2: f32,
     pub bolt_reflect_3: f32,
@@ -229,7 +232,10 @@ impl Default for VrSettings {
             swoop_hud_spread: 0.0,
             own_idle: 0.0,
             bolt_blocking: 0.0,
+            bolt_any: 0.0,
             bolt_width: 0.0,
+            bolt_width_adv: 0.0,
+            bolt_width_master: 0.0,
             bolt_below: 0.0,
             bolt_reflect_2: 0.0,
             bolt_reflect_3: 0.0,
@@ -297,7 +303,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 124] = [
+const KEYS: [Key; 127] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -551,11 +557,32 @@ const KEYS: [Key; 124] = [
         field: |s| &mut s.bolt_blocking,
     },
     Key {
+        name: "bolt_any",
+        about: "Turn every blaster bolt that flies through the space around your lightsaber, whether it was coming at you or not; off, only bolts that would have hit you are turned (1 = on).",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.bolt_any,
+    },
+    Key {
         name: "bolt_width",
-        about: "How far either side of your lightsaber a blaster bolt is still turned (metres): the blade's space spreads across it, facing where you look, like a paddle with the blade down its middle; not past the tip. Advanced Jedi Defense widens it by a fifth, Master by half, up to a metre. 0: only what meets the blade. Every blade has its own: a double-bladed saber's two, both of two sabers.",
-        default: 0.05,
+        about: "How far either side of your lightsaber a blaster bolt is still turned (metres): the blade's space spreads across it, facing where you look, like a paddle with the blade down its middle; not past the tip. Advanced and Master Jedi Defense add to it (the next two settings), up to a metre in all. 0: only what meets the blade. Every blade has its own: a double-bladed saber's two, both of two sabers.",
+        default: 0.1,
         range: (0.0, 1.0),
         field: |s| &mut s.bolt_width,
+    },
+    Key {
+        name: "bolt_width_adv",
+        about: "How much wider (metres, either side) Advanced Jedi Defense makes the space that turns blaster bolts, on top of the block width.",
+        default: 0.1,
+        range: (0.0, 0.5),
+        field: |s| &mut s.bolt_width_adv,
+    },
+    Key {
+        name: "bolt_width_master",
+        about: "How much wider again (metres, either side) Master Jedi Defense makes it, on top of Advanced's.",
+        default: 0.1,
+        range: (0.0, 0.5),
+        field: |s| &mut s.bolt_width_master,
     },
     Key {
         name: "bolt_below",
@@ -756,7 +783,7 @@ const KEYS: [Key; 124] = [
     Key {
         name: "lock_foe_rate",
         about: "In a lock, how many times a second the foe pushes back.",
-        default: 12.0,
+        default: 8.0,
         range: (0.0, 30.0),
         field: |s| &mut s.lock_foe_rate,
     },
@@ -776,14 +803,14 @@ const KEYS: [Key; 124] = [
     },
     Key {
         name: "force_gestures",
-        about: "1: hold the left stick pressed in and move your left hand to cast a Force power (the gesture_* keys); 0: off.",
+        about: "Cast Force powers with your left hand: press and hold the left stick in, then move your left hand forward, back, left, right, up or down by the gesture move; the power set for that way is cast at what you look at (1 = on).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.force_gestures,
     },
     Key {
         name: "gesture_distance",
-        about: "How far (metres) the left hand must move, the left stick held in, to cast its gesture's power.",
+        about: "How far (metres) your left hand must move, with the left stick held in, before its way's power is cast. Shorter casts sooner; longer avoids casting by accident.",
         default: 0.25,
         range: (0.05, 1.0),
         field: |s| &mut s.gesture_distance,
@@ -1350,7 +1377,10 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
         "Blaster bolts",
         &[
             "bolt_blocking",
+            "bolt_any",
             "bolt_width",
+            "bolt_width_adv",
+            "bolt_width_master",
             "bolt_below",
             "bolt_reflect_2",
             "bolt_reflect_3",
@@ -1706,7 +1736,7 @@ fn menu(
             ui.vm.setting_help.insert(
                 key,
                 format!(
-                    "The Force power cast by moving your left hand {way}, the left stick held in (Force gestures on): the best of that power's line the character knows. None: nothing. A gesture written in vr.ini as one power exactly (\"exact ...\") shows as its line here."
+                    "The Force power cast when you hold the left stick in and move your left hand {way}. Your character casts the strongest of that power it knows (Shock: Force Lightning, then Force Storm, once learned); None casts nothing. To cast a weaker one on purpose, write it in vr.ini with \"exact\" before its name (gesture_{way} = exact shock); the menu then shows its power's line."
                 ),
             );
         }
@@ -1889,7 +1919,7 @@ mod tests {
         assert_eq!(gesture_choice("exact master heal"), gesture_choice("cure"));
         assert_eq!(gesture_choice("nonsense"), 0);
         for (key, default) in GESTURES {
-            let on_page = ui::screens::options::page_keys("options_vr_blades");
+            let on_page = ui::screens::options::page_keys("options_vr_gestures");
             assert!(
                 on_page.contains(&format!("{MENU_PREFIX}{key}").as_str()),
                 "{key}"

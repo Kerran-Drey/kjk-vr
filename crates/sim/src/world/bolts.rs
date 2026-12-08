@@ -274,13 +274,31 @@ pub(super) fn fly(
             })
         };
         let mut met = trace(to);
-        if !met.hit() {
+        // 1:1 blaster blocking (`VrTuning::bolt_any`): a bolt flying through
+        // the space around a tracked blade of someone it may hit is turned
+        // there, coming at them or not, unless it met something first.
+        let tuning = crate::vr_tuning::get();
+        let passing = (authority && !bolt.scripted && tuning.bolt_blocking && tuning.bolt_any)
+            .then(|| {
+                // Not its own shooter's (or last turner's) blades.
+                let may_turn = |holder: SimId| {
+                    holder != bolt.owner
+                        && creatures.iter().any(|body| body.entity & !BODY == holder.0)
+                };
+                blades.passing((from, to), bolt.half_size, may_turn, rulebook)
+            })
+            .flatten()
+            .filter(|(along, _, _)| !met.hit() || met.start_solid || *along < met.fraction);
+        if !met.hit() && passing.is_none() {
             continue;
         }
-        if met.start_solid && met.entity.is_none() {
+        if passing.is_none() && met.start_solid && met.entity.is_none() {
             met = trace(from);
         }
-        let at = scale(met.end, 1.0 / UNIT);
+        let at = passing.map_or_else(|| scale(met.end, 1.0 / UNIT), |(_, _, at)| at);
+        if let Some((_, holder, _)) = passing {
+            met.entity = Some(holder.0 | BODY | sabers::SABER);
+        }
         // A script's shot is the script's: no blade turns it, and it lands
         // only its blow, on its target.
         if bolt.scripted {

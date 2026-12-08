@@ -46,12 +46,15 @@ pub struct VrTuning {
     /// does, by its stats and stance. The space around each such blade
     /// that still turns a bolt (`world::sabers::TrackedBlade`): `bolt_width`
     /// more either side of the blade, across it and facing where its holder
-    /// looks (units), grown by `bolt_width_bonus` at each bolt level (0 to
-    /// 3, the Jedi Defense feats moved by the deflection bonus) up to
-    /// `BOLT_WIDTH_MOST`; and `bolt_below` on past the hilt (units, at most
-    /// the blade's length). By bolt level, the chance in a hundred that a
-    /// turned bolt goes back at its shooter.
+    /// looks (units), with `bolt_width_bonus` more at each bolt level (0 to
+    /// 3, the Jedi Defense feats moved by the deflection bonus; units) up
+    /// to `BOLT_WIDTH_MOST`; and `bolt_below` on past the hilt (units, at
+    /// most the blade's length). With `bolt_any`, a bolt flying through
+    /// that space is turned though it was not coming at the holder. By bolt
+    /// level, the chance in a hundred that a turned bolt goes back at its
+    /// shooter.
     pub bolt_blocking: bool,
+    pub bolt_any: bool,
     pub bolt_width: f32,
     pub bolt_below: f32,
     pub bolt_width_bonus: [f32; 4],
@@ -80,6 +83,7 @@ impl Default for VrTuning {
             rest_ms: calm::REST_MS,
             own_idle: true,
             bolt_blocking: true,
+            bolt_any: true,
             bolt_width: BOLT_WIDTH,
             bolt_below: 0.0,
             bolt_width_bonus: BOLT_WIDTH_BONUS,
@@ -89,22 +93,22 @@ impl Default for VrTuning {
     }
 }
 
-/// 1:1 blaster blocking's defaults: 2 units (5 cm) either side of the
-/// blade; Advanced Jedi Defense 20% wider and Master 50%, never past
-/// `BOLT_WIDTH_MOST` (about a metre); bolts sent back at the shooter: none
-/// at the first level, then 10% and 30%.
-pub const BOLT_WIDTH: f32 = 2.0;
+/// 1:1 blaster blocking's defaults: 10 cm either side of the blade (in
+/// units); Advanced Jedi Defense 10 cm more and Master 10 cm more again,
+/// never past `BOLT_WIDTH_MOST` (about a metre); bolts sent back at the
+/// shooter: none at the first level, then 10% and 30%.
+pub const BOLT_WIDTH: f32 = 0.1 / collision::UNIT;
 pub const BOLT_WIDTH_MOST: f32 = 40.0;
-pub const BOLT_WIDTH_BONUS: [f32; 4] = [0.0, 0.0, 0.2, 0.5];
+pub const BOLT_WIDTH_BONUS: [f32; 4] = [0.0, 0.0, BOLT_WIDTH, BOLT_WIDTH * 2.0];
 pub const BOLT_REFLECT: [u32; 4] = [0, 0, 10, 30];
 
 impl VrTuning {
     /// How far either side of a tracked blade a bolt is still turned at
-    /// bolt `level` (units): `bolt_width` grown by its bonus, at most
+    /// bolt `level` (units): `bolt_width` and its bonus, at most
     /// `BOLT_WIDTH_MOST`.
     pub fn bolt_width_at(&self, level: u8) -> f32 {
         let bonus = self.bolt_width_bonus[usize::from(level.min(3))];
-        (self.bolt_width * (1.0 + bonus)).clamp(0.0, BOLT_WIDTH_MOST)
+        (self.bolt_width + bonus).clamp(0.0, BOLT_WIDTH_MOST)
     }
 }
 
@@ -136,7 +140,9 @@ pub fn set(tuning: Option<VrTuning>) {
         rest_scale: t.rest_scale.max(0.0),
         bolt_width: t.bolt_width.clamp(0.0, BOLT_WIDTH_MOST),
         bolt_below: t.bolt_below.clamp(0.0, BOLT_WIDTH_MOST * 2.0),
-        bolt_width_bonus: t.bolt_width_bonus.map(|bonus| bonus.clamp(0.0, 4.0)),
+        bolt_width_bonus: t
+            .bolt_width_bonus
+            .map(|bonus| bonus.clamp(0.0, BOLT_WIDTH_MOST)),
         bolt_reflect: t.bolt_reflect.map(|chance| chance.min(100)),
         ..t
     });
@@ -212,7 +218,8 @@ pub fn take_turned() -> Vec<TurnedBolt> {
 /// The coding's version (`VrTuning::to_bytes`).
 /// 3: with 1:1 blaster blocking (its switch, space and chances; the debug
 /// drawing stays each player's own).
-const TUNING_VERSION: u8 = 3;
+/// 4: the bonuses absolute, and `bolt_any`.
+const TUNING_VERSION: u8 = 4;
 
 impl VrTuning {
     /// Its bytes, as a co-op host shares them with its players (the VR
@@ -245,7 +252,8 @@ impl VrTuning {
         out.push(
             u8::from(self.calm)
                 | (u8::from(self.own_idle) << 1)
-                | (u8::from(self.bolt_blocking) << 2),
+                | (u8::from(self.bolt_blocking) << 2)
+                | (u8::from(self.bolt_any) << 3),
         );
         out
     }
@@ -298,6 +306,7 @@ impl VrTuning {
             calm: false,
             own_idle: false,
             bolt_blocking: false,
+            bolt_any: false,
             bolt_debug: false,
         };
         let flags = take(1)?[0];
@@ -308,6 +317,7 @@ impl VrTuning {
             calm: flags & 1 != 0,
             own_idle: flags & 2 != 0,
             bolt_blocking: flags & 4 != 0,
+            bolt_any: flags & 8 != 0,
             ..tuning
         })
     }
@@ -328,7 +338,8 @@ mod tests {
             bolt_blocking: true,
             bolt_width: 6.0,
             bolt_below: 12.0,
-            bolt_width_bonus: [0.0, 0.1, 0.3, 0.6],
+            bolt_width_bonus: [0.0, 1.0, 3.0, 6.0],
+            bolt_any: true,
             bolt_reflect: [0, 5, 20, 45],
             ..VrTuning::default()
         };

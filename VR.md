@@ -47,7 +47,7 @@ Choose one of three body modes:
 
 ### Fighting
 - **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks.
-- **Blaster blocking.** Your lightsaber turns the bolts you hold it in the way of; bolts you miss get through. Turned bolts fly off away from you at a random angle. Each blade (both ends of a double-bladed saber, both of two sabers) has a space around it that still turns bolts: **Block width** spreads it either side of the blade, facing where you look, and **Block below hilt** reaches it past the hilt. Your Jedi Defense helps: Advanced widens it by a fifth and sends 10% of bolts back at the shooter, Master widens it by half and sends 30% back. Turn it off to block by your stats as in the flat game; **Show bolt cone** draws each blade's space.
+- **Blaster blocking.** Your lightsaber turns the bolts you hold it in the way of; bolts you miss get through. Turned bolts fly off away from you at a random angle, or now and then straight back at the shooter. Each blade (both ends of a double-bladed saber, both of two sabers) has a space around it that turns bolts, whether they were coming at you or not: **Block width** (10 cm) either side of the blade, facing where you look, and **Block below hilt** past the hilt. Advanced Jedi Defense adds 10 cm and sends 10% of bolts back at the shooter; Master adds 10 cm more and sends 30% back. Turn it off to block by your stats as in the flat game; **Show bolt cone** draws each blade's space.
 - **Calmer foes.** Enemies take turns, back off and circle instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
@@ -67,7 +67,9 @@ Everything VR-specific (about 120 settings) can be set in the game:
 - **Options → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+
+**Force gestures:** hold the left stick in and move your left hand forward, back, left, right, up or down to cast the power set for that way (Options → Virtual Reality → Force gestures). Your character casts the strongest of that power it knows. To cast a weaker one on purpose, write it in `vr.ini` with `exact` before its name, e.g. `gesture_forward = exact shock`.
 
 ### Co-op
 Two kjk VR players can play together with the game's own co-op (**Host** and **Join** in the main menu). Both need the same kjk VR release; kjk VR and regular kjk can't join each other.

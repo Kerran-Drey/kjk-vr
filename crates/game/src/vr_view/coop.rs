@@ -96,7 +96,14 @@ pub(super) fn combat_tuning(settings: &VrSettings) -> sim::vr_tuning::VrTuning {
         bolt_blocking: settings.bolt_blocking >= 0.5,
         bolt_width: settings.bolt_width / asset_ja::UNIT,
         bolt_below: settings.bolt_below / asset_ja::UNIT,
-        bolt_width_bonus: sim::vr_tuning::BOLT_WIDTH_BONUS,
+        bolt_any: settings.bolt_any >= 0.5,
+        bolt_width_bonus: [
+            0.0,
+            0.0,
+            settings.bolt_width_adv,
+            settings.bolt_width_adv + settings.bolt_width_master,
+        ]
+        .map(|metres| metres.max(0.0) / asset_ja::UNIT),
         bolt_reflect: [0.0, 0.0, settings.bolt_reflect_2, settings.bolt_reflect_3]
             .map(|percent: f32| percent.clamp(0.0, 100.0).round() as u32),
         bolt_debug: settings.bolt_debug >= 0.5,

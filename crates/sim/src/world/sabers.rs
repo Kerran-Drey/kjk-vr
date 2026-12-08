@@ -174,6 +174,36 @@ impl Blades {
     }
 }
 
+impl Blades {
+    /// Where a bolt flying from `from` to `to` this tick (its `half` size
+    /// added) first comes into the space around a tracked blade whose
+    /// holder `may_turn` it (1:1 blaster blocking with
+    /// `VrTuning::bolt_any`: turned though it was not coming at the
+    /// holder): how far along (0 to 1), the holder, and the point.
+    pub(super) fn passing(
+        &self,
+        (from, to): (Vec3, Vec3),
+        half: f32,
+        may_turn: impl Fn(SimId) -> bool,
+        book: &rules::RuleBook,
+    ) -> Option<(f32, SimId, Vec3)> {
+        let reach = book.sabers.bolts.blade_reach;
+        self.1
+            .iter()
+            .filter(|blade| may_turn(blade.holder))
+            .filter_map(|blade| {
+                let space = blade.space(reach, half)?;
+                let entry = through_slabs(from, to, blade.muzzle, &space)?;
+                Some((
+                    entry,
+                    blade.holder,
+                    math::mad(from, entry, math::sub(to, from)),
+                ))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
+
 /// How far along the segment `from`-`to` (0 to 1) it comes into the box
 /// standing at `origin` with `slabs` (each a unit way and how far it
 /// reaches along it, from and to); none if it misses it.
@@ -3264,14 +3294,53 @@ mod tracked_bolt_tests {
     }
 
     #[test]
-    fn jedi_defense_widens_the_space_up_to_its_most() {
+    fn a_bolt_flying_through_a_blades_space_is_caught_by_its_holder() {
+        let book = &rules::DEFAULTS;
+        let blades = upright(10.0, 0.0);
+        // Along y at x = -10, 20 up: through the space, across the blade.
+        let passing = blades.passing(
+            ([-10.0, -100.0, 20.0], [-10.0, 100.0, 20.0]),
+            1.0,
+            |_| true,
+            book,
+        );
+        let (along, holder, at) = passing.expect("caught");
+        assert_eq!(holder, SimId(1));
+        assert!(along > 0.4 && along < 0.5, "{along}");
+        assert!((at[1] + 14.0).abs() < 0.5, "{at:?}");
+        // Not a holder it may hit; and wide of the space.
+        assert!(
+            blades
+                .passing(
+                    ([-10.0, -100.0, 20.0], [-10.0, 100.0, 20.0]),
+                    1.0,
+                    |_| false,
+                    book
+                )
+                .is_none()
+        );
+        assert!(
+            blades
+                .passing(
+                    ([30.0, -100.0, 20.0], [30.0, 100.0, 20.0]),
+                    1.0,
+                    |_| true,
+                    book
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn jedi_defense_adds_to_the_width_up_to_its_most() {
         let tuning = crate::vr_tuning::VrTuning {
             bolt_width: 10.0,
             ..Default::default()
         };
+        let ten_cm = 0.1 / collision::UNIT;
         assert_eq!(tuning.bolt_width_at(1), 10.0);
-        assert!((tuning.bolt_width_at(2) - 12.0).abs() < 1e-4);
-        assert!((tuning.bolt_width_at(3) - 15.0).abs() < 1e-4);
+        assert!((tuning.bolt_width_at(2) - (10.0 + ten_cm)).abs() < 1e-3);
+        assert!((tuning.bolt_width_at(3) - (10.0 + 2.0 * ten_cm)).abs() < 1e-3);
         let wide = crate::vr_tuning::VrTuning {
             bolt_width: 35.0,
             ..Default::default()
