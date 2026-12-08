@@ -43,15 +43,20 @@ pub struct VrTuning {
     /// 1:1 blaster blocking (`world::sabers::bolt_block`): a lightsaber
     /// in a tracked hand turns the bolts it is held in the way of, and
     /// lets the others through; off, the character turns them as the game
-    /// does, by its stats and stance. By bolt level (0 to 3, the Jedi
-    /// Defense feats moved by the deflection bonus), how wide around the
-    /// blade a bolt is still turned (a cone from the hilt, degrees either
-    /// side) and the chance in a hundred that a turned bolt goes back at
-    /// its shooter.
+    /// does, by its stats and stance. The space around each such blade
+    /// that still turns a bolt (`world::sabers::TrackedBlade`): `bolt_width`
+    /// more either side of the blade, across it and facing where its holder
+    /// looks (units), grown by `bolt_width_bonus` at each bolt level (0 to
+    /// 3, the Jedi Defense feats moved by the deflection bonus) up to
+    /// `BOLT_WIDTH_MOST`; and `bolt_below` on past the hilt (units, at most
+    /// the blade's length). By bolt level, the chance in a hundred that a
+    /// turned bolt goes back at its shooter.
     pub bolt_blocking: bool,
-    pub bolt_cone: [f32; 4],
+    pub bolt_width: f32,
+    pub bolt_below: f32,
+    pub bolt_width_bonus: [f32; 4],
     pub bolt_reflect: [u32; 4],
-    /// Keep the tracked blades and their cones for the view to draw
+    /// Keep the tracked blades and their spaces for the view to draw
     /// (`shown_blades`): a debug aid.
     pub bolt_debug: bool,
 }
@@ -75,19 +80,33 @@ impl Default for VrTuning {
             rest_ms: calm::REST_MS,
             own_idle: true,
             bolt_blocking: true,
-            bolt_cone: BOLT_CONE,
+            bolt_width: BOLT_WIDTH,
+            bolt_below: 0.0,
+            bolt_width_bonus: BOLT_WIDTH_BONUS,
             bolt_reflect: BOLT_REFLECT,
             bolt_debug: false,
         }
     }
 }
 
-/// 1:1 blaster blocking's defaults by bolt level: the first level (and a
-/// character without Jedi Defense) turns only what meets the blade and
-/// sends none back; each level more turns bolts a little wider of it and
-/// sends more back at the shooter.
-pub const BOLT_CONE: [f32; 4] = [0.0, 0.0, 6.0, 12.0];
+/// 1:1 blaster blocking's defaults: 2 units (5 cm) either side of the
+/// blade; Advanced Jedi Defense 20% wider and Master 50%, never past
+/// `BOLT_WIDTH_MOST` (about a metre); bolts sent back at the shooter: none
+/// at the first level, then 10% and 30%.
+pub const BOLT_WIDTH: f32 = 2.0;
+pub const BOLT_WIDTH_MOST: f32 = 40.0;
+pub const BOLT_WIDTH_BONUS: [f32; 4] = [0.0, 0.0, 0.2, 0.5];
 pub const BOLT_REFLECT: [u32; 4] = [0, 0, 10, 30];
+
+impl VrTuning {
+    /// How far either side of a tracked blade a bolt is still turned at
+    /// bolt `level` (units): `bolt_width` grown by its bonus, at most
+    /// `BOLT_WIDTH_MOST`.
+    pub fn bolt_width_at(&self, level: u8) -> f32 {
+        let bonus = self.bolt_width_bonus[usize::from(level.min(3))];
+        (self.bolt_width * (1.0 + bonus)).clamp(0.0, BOLT_WIDTH_MOST)
+    }
+}
 
 static TUNING: RwLock<Option<VrTuning>> = RwLock::new(None);
 
@@ -115,7 +134,9 @@ pub fn set(tuning: Option<VrTuning>) {
             t.retreat_ms[1].max(t.retreat_ms[0]),
         ],
         rest_scale: t.rest_scale.max(0.0),
-        bolt_cone: t.bolt_cone.map(|cone| cone.clamp(0.0, 30.0)),
+        bolt_width: t.bolt_width.clamp(0.0, BOLT_WIDTH_MOST),
+        bolt_below: t.bolt_below.clamp(0.0, BOLT_WIDTH_MOST * 2.0),
+        bolt_width_bonus: t.bolt_width_bonus.map(|bonus| bonus.clamp(0.0, 4.0)),
         bolt_reflect: t.bolt_reflect.map(|chance| chance.min(100)),
         ..t
     });
@@ -127,15 +148,18 @@ pub fn set(tuning: Option<VrTuning>) {
 /// A lightsaber held in a tracked hand as the last authority step had it,
 /// for the view's debug drawing of 1:1 blaster blocking
 /// (`VrTuning::bolt_debug`): its holder (the body's sim id), muzzle and tip
-/// (units), the blade's own reach for bolts either side (units) and the
-/// cone around it (degrees).
+/// (units), the unit way across it its space spreads along, the blade's own
+/// reach for bolts either side, and how much more its space reaches either
+/// side and on past the hilt (units).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShownBlade {
     pub holder: u32,
     pub muzzle: [f32; 3],
     pub tip: [f32; 3],
+    pub side: [f32; 3],
     pub reach: f32,
-    pub cone: f32,
+    pub width: f32,
+    pub below: f32,
 }
 
 static SHOWN: RwLock<Vec<ShownBlade>> = RwLock::new(Vec::new());
@@ -186,9 +210,9 @@ pub fn take_turned() -> Vec<TurnedBolt> {
 }
 
 /// The coding's version (`VrTuning::to_bytes`).
-/// 2: with 1:1 blaster blocking (its switch, cones and chances; the debug
+/// 3: with 1:1 blaster blocking (its switch, space and chances; the debug
 /// drawing stays each player's own).
-const TUNING_VERSION: u8 = 2;
+const TUNING_VERSION: u8 = 3;
 
 impl VrTuning {
     /// Its bytes, as a co-op host shares them with its players (the VR
@@ -210,8 +234,10 @@ impl VrTuning {
         out.extend(self.retreat_ms[1].to_le_bytes());
         out.extend(self.rest_scale.to_le_bytes());
         out.extend(self.rest_ms.to_le_bytes());
-        for cone in self.bolt_cone {
-            out.extend(cone.to_le_bytes());
+        out.extend(self.bolt_width.to_le_bytes());
+        out.extend(self.bolt_below.to_le_bytes());
+        for bonus in self.bolt_width_bonus {
+            out.extend(bonus.to_le_bytes());
         }
         for chance in self.bolt_reflect {
             out.extend(chance.to_le_bytes());
@@ -255,7 +281,9 @@ impl VrTuning {
             retreat_ms: [u64_(take(8)?), u64_(take(8)?)],
             rest_scale: f32_(take(4)?),
             rest_ms: u64_(take(8)?),
-            bolt_cone: [
+            bolt_width: f32_(take(4)?),
+            bolt_below: f32_(take(4)?),
+            bolt_width_bonus: [
                 f32_(take(4)?),
                 f32_(take(4)?),
                 f32_(take(4)?),
@@ -298,7 +326,9 @@ mod tests {
             own_idle: true,
             retreat_ms: [700, 1500],
             bolt_blocking: true,
-            bolt_cone: [0.0, 1.0, 8.0, 15.0],
+            bolt_width: 6.0,
+            bolt_below: 12.0,
+            bolt_width_bonus: [0.0, 0.1, 0.3, 0.6],
             bolt_reflect: [0, 5, 20, 45],
             ..VrTuning::default()
         };

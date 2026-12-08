@@ -95,14 +95,19 @@ const VIEW_REACH: f32 = 4096.0;
 pub(super) struct Blades(pub Vec<(SimId, Vec3, Vec3)>, pub Vec<TrackedBlade>);
 
 /// A lightsaber held in a tracked hand this tick, for 1:1 blaster
-/// blocking: its holder, muzzle and tip (units) and the cone around it
-/// that still turns a bolt (degrees, `VrTuning::bolt_cone`).
+/// blocking (`Blades::shield`): its holder, muzzle and tip (units), and the
+/// space around it that turns a bolt: `width` more either side of the blade
+/// along `side` (a unit way across the blade, facing where its holder
+/// looks: a flat paddle with the blade down its middle) and `below` on past
+/// the hilt (units).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TrackedBlade {
     pub holder: SimId,
     pub muzzle: Vec3,
     pub tip: Vec3,
-    pub cone: f32,
+    pub side: Vec3,
+    pub width: f32,
+    pub below: f32,
 }
 
 /// How far back along a bolt's way, from where it met a body's box, a
@@ -113,13 +118,38 @@ pub(super) struct TrackedBlade {
 const SHIELD_BEFORE: f32 = 96.0;
 const SHIELD_INTO: f32 = 18.0;
 
+impl TrackedBlade {
+    /// Its space's three ways (along the blade, across it, through it) and
+    /// how far it reaches along each from the muzzle (from, to), the
+    /// blade's own `reach` and a bolt's `half` size added across and
+    /// through.
+    fn space(&self, reach: f32, half: f32) -> Option<[(Vec3, f32, f32); 3]> {
+        let mut along = math::sub(self.tip, self.muzzle);
+        let length = math::normalize(&mut along);
+        if length <= 0.0 {
+            return None;
+        }
+        let mut through = math::cross(self.side, along);
+        if math::normalize(&mut through) <= 0.0 {
+            return None;
+        }
+        let across = reach + self.width + half;
+        let thick = reach + half;
+        Some([
+            (along, -self.below - half, length + half),
+            (self.side, -across, across),
+            (through, -thick, thick),
+        ])
+    }
+}
+
 impl Blades {
     /// Where a bolt that met `holder`'s body at `at`, flying along `way`
-    /// (a unit way), passed one of `holder`'s tracked blades within its
-    /// cone (and the bolt's own `half` size) on its way there or on into
-    /// the body's front (`SHIELD_INTO`): the point on the bolt's line
-    /// nearest the blade. A blade held before the body
-    /// turns the bolt there, though the bolt met the body's box first.
+    /// (a unit way), passed through the space around one of `holder`'s
+    /// tracked blades (`TrackedBlade`; the bolt's own `half` size added) on
+    /// its way there or on into the body's front (`SHIELD_INTO`): where it
+    /// came into it. A blade held before the body turns the bolt there,
+    /// though the bolt met the body's box first.
     pub(super) fn shield(
         &self,
         holder: SimId,
@@ -130,60 +160,44 @@ impl Blades {
     ) -> Option<Vec3> {
         let from = math::mad(at, -SHIELD_BEFORE, way);
         let to = math::mad(at, SHIELD_INTO, way);
+        let reach = book.sabers.bolts.blade_reach;
         self.1
             .iter()
             .filter(|blade| blade.holder == holder)
             .filter_map(|blade| {
-                let (s, t) = closest_between(from, to, blade.muzzle, blade.tip);
-                let on_bolt = math::mad(from, s, math::sub(to, from));
-                let on_blade = math::mad(blade.muzzle, t, math::sub(blade.tip, blade.muzzle));
-                let length = math::length(math::sub(blade.tip, blade.muzzle));
-                let (sin, cos) = collision::trig::sin_cos_deg(blade.cone.clamp(0.0, 45.0));
-                let widen = sin / cos * length * t;
-                let within = book.sabers.bolts.blade_reach + widen + half;
-                let apart = math::length(math::sub(on_bolt, on_blade));
-                (apart <= within).then_some((s, on_bolt))
+                let space = blade.space(reach, half)?;
+                let entry = through_slabs(from, to, blade.muzzle, &space)?;
+                Some((entry, math::mad(from, entry, math::sub(to, from))))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, at)| at)
     }
 }
 
-/// The nearest points of the segments `p1`-`q1` and `p2`-`q2`: how far
-/// along each (0 to 1).
-fn closest_between(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f32, f32) {
-    let d1 = math::sub(q1, p1);
-    let d2 = math::sub(q2, p2);
-    let r = math::sub(p1, p2);
-    let a = math::dot(d1, d1);
-    let e = math::dot(d2, d2);
-    let f = math::dot(d2, r);
-    if a <= f32::EPSILON && e <= f32::EPSILON {
-        return (0.0, 0.0);
+/// How far along the segment `from`-`to` (0 to 1) it comes into the box
+/// standing at `origin` with `slabs` (each a unit way and how far it
+/// reaches along it, from and to); none if it misses it.
+fn through_slabs(from: Vec3, to: Vec3, origin: Vec3, slabs: &[(Vec3, f32, f32); 3]) -> Option<f32> {
+    let span = math::sub(to, from);
+    let start = math::sub(from, origin);
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for &(way, low, high) in slabs {
+        let at = math::dot(start, way);
+        let rate = math::dot(span, way);
+        if rate.abs() <= f32::EPSILON {
+            if at < low || at > high {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((low - at) / rate, (high - at) / rate);
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+        if enter > leave {
+            return None;
+        }
     }
-    if a <= f32::EPSILON {
-        return (0.0, (f / e).clamp(0.0, 1.0));
-    }
-    let c = math::dot(d1, r);
-    if e <= f32::EPSILON {
-        return ((-c / a).clamp(0.0, 1.0), 0.0);
-    }
-    let b = math::dot(d1, d2);
-    let denom = a * e - b * b;
-    let mut s = if denom > f32::EPSILON {
-        ((b * f - c * e) / denom).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let mut t = (b * s + f) / e;
-    if t < 0.0 {
-        t = 0.0;
-        s = (-c / a).clamp(0.0, 1.0);
-    } else if t > 1.0 {
-        t = 1.0;
-        s = ((b - c) / a).clamp(0.0, 1.0);
-    }
-    (s, t)
+    Some(enter)
 }
 
 impl Blades {
@@ -538,8 +552,10 @@ pub(super) fn sabers(
                     holder: blade.holder.0,
                     muzzle: blade.muzzle,
                     tip: blade.tip,
+                    side: blade.side,
                     reach,
-                    cone: blade.cone,
+                    width: blade.width,
+                    below: blade.below,
                 })
                 .collect(),
         );
@@ -2303,7 +2319,8 @@ impl Step<'_> {
             .flat_map(|at| {
                 let man = &self.men[at];
                 let level = tracked_bolt_level(&man.kit, &man.sheet, &man.f, book);
-                let cone = tuning.bolt_cone[usize::from(level)];
+                let width = tuning.bolt_width_at(level);
+                let looks = math::angle_vectors(man.ps.view).0;
                 self.placed[at]
                     .iter()
                     .flatten()
@@ -2311,7 +2328,9 @@ impl Step<'_> {
                         holder: man.id,
                         muzzle: slot.now.muzzle,
                         tip: slot.now.tip,
-                        cone,
+                        side: across_facing(slot.now.direction, looks),
+                        width,
+                        below: tuning.bolt_below.min(slot.length),
                     })
             })
             .collect()
@@ -2319,24 +2338,17 @@ impl Step<'_> {
 
     fn boxes(&self) -> Vec<(SimId, Vec3, Vec3)> {
         let book = self.book;
-        let tuning = crate::vr_tuning::get();
         (0..self.men.len())
             .filter(|&at| self.solid(at) && self.men[at].blade().is_some_and(|b| b.saber))
             .flat_map(|at| {
                 let man = &self.men[at];
                 let id = man.id;
-                // 1:1 blaster blocking: a tracked blade turns bolts a cone
-                // wider of it by its holder's bolt level.
-                let cone = if man.tracked() && tuning.bolt_blocking {
-                    let level = tracked_bolt_level(&man.kit, &man.sheet, &man.f, book);
-                    tuning.bolt_cone[usize::from(level)]
-                } else {
-                    0.0
-                };
+                // (A tracked blade's wider space turns the bolts that meet
+                // its holder: `Blades::shield`.)
                 self.placed[at]
                     .iter()
                     .flatten()
-                    .flat_map(move |slot| blades::bolt_boxes_widening(&slot.now, cone, book))
+                    .flat_map(move |slot| blades::bolt_boxes_with_rules(&slot.now, book))
                     .map(move |(min, max)| (id, min, max))
             })
             .collect()
@@ -2672,6 +2684,19 @@ pub(super) fn bolt_block_with_rules(
         wild: false,
     });
     Some(fate)
+}
+
+/// A unit way across a blade running `along`, facing `looks` (where its
+/// holder looks): sideways for an upright blade before the eyes. A blade
+/// pointing where its holder looks takes the level way across it.
+fn across_facing(along: Vec3, looks: Vec3) -> Vec3 {
+    for facing in [looks, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]] {
+        let mut side = math::cross(along, facing);
+        if math::normalize(&mut side) > 0.05 {
+            return side;
+        }
+    }
+    [0.0, 1.0, 0.0]
 }
 
 /// The bolt level a lightsaber in tracked hands turns bolts at (1:1
@@ -3169,31 +3194,88 @@ mod tracked_bolt_tests {
         }
     }
 
-    #[test]
-    fn a_bolt_passing_before_the_body_meets_a_blade_held_there() {
-        let blades = Blades(
+    /// An upright blade 10 units before a body at x = 0, spreading along y.
+    fn upright(width: f32, below: f32) -> Blades {
+        Blades(
             Vec::new(),
             vec![TrackedBlade {
                 holder: SimId(1),
-                muzzle: [-10.0, 0.0, -20.0],
-                tip: [-10.0, 0.0, 20.0],
-                cone: 0.0,
+                muzzle: [-10.0, 0.0, 0.0],
+                tip: [-10.0, 0.0, 40.0],
+                side: [0.0, 1.0, 0.0],
+                width,
+                below,
             }],
-        );
+        )
+    }
+
+    #[test]
+    fn a_bolt_passing_before_the_body_meets_a_blade_held_there() {
         let book = &rules::DEFAULTS;
+        let x = [1.0, 0.0, 0.0];
         // Met the body's box at x = 0, flying along +x through x = -10.
-        let met = blades.shield(SimId(1), [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0, book);
-        assert!(met.is_some_and(|at| (at[0] + 10.0).abs() < 0.5), "{met:?}");
+        let met = upright(0.0, 0.0).shield(SimId(1), [0.0, 1.0, 20.0], x, 1.0, book);
+        assert!(met.is_some_and(|at| (at[0] + 10.0).abs() < 4.5), "{met:?}");
         // Well off to the side, it passes; another's body is not shielded.
         assert!(
-            blades
-                .shield(SimId(1), [0.0, 20.0, 0.0], [1.0, 0.0, 0.0], 1.0, book)
+            upright(0.0, 0.0)
+                .shield(SimId(1), [0.0, 20.0, 20.0], x, 1.0, book)
                 .is_none()
         );
         assert!(
-            blades
-                .shield(SimId(2), [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0, book)
+            upright(0.0, 0.0)
+                .shield(SimId(2), [0.0, 1.0, 20.0], x, 1.0, book)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_space_widens_across_the_blade_only_and_reaches_below_the_hilt() {
+        let book = &rules::DEFAULTS;
+        let x = [1.0, 0.0, 0.0];
+        // 20 units to the side: turned with 20 more either side, not without.
+        assert!(
+            upright(0.0, 0.0)
+                .shield(SimId(1), [0.0, 20.0, 20.0], x, 1.0, book)
+                .is_none()
+        );
+        assert!(
+            upright(20.0, 0.0)
+                .shield(SimId(1), [0.0, 20.0, 20.0], x, 1.0, book)
+                .is_some()
+        );
+        // The width does not reach past the tip: 20 above it still passes.
+        assert!(
+            upright(20.0, 0.0)
+                .shield(SimId(1), [0.0, 0.0, 65.0], x, 1.0, book)
+                .is_none()
+        );
+        // 15 below the hilt: turned only with the space reaching below it.
+        assert!(
+            upright(20.0, 0.0)
+                .shield(SimId(1), [0.0, 0.0, -15.0], x, 1.0, book)
+                .is_none()
+        );
+        assert!(
+            upright(0.0, 20.0)
+                .shield(SimId(1), [0.0, 0.0, -15.0], x, 1.0, book)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn jedi_defense_widens_the_space_up_to_its_most() {
+        let tuning = crate::vr_tuning::VrTuning {
+            bolt_width: 10.0,
+            ..Default::default()
+        };
+        assert_eq!(tuning.bolt_width_at(1), 10.0);
+        assert!((tuning.bolt_width_at(2) - 12.0).abs() < 1e-4);
+        assert!((tuning.bolt_width_at(3) - 15.0).abs() < 1e-4);
+        let wide = crate::vr_tuning::VrTuning {
+            bolt_width: 35.0,
+            ..Default::default()
+        };
+        assert_eq!(wide.bolt_width_at(3), crate::vr_tuning::BOLT_WIDTH_MOST);
     }
 }

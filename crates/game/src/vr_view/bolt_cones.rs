@@ -1,12 +1,13 @@
 //! The debug drawing of 1:1 blaster blocking (`bolt_debug` in `vr.ini`):
-//! each lightsaber held in a tracked hand, as the sim's last authority step
-//! had it (`sim::vr_tuning::shown_blades`), with the space around it that
-//! turns a bolt: the blade's own reach at the hilt, widening by its
-//! holder's cone to the tip. Drawn as lines: rings at the hilt, the middle
-//! and the tip, and lines between them. It lags the hand a little, as the
-//! sim's step does. Each bolt a tracked blade turns is logged too ("vr:
-//! bolt turned …"). Only the game that runs the world draws and logs them
-//! (the host, or a game of one).
+//! each lightsaber blade held in a tracked hand, as the sim's last
+//! authority step had it (`sim::vr_tuning::shown_blades`), with the space
+//! around it that turns a bolt: a flat paddle across the blade, facing
+//! where its holder looks, `bolt_width` (grown by Jedi Defense) either side
+//! and `bolt_below` on past the hilt. Drawn as lines: the paddle's edge,
+//! the blade's own width inside it, and rungs across. It lags the hand a
+//! little, as the sim's step does. Each bolt a tracked blade turns is
+//! logged too ("vr: bolt turned ..."). Only the game that runs the world
+//! draws and logs them (the host, or a game of one).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
@@ -18,46 +19,48 @@ use crate::scene::game_to_bevy;
 
 /// The lines' colour: a pale blue, see-through.
 const COLOUR: Color = Color::srgba(0.4, 0.85, 1.0, 0.55);
-/// Points around each ring, and the rings along the blade.
-const AROUND: usize = 12;
-const RINGS: usize = 3;
+/// Rungs across the paddle, between its ends.
+const RUNGS: usize = 4;
 
 /// The entity the lines are drawn with.
 #[derive(Component)]
 pub(super) struct ConeLines;
 
 /// The lines of one blade's space (Bevy's space, metres): `muzzle` to
-/// `tip`, `reach` wide at the muzzle, widening by `cone` degrees.
-fn lines(muzzle: Vec3, tip: Vec3, reach: f32, cone: f32, out: &mut Vec<[f32; 3]>) {
-    let axis = tip - muzzle;
-    let length = axis.length();
-    let Some(way) = axis.try_normalize() else {
+/// `tip`, `reach` either side along `side` for the blade itself and
+/// `width` more for its space, which reaches `below` on past the muzzle.
+fn lines(
+    (muzzle, tip, side): (Vec3, Vec3, Vec3),
+    (reach, width, below): (f32, f32, f32),
+    out: &mut Vec<[f32; 3]>,
+) {
+    let Some(way) = (tip - muzzle).try_normalize() else {
         return;
     };
-    let turn = Quat::from_rotation_arc(Vec3::Z, way);
-    let widen = cone.clamp(0.0, 45.0).to_radians().tan() * length;
-    let ring = |share: f32| -> Vec<Vec3> {
-        let centre = muzzle + axis * share;
-        let radius = reach + widen * share;
-        (0..AROUND)
-            .map(|n| {
-                let angle = n as f32 / AROUND as f32 * std::f32::consts::TAU;
-                centre + turn * Vec3::new(angle.cos(), angle.sin(), 0.0) * radius
-            })
-            .collect()
+    let Some(side) = side.try_normalize() else {
+        return;
     };
-    let rings: Vec<Vec<Vec3>> = (0..RINGS)
-        .map(|n| ring(n as f32 / (RINGS - 1) as f32))
-        .collect();
-    for points in &rings {
-        for n in 0..AROUND {
-            out.push(points[n].to_array());
-            out.push(points[(n + 1) % AROUND].to_array());
-        }
+    let mut line = |a: Vec3, b: Vec3| {
+        out.push(a.to_array());
+        out.push(b.to_array());
+    };
+    let start = muzzle - way * below;
+    let outer = reach + width;
+    let corners = [
+        start - side * outer,
+        start + side * outer,
+        tip + side * outer,
+        tip - side * outer,
+    ];
+    for n in 0..4 {
+        line(corners[n], corners[(n + 1) % 4]);
     }
-    for n in (0..AROUND).step_by(3) {
-        out.push(rings[0][n].to_array());
-        out.push(rings[RINGS - 1][n].to_array());
+    // The blade's own width.
+    line(muzzle - side * reach, tip - side * reach);
+    line(muzzle + side * reach, tip + side * reach);
+    for n in 1..RUNGS {
+        let at = start.lerp(tip, n as f32 / RUNGS as f32);
+        line(at - side * outer, at + side * outer);
     }
 }
 
@@ -92,11 +95,10 @@ pub(super) fn bolt_cones(
     let to_bevy = |p: [f32; 3]| game_to_bevy() * (Vec3::from_array(p) * unit);
     let mut points = Vec::new();
     for blade in sim::vr_tuning::shown_blades() {
+        let side = game_to_bevy() * Vec3::from_array(blade.side);
         lines(
-            to_bevy(blade.muzzle),
-            to_bevy(blade.tip),
-            blade.reach * unit,
-            blade.cone,
+            (to_bevy(blade.muzzle), to_bevy(blade.tip), side),
+            (blade.reach * unit, blade.width * unit, blade.below * unit),
             &mut points,
         );
     }
@@ -136,21 +138,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_blade_with_no_cone_is_as_wide_at_the_tip_as_at_the_hilt() {
+    fn the_paddle_spreads_across_the_blade_and_below_the_hilt() {
         let mut out = Vec::new();
-        lines(Vec3::ZERO, Vec3::Y, 0.1, 0.0, &mut out);
-        let far = |at: [f32; 3]| Vec3::new(at[0], 0.0, at[2]).length();
-        assert!(out.iter().all(|at| (far(*at) - 0.1).abs() < 1e-4));
-        let mut wide = Vec::new();
-        lines(Vec3::ZERO, Vec3::Y, 0.1, 10.0, &mut wide);
-        let tip = wide
-            .iter()
-            .filter(|at| (at[1] - 1.0).abs() < 1e-4)
-            .map(|at| far(*at));
-        let most = tip.fold(0.0, f32::max);
-        assert!(
-            (most - (0.1 + 10f32.to_radians().tan())).abs() < 1e-3,
-            "{most}"
-        );
+        lines((Vec3::ZERO, Vec3::Y, Vec3::X), (0.02, 0.3, 0.2), &mut out);
+        let most_x = out.iter().map(|at| at[0].abs()).fold(0.0, f32::max);
+        let lowest = out.iter().map(|at| at[1]).fold(f32::MAX, f32::min);
+        let highest = out.iter().map(|at| at[1]).fold(f32::MIN, f32::max);
+        assert!((most_x - 0.32).abs() < 1e-4, "{most_x}");
+        assert!((lowest + 0.2).abs() < 1e-4, "{lowest}");
+        assert!((highest - 1.0).abs() < 1e-4, "{highest}");
+        assert!(out.iter().all(|at| at[2].abs() < 1e-5), "flat");
     }
 }

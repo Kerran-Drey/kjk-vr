@@ -1677,6 +1677,9 @@ fn graphics_greyed(vm: &ViewModel, key: &str) -> bool {
         "display.rt_direct" | "display.rt_gi" => !rays,
         "display.rt_gi_strength" => !rays || !set_or(vm, "display.rt_gi", false),
         "display.rt_reflections" => !rays || ssr_is_off(vm),
+        // The VR fork's: 1:1 blaster blocking's own rows, while it is off.
+        "vr.bolt_width" | "vr.bolt_below" | "vr.bolt_reflect_2" | "vr.bolt_reflect_3"
+        | "vr.bolt_debug" => vm.settings.get("vr.bolt_blocking").map(String::as_str) == Some("0"),
         _ => false,
     }
 }

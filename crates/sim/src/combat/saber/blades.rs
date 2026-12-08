@@ -743,32 +743,6 @@ pub fn bolt_boxes_with_rules(
     })
 }
 
-/// [`bolt_boxes_with_rules`] widening from the muzzle to the tip by `cone`
-/// degrees either side of the blade (the VR fork's 1:1 blaster blocking,
-/// `vr_tuning::VrTuning::bolt_cone`): each box `blade_reach` more the
-/// cone's width where it stands, so a bolt passing that near the blade
-/// meets it. A cone of 0 is the blade's own boxes.
-pub fn bolt_boxes_widening(
-    blade: &Blade,
-    cone: f32,
-    book: &rules::RuleBook,
-) -> impl Iterator<Item = (Vec3, Vec3)> {
-    let reach = book.sabers.bolts.blade_reach;
-    let along = math::sub(blade.tip, blade.muzzle);
-    let length = math::length(along);
-    let widen = {
-        let (sin, cos) = collision::trig::sin_cos_deg(cone.clamp(0.0, 45.0));
-        sin / cos
-    };
-    let pieces = (length / reach).ceil().max(1.0) as usize;
-    (0..=pieces).map(move |at| {
-        let share = at as f32 / pieces as f32;
-        let point = math::mad(blade.muzzle, share, along);
-        let half = reach + widen * length * share;
-        (point.map(|v| v - half), point.map(|v| v + half))
-    })
-}
-
 /// The unit direction from `a` to `b`, or none where they meet.
 pub fn toward(a: Vec3, b: Vec3) -> Option<Vec3> {
     let mut d = math::sub(b, a);
