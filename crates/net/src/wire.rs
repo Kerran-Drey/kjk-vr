@@ -122,6 +122,10 @@ pub mod frame {
     /// Either side: the session ends, for this reason (a `Refusal`); sent
     /// in three packets of its own, as nothing answers it.
     pub const DISCONNECT: u8 = 5;
+    /// The VR fork's (kjk VR): a player's tracked pose, client to host
+    /// (`poses::put_own`), or the other players' poses, host to client
+    /// (`poses::put_others`). Latest wins; bytes the session never reads.
+    pub const POSES: u8 = 6;
 }
 
 /// Why bytes could not be decoded (or encoded). Received bytes that fail

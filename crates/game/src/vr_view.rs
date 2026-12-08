@@ -66,6 +66,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod body;
 mod bolt_cones;
+mod coop;
 mod gestures;
 mod hands;
 mod own_hand;
@@ -131,11 +132,15 @@ impl Plugin for VrViewPlugin {
             .add_systems(
                 Update,
                 (
-                    tune_combat,
+                    coop::tune_combat,
                     minigame_tuning,
                     no_pad_hints,
                     bolt_cones::bolt_cones,
                 ),
+            )
+            .add_systems(
+                Update,
+                (coop::own_pose, coop::others_logged).run_if(resource_exists::<crate::coop::Coop>),
             )
             .init_resource::<hands::TwoHanded>()
             .init_resource::<hands::HeldPlaces>()
@@ -186,6 +191,16 @@ impl Plugin for VrViewPlugin {
                     .after(crate::play_view::OwnHeldSet)
                     .before(vr::FollowAnchor)
                     .before(TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
+                // The other co-op players' tracked poses on their bodies,
+                // after the game posed them (a flat game draws them too).
+                coop::others_posed
+                    .after(crate::play_view::OwnHeldSet)
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .run_if(resource_exists::<crate::coop::Coop>),
             )
             .add_systems(
                 PostUpdate,
@@ -458,39 +473,6 @@ fn play_scheme(
             actions.set_pressed(crate::settings::Action::Attack);
         }
     }
-}
-
-/// The 1:1 combat's numbers in `vr.ini` handed to the sim
-/// (`sim::vr_tuning`), as they load and as they change.
-fn tune_combat(settings: Res<VrSettings>) {
-    if !settings.is_changed() {
-        return;
-    }
-    let ms = |seconds: f32| (seconds.max(0.0) * 1000.0).round() as u64;
-    let tuning = sim::vr_tuning::VrTuning {
-        tracked_speed: settings.blade_cut_speed / asset_ja::UNIT,
-        tracked_gap_ms: ms(settings.blade_stroke_gap),
-        lock_odds: (settings.lock_chance * 20.0).round() as i32,
-        lock_push: settings.lock_push.round() as i32,
-        lock_foe_rate: settings.lock_foe_rate,
-        lock_delay_ms: ms(settings.lock_delay),
-        calm: settings.calm_foes >= 0.5,
-        walk_within: settings.foe_walk_distance / asset_ja::UNIT,
-        circling_odds: settings.foe_circling.round() as i64,
-        chain_most: settings.foe_chain.round() as i64,
-        swing_speed: settings.foe_swing_speed,
-        retreat_ms: [ms(settings.foe_retreat_min), ms(settings.foe_retreat_max)],
-        rest_scale: settings.foe_rest_scale,
-        rest_ms: ms(settings.foe_rest_min),
-        own_idle: settings.own_idle >= 0.5,
-        bolt_blocking: settings.bolt_blocking >= 0.5,
-        bolt_cone: [0.0, 0.0, settings.bolt_cone_2, settings.bolt_cone_3],
-        bolt_reflect: [0.0, 0.0, settings.bolt_reflect_2, settings.bolt_reflect_3]
-            .map(|percent: f32| percent.clamp(0.0, 100.0).round() as u32),
-        bolt_debug: settings.bolt_debug >= 0.5,
-    };
-    info!("vr: combat tuning {tuning:?}");
-    sim::vr_tuning::set(Some(tuning));
 }
 
 /// How long a power the Force button casts is held down for a gesture
@@ -2894,8 +2876,11 @@ mod piece_tests {
         check(into_actions);
         check(play_scheme);
         check(gestures);
-        check(tune_combat);
+        check(coop::tune_combat);
         check(bolt_cones::bolt_cones);
+        check(coop::own_pose);
+        check(coop::others_logged);
+        check(coop::others_posed);
         check(minigame_tuning);
         check(force_gestures);
         check(dress_eyes);

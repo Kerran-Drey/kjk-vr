@@ -506,6 +506,25 @@ pub(crate) struct Joined {
 }
 
 /// A joined player's session is under way (its systems run).
+/// The VR fork's co-op side channel through the joined client: this
+/// player's pose out, the other players' poses and the host's tuning in
+/// (`coop::Coop`).
+pub(crate) fn coop(joined: Res<Joined>, mut coop: ResMut<crate::coop::Coop>) {
+    let now = joined.joining.now();
+    let mut client = lock(&joined.joining.client);
+    client.pose(now, coop.own_pose.as_deref());
+    let others: Vec<_> = (client.others_poses(now).iter())
+        .map(|pose| (pose.seat, pose.bytes.clone()))
+        .collect();
+    let tuning = client.host_tuning().map(<[u8]>::to_vec);
+    drop(client);
+    coop.others = others;
+    if coop.host_tuning != tuning {
+        coop.host_tuning = tuning;
+    }
+    joined.joining.wake();
+}
+
 pub(crate) fn joined(joined: Option<Res<Joined>>) -> bool {
     joined.is_some()
 }

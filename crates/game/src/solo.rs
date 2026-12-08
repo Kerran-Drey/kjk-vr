@@ -748,6 +748,24 @@ impl Solo {
         !lock(&self.hosted).server.waiting().is_empty()
     }
 
+    /// The VR fork's co-op side channel (`coop::Coop`): sends this
+    /// player's pose, shares the host's tuning (when given), and brings
+    /// back the other players' poses and the tuning as it came.
+    pub fn coop(&mut self, coop: &mut crate::coop::Coop) {
+        let now = self.now();
+        if let Some(tuning) = coop.own_tuning.as_deref() {
+            lock(&self.hosted).server.share_tuning(tuning);
+        }
+        self.client.pose(now, coop.own_pose.as_deref());
+        coop.others = (self.client.others_poses(now).iter())
+            .map(|pose| (pose.seat, pose.bytes.clone()))
+            .collect();
+        if coop.host_tuning.as_deref() != self.client.host_tuning() {
+            coop.host_tuning = self.client.host_tuning().map(<[u8]>::to_vec);
+        }
+        self.wake();
+    }
+
     /// The client makes `command` its command for `tick` (none: it keeps
     /// looking where it looked and presses nothing), predicts the tick and
     /// sends it to the host.

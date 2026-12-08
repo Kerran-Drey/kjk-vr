@@ -474,7 +474,7 @@ fn solve(shoulder: Vec3, upper: f32, lower: f32, target: Vec3, pole: Vec3) -> Op
 /// by (metres): a hilt's or a gun's, not a staff's ends.
 const MAX_GRIP_M: f32 = 0.6;
 /// How long the arms take to go to the game's pose and back (seconds).
-const BLEND_S: f32 = 0.3;
+pub(super) const BLEND_S: f32 = 0.3;
 /// A push's throw keeps the body the game's this long (sim ms).
 const THROWN_MS: u64 = 2500;
 /// How much of the elbow's pull goes back, against down and out.
@@ -487,7 +487,7 @@ pub(super) struct Changed(Vec<(Entity, Transform, Transform)>);
 
 impl Changed {
     /// Each bone the game left as we left it, as it was before.
-    fn put_back(&mut self, transforms: &mut Query<&mut Transform>) {
+    pub(super) fn put_back(&mut self, transforms: &mut Query<&mut Transform>) {
         for (bone, before, left) in self.0.drain(..) {
             let Ok(mut now) = transforms.get_mut(bone) else {
                 continue;
@@ -499,7 +499,7 @@ impl Changed {
     }
 
     /// `bone`'s place before we change it this frame.
-    fn note(&mut self, bone: Entity, transforms: &Query<&mut Transform>) {
+    pub(super) fn note(&mut self, bone: Entity, transforms: &Query<&mut Transform>) {
         if !self.0.iter().any(|(at, ..)| *at == bone)
             && let Ok(place) = transforms.get(bone)
         {
@@ -508,7 +508,7 @@ impl Changed {
     }
 
     /// Each changed bone's place as we left it.
-    fn left(&mut self, transforms: &Query<&mut Transform>) {
+    pub(super) fn left(&mut self, transforms: &Query<&mut Transform>) {
         for (bone, _, left) in &mut self.0 {
             if let Ok(place) = transforms.get(*bone) {
                 *left = *place;
@@ -520,7 +520,7 @@ impl Changed {
 /// Whether the game has the own body to itself now: knocked down, downed
 /// or dead, in a grapple's finisher, thrown by a push; in a saber lock
 /// with `locked` (`lock_pose`).
-fn the_games(
+pub(super) fn the_games(
     presented: Option<&crate::sim_host::PresentedSnapshot>,
     who: Option<sim::SimId>,
     locked: bool,
@@ -1549,7 +1549,7 @@ fn twist_about(turn: Quat, axis: Vec3) -> Quat {
 }
 
 /// `angle` (radians) brought into -π..π.
-fn wrapped(angle: f32) -> f32 {
+pub(super) fn wrapped(angle: f32) -> f32 {
     (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
@@ -1563,7 +1563,7 @@ fn turn_toward(turn: Quat, was: Vec3, now: Vec3) -> Quat {
 
 /// Where `entity` stands this frame (the world), from its and its
 /// ancestors' transforms as they stand now.
-fn world_of(
+pub(super) fn world_of(
     entity: Entity,
     transforms: &Query<&mut Transform>,
     parents: &Query<&ChildOf>,
@@ -1575,6 +1575,117 @@ fn world_of(
         place = transforms.get(at).ok()?.compute_affine() * place;
     }
     Some(place)
+}
+
+/// The head's names: the skin's bone, else a creature's.
+const HEAD: [&str; 2] = ["head_g", "head"];
+
+/// Another character's arms, upper torso and head by the model's node
+/// indices (`rig_of`), for a co-op player's tracked pose (`coop`).
+#[derive(Clone, Copy)]
+pub(super) struct Rig {
+    arms: [ArmIr; 2],
+    torso: Option<usize>,
+    head: Option<usize>,
+}
+
+/// A rig's bones as drawn (`Rig::on`).
+#[derive(Clone, Copy)]
+pub(super) struct RigOn {
+    pub arms: [Arm; 2],
+    pub torso: Option<Entity>,
+    pub head: Option<Entity>,
+}
+
+/// A model's rig, if it has both arms (`arms_of`).
+pub(super) fn rig_of(ir: &asset_odyssey::model::ModelIr) -> Option<Rig> {
+    Some(Rig {
+        arms: arms_of(ir)?,
+        torso: TORSO.iter().find_map(|name| ir.node_index(name)),
+        head: HEAD.iter().find_map(|name| ir.node_index(name)),
+    })
+}
+
+impl Rig {
+    /// Its bones among a drawn body's node entities.
+    pub(super) fn on(&self, nodes: &[Entity]) -> Option<RigOn> {
+        let node = |at: usize| nodes.get(at).copied();
+        let arm = |side: &ArmIr| {
+            let [bicep, forearm, hand] = side.nodes.map(node);
+            Some(Arm {
+                bicep: bicep?,
+                forearm: forearm?,
+                hand: hand?,
+                hook: side.hook.and_then(node),
+                offset: side.offset,
+                chain: side.chain.map(|at| at.and_then(node)),
+                rigid: side.rigid,
+            })
+        };
+        Some(RigOn {
+            arms: [arm(&self.arms[0])?, arm(&self.arms[1])?],
+            torso: self.torso.and_then(node),
+            head: self.head.and_then(node),
+        })
+    }
+}
+
+/// Another character's arm reaching for a co-op player's tracked hand
+/// (`coop::others_posed`): its wrist at `wrist`, the held hand's frame
+/// `turn` (-Z to the fingers, as `reach` has a controller's), the elbow
+/// pulled as the own arms' are, `weight` of the way from the game's pose.
+/// Every bone it moves is noted in `changed` first.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reach_other(
+    arm: &Arm,
+    (wrist, turn): (Vec3, Quat),
+    left: bool,
+    frame: (Vec3, Vec3),
+    settings: &super::VrSettings,
+    (steady, weight): (f32, f32),
+    pulled: &mut Option<Vec3>,
+    (transforms, parents, changed): (&mut Query<&mut Transform>, &Query<&ChildOf>, &mut Changed),
+) -> Option<()> {
+    let (right, back) = frame;
+    let mirror = if left { 1.0 } else { -1.0 };
+    let posed = -Vec3::Y + right * -mirror * settings.elbow_out + back * ELBOW_BACK;
+    let mut bones = vec![arm.bicep, arm.forearm, arm.hand];
+    for bone in arm.chain.iter().flatten() {
+        if !bones.contains(bone) {
+            bones.push(*bone);
+        }
+    }
+    let before: Vec<(Entity, Transform)> = bones
+        .iter()
+        .filter_map(|bone| Some((*bone, *transforms.get(*bone).ok()?)))
+        .collect();
+    for (bone, _) in &before {
+        changed.note(*bone, transforms);
+    }
+    let hold = Hold {
+        wrist,
+        turn,
+        hand: (turn * arm.offset).normalize(),
+        posed,
+        follow: settings.elbow_follow,
+        scale: 1.0,
+        twist: settings.forearm_twist,
+        stretch: settings.arm_stretch,
+        length: None,
+        steady,
+        frame,
+    };
+    let reached = reach_arm(arm, &hold, (transforms, parents), pulled);
+    if reached.is_none() || weight < 1.0 {
+        let weight = if reached.is_some() { weight } else { 0.0 };
+        for (bone, was) in before {
+            if let Ok(mut local) = transforms.get_mut(bone) {
+                local.translation = was.translation.lerp(local.translation, weight);
+                local.rotation = was.rotation.slerp(local.rotation, weight);
+            }
+        }
+    }
+    reached
 }
 
 #[cfg(test)]

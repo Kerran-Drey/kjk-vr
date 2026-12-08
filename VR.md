@@ -69,6 +69,14 @@ Everything VR-specific (about 120 settings) can be set in the game:
 
 The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
+### Co-op
+Two kjk VR players can play together with the game's own co-op (**Host** and **Join** in the main menu). Both need the same kjk VR release; kjk VR and regular kjk can't join each other.
+- Each player sees the other's head turn and arms follow their real hands, with whatever they hold.
+- Everyone plays with the host's VR combat settings, so fights stay in step.
+- The game has no voice chat: use Discord or similar. With Virtual Desktop, the headset's microphone shows up in Windows as a microphone you can choose there.
+
+To try it on one PC, start a second game flat, without the headset, and join your own game from it (address `127.0.0.1`). Set `KJK_FLAT=1` for that second game, e.g. in Git Bash: `KJK_FLAT=1 ./kjk.exe`.
+
 ## Controls (Meta Touch)
 
 | Action | Controls |

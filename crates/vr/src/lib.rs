@@ -21,6 +21,8 @@
 //!
 //! With no OpenXR runtime (or no headset), `with_xr` logs the failure and
 //! the game renders to its window as before; nothing here turns anything.
+//! Asked to play `flat`, it goes that way at once without opening a
+//! session: a second game on the PC whose headset the first one has.
 
 mod controls;
 mod laser;
@@ -41,12 +43,23 @@ pub use laser::VrLaser;
 pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
-/// OpenXR's in place of the render plugin. The reference space is `LOCAL`:
+/// OpenXR's in place of the render plugin; `flat`, OpenXR's start skipped
+/// (the window only). The reference space is `LOCAL`:
 /// its origin is the headset where it was when the session began (or last
 /// recentred), so the anchor is where the player's eyes are.
-pub fn with_xr<G: PluginGroup>(plugins: G) -> PluginGroupBuilder {
-    add_xr_plugins(plugins).set(OxrReferenceSpacePlugin {
+pub fn with_xr<G: PluginGroup>(plugins: G, flat: bool) -> PluginGroupBuilder {
+    let plugins = add_xr_plugins(plugins).set(OxrReferenceSpacePlugin {
         default_primary_ref_space: openxr::ReferenceSpaceType::LOCAL,
+    });
+    if !flat {
+        return plugins;
+    }
+    // No graphics backend allowed: OpenXR's start fails before it makes an
+    // instance, and the game renders to its window, as with no runtime.
+    info!("vr: flat (KJK_FLAT): no headset session, the window only");
+    plugins.set(bevy_mod_openxr::init::OxrInitPlugin {
+        backends: Some(Vec::new()),
+        ..default()
     })
 }
 

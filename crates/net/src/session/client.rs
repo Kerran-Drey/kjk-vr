@@ -56,6 +56,7 @@ use super::msg::{
     ClockReport, Commands, CopyAssembly, Fragment, InstallRequest, LevelRequest, MAX_COMMANDS,
     Message, Payload, Welcome,
 };
+use super::poses::{self, Pose};
 pub use super::rebase::RebaseOn;
 use super::rebase::{self, Beside, Bolts, Done, Job, Rebaser, Steps};
 use crate::codec::{
@@ -628,6 +629,12 @@ pub struct Client {
     /// This player's actions held until the host hears this client loaded
     /// the world they name (`act`), at most `HELD_ACTIONS`.
     unsent: Vec<sim::action::Action>,
+    /// The VR fork's: when this player's pose last went (`pose`), the other
+    /// players' newest poses (`others_poses`), and the host's 1:1 combat
+    /// tuning (`host_tuning`).
+    pose_sent: Option<NetTime>,
+    poses: Vec<Pose>,
+    tuning: Option<Vec<u8>>,
 }
 
 impl Client {
@@ -663,6 +670,9 @@ impl Client {
             hold_loaded: false,
             withheld: None,
             unsent: Vec::new(),
+            pose_sent: None,
+            poses: Vec::new(),
+            tuning: None,
         })
     }
 
@@ -1000,6 +1010,18 @@ impl Client {
             match frame.kind {
                 frame::SNAPSHOT => self.take_fragment(now, frame.payload),
                 frame::CLOCK => self.take_report(now, frame.payload),
+                frame::POSES => {
+                    if let Ok(poses) = poses::read_others(frame.payload) {
+                        for (seat, bytes) in poses {
+                            self.poses.retain(|pose| pose.seat != seat);
+                            self.poses.push(Pose {
+                                seat,
+                                bytes,
+                                at: now,
+                            });
+                        }
+                    }
+                }
                 frame::DISCONNECT => {
                     disconnect = Some(
                         Refusal::decode(&mut wire::Reader::new(frame.payload))
@@ -1298,6 +1320,7 @@ impl Client {
                 | Message::Lobby { .. }
                 | Message::Start
                 | Message::Closed(_)
+                | Message::Tuning(_)
         );
         if needs_settled_ring {
             self.land_rebuild(true);
@@ -1436,6 +1459,7 @@ impl Client {
                 .push_back(ClientEvent::LobbyState { slot, lobby }),
             Message::Start => self.events.push_back(ClientEvent::Starting),
             Message::Closed(reason) => self.events.push_back(ClientEvent::Closed(reason)),
+            Message::Tuning(bytes) => self.tuning = Some(bytes.to_vec()),
             Message::Loaded { .. }
             | Message::Resync
             | Message::Action(_)
@@ -1856,6 +1880,41 @@ impl Client {
             correction: play.correction,
             stepped,
         })
+    }
+
+    /// The VR fork's: sends this player's tracked pose (bytes the game
+    /// codes, at most `poses::MOST_POSE`) to the host, at most every
+    /// `poses::EVERY_US`. Called every frame; nothing without a pose or
+    /// before the session is connected.
+    pub fn pose(&mut self, now: NetTime, bytes: Option<&[u8]>) {
+        let Some(bytes) = bytes.filter(|bytes| bytes.len() <= poses::MOST_POSE) else {
+            return;
+        };
+        if self
+            .pose_sent
+            .is_some_and(|sent| now.since(sent) < poses::EVERY_US)
+        {
+            return;
+        }
+        let State::Connected(session) = &mut self.state else {
+            return;
+        };
+        if session.link.queue_unreliable(frame::POSES, bytes).is_ok() {
+            self.pose_sent = Some(now);
+        }
+    }
+
+    /// The VR fork's: the other players' newest poses younger than
+    /// `poses::STALE_US` at `now` (the older are dropped).
+    pub fn others_poses(&mut self, now: NetTime) -> &[Pose] {
+        self.poses
+            .retain(|pose| now.since(pose.at) < poses::STALE_US);
+        &self.poses
+    }
+
+    /// The VR fork's: the host's 1:1 combat tuning, once it came.
+    pub fn host_tuning(&self) -> Option<&[u8]> {
+        self.tuning.as_deref()
     }
 
     /// The oldest predicted tick the caller still reads whole: a rewind

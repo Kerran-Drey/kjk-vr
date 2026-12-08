@@ -256,12 +256,14 @@ pub fn run(options: RunOptions) -> AppExit {
         // first-run setup: it is a desktop screen (folders chosen with the
         // platform's dialog), drawn in the window as in the flat game; the
         // headset starts with the program's next run, which the setup's end
-        // starts (`setup::restart`).
+        // starts (`setup::restart`). `KJK_FLAT` set (not 0), the window
+        // only, as with no headset: a second game on the PC, joined to the
+        // first's co-op to watch its VR player.
         #[cfg(feature = "vr")]
         let in_headset = setup.is_none();
         #[cfg(feature = "vr")]
         let plugins = if in_headset {
-            vr::with_xr(plugins)
+            vr::with_xr(plugins, crate::coop::flat())
         } else {
             info!("vr: the first-run setup shows in the window; the headset starts after it");
             plugins
@@ -271,7 +273,7 @@ pub fn run(options: RunOptions) -> AppExit {
             .insert_resource(CaptureTarget::PrimaryWindow);
         #[cfg(feature = "vr")]
         if in_headset {
-            app.add_plugins(crate::vr_view::VrViewPlugin);
+            app.add_plugins((crate::vr_view::VrViewPlugin, crate::coop::CoopPlugin));
         }
     }
     #[cfg(dlss)]
