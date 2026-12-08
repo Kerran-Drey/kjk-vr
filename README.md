@@ -5,7 +5,7 @@
 
 <p align="center"><img src="docs/logo/banner.png" alt="kjk: KOTOR 1, KOTOR 2, in co-op with Jedi Academy combat"></p>
 
-# kjk VR
+# kjk VR - A KOTOR VR project
 
 **kjk VR** is an unofficial fork of [kjk](https://github.com/kjk-engine/kjk) that plays *Star Wars: Knights of the Old Republic* (with Jedi Academy's combat) in a PC VR headset. You see the game through the character's eyes and use the controllers as hands: you swing a lightsaber yourself, aim a blaster with your hand, throw grenades and cast Force powers with gestures.
 
@@ -67,12 +67,12 @@ Choose one of three body modes:
 
 ### VR Combat
 - **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks.
-- **Calmer foes.** Enemies take turns, back off and circle instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
 - **The Force:**
   - Your active force power fires from your left hand when you press the left trigger.
   - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose. You can configure which force power fires with which gesture in the VR options in the menu, or configure them in the ini. In the ini, you also have the option to fire a force power at a lower level than you currently have.
+- **(Optional) More measured duels** The base kjk combat is quite frantic. kjk VR ships with some settings to such as making back off and circle you more frequently, instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
@@ -80,14 +80,14 @@ Choose one of three body modes:
 - **Power Wheel:** pressing grip and trigger on any controller opens the power wheel, where you can select any item or force power your character has.
 - **Action Bar:** configure your action bar from the ingame menu, adding feats, force powers or items. In game, pressing grip on the left hand let's you cycle through force powers with X. Pressing the right grip lets you cycle through your items.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
-- **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
+- **Flat or 3D Scenes & Dialogues:** You have two options when it comes to how you want to see cutscenes and dialogue interactions. The default is to have scenes play around you in 3D, with dialogue showing in a floating box (you have settings to adjust where this box is placed, how translucent it is, text size, etc.). The second option is to have cutscenes and dialogue play out in a flat window in front of you. Movie cutscenes always play in flat.
 
 ### Settings
 Everything VR-specific (about 120 settings) can be set in the game:
 - **Options → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting is explained in a description box. **Default** puts a page back to its defaults.
 
 ## Controls (Meta Touch)
 
