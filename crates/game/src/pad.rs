@@ -1853,17 +1853,37 @@ fn heard(
     }
 }
 
+/// The VR fork's virtual pad (the controllers, `vr::VirtualPad`), which no
+/// motor shakes: the controllers' own haptics answer hits (`hit_rumble`).
+#[cfg(feature = "vr")]
+type NotShaken<'w> = Option<Res<'w, vr::VirtualPad>>;
+#[cfg(not(feature = "vr"))]
+type NotShaken<'w> = ();
+
+/// Whether `gamepad` is a real pad to shake: not the VR fork's virtual one.
+/// Bevy 0.19's rumble (`bevy_gilrs`) panics on a pad gilrs does not know,
+/// which closed the game at the first hit with Vibration on.
+#[cfg(feature = "vr")]
+fn shaken(gamepad: Entity, not: &NotShaken<'_>) -> bool {
+    not.as_ref().is_none_or(|pad| pad.0 != gamepad)
+}
+#[cfg(not(feature = "vr"))]
+fn shaken(_gamepad: Entity, _not: &NotShaken<'_>) -> bool {
+    true
+}
+
 fn rumble(
     mut asked: MessageReader<Rumble>,
     feel: Option<Res<PadFeel>>,
     actions: Res<Actions>,
     gamepads: Query<Entity, With<Gamepad>>,
+    virtual_pad: NotShaken,
     mut requests: MessageWriter<GamepadRumbleRequest>,
 ) {
     let on = feel.is_none_or(|feel| feel.rumble) && matches!(actions.device, Device::Pad(_));
     for shake in asked.read().filter(|_| on) {
         let strength = shake.strength.clamp(0.0, 1.0);
-        for gamepad in &gamepads {
+        for gamepad in gamepads.iter().filter(|pad| shaken(*pad, &virtual_pad)) {
             requests.write(GamepadRumbleRequest::Add {
                 gamepad,
                 duration: std::time::Duration::from_secs_f32(shake.seconds),
