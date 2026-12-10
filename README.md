@@ -128,6 +128,7 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu 
 
 ## Known issues (alpha)
 
+- Crash in combat if a gamepad is connected: If your PC is connected to a gamepad or virtual gamepad, the game will CTD in combat. This will be fixed in the next update, in the meantime try to disconnect your gamepad or launch via Virtual Desktop.
 - Limited advanced graphics support: No raytraced shadows in the headset (the flat window has them).
 - When loading a save, your player body may be turned in the wrong direction initially. You can reset this quickly by switching to third party camera and back.
 - In hands-only and weapons-only modes the hands' lighting may flicker.
