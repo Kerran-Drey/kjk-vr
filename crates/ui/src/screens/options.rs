@@ -1810,6 +1810,15 @@ mod vr_tests {
     }
 
     #[test]
+    fn every_vr_page_opens_by_its_name() {
+        let vm = ViewModel::default();
+        for name in vr_pages() {
+            assert!(crate::screens::registered(name).is_some(), "{name} registered");
+            assert!(crate::screens::open(name, &vm).is_some(), "{name} opens");
+        }
+    }
+
+    #[test]
     fn a_number_between_the_listed_ones_shows_as_written_and_steps_to_its_neighbours() {
         let numbers: &'static [(&str, &str)] = &[("0", "Off"), ("0.5", "0.50 m"), ("1", "1.00 m")];
         assert_eq!(number_at(numbers, Some("0.5")), (1, true));

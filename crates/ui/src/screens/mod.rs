@@ -262,8 +262,18 @@ pub const SCREENS: &[Registered] = &[
 /// the entry named as `name` is, or as its words before a colon.
 pub fn registered(name: &str) -> Option<&'static Registered> {
     let base = name.split_once(':').map_or(name, |(base, _)| base);
-    SCREENS.iter().find(|screen| screen.name == base)
+    SCREENS.iter().find(|screen| screen.name == base).or_else(|| {
+        // The VR fork's pages (`options::vr_pages`), opened as the options
+        // pages are, by the name asked for.
+        options::vr_pages()
+            .contains(&base)
+            .then_some(&VR_PAGE)
+    })
 }
+
+/// What `registered` answers for any of the VR fork's pages: opened by name
+/// as an options page (`options::page`).
+static VR_PAGE: Registered = page("options_vr");
 
 /// The screen named `name`, if there is one.
 pub fn open(name: &str, vm: &ViewModel) -> Option<Box<dyn Screen>> {
