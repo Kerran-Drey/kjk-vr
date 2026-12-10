@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// Whether entry link `link` of `dlg` leads to a reply that is always
+/// offered and has words. The link has no condition, so `Step::holds`
+/// always takes it, and the reply's text is more than developer notes
+/// (`says_nothing`).
+fn always_worded(library: &crate::script::Library, dlg: &Dlg, link: &Link) -> bool {
+    link.active.script.is_empty()
+        && link.active2.script.is_empty()
+        && (dlg.replies.get(link.index as usize)).is_some_and(|reply| !says_nothing(library, reply))
+}
+
 impl Step<'_> {
     /// The replies an entry offers now, in order.
     pub(super) fn offer(
@@ -160,6 +170,12 @@ impl Step<'_> {
         // The looping gestures of the entry shown before end, unless this
         // one plays them again (`held_gestures`).
         let before = self.held_gestures(at, (owner, player));
+        // Its first line, in a conversation a player started by using its
+        // owner (`Conversation::asker`), not one a script started.
+        let clicked = {
+            let c = &self.state.talk.conversations[at];
+            c.before_first_entry() && c.asker != ObjectId::INVALID
+        };
         // One waiting on its gestures lasts the longest of their clips,
         // played once (none where the model has no length for its clip
         // [verify]); stunt clips are not measured.
@@ -171,13 +187,35 @@ impl Step<'_> {
                 gestures.iter().filter_map(played).max()
             })
             .flatten();
-        let timed = line_ms_with_rules(
-            library,
-            node,
-            (voice.as_ref().map(|(_, ms)| *ms), voiced),
-            (dlg.animated_cut, clip.is_some()),
-            self.book,
-        );
+        // A line on a computer screen (`ConversationType` 1) can show its
+        // replies at once. That happens when the line has no delay, no
+        // voice, no wait flag and no placed camera, and when at least one of
+        // its worded replies has no condition. Such a reply is always
+        // offered, so the line stays on screen until the player picks.
+        // Without this, an unvoiced prompt with a long text waits out its
+        // whole reading time with no replies shown (the bounty boards and
+        // the Yavin shuttle in Echoes of the Republic). A line whose worded
+        // replies all have conditions keeps its reading time. Those
+        // conditions run only after the line has played, and they may leave
+        // just a silent reply, which is taken at once. A line with only a
+        // silent reply, such as "[Searching...]", keeps its reading time too.
+        let at_once = is_computer(dlg)
+            && node.delay.is_none()
+            && !voiced
+            && node.wait_flags == 0
+            && node.camera_angle != PLACED_CAMERA
+            && (node.links.iter()).any(|link| always_worded(library, dlg, link));
+        let timed = if at_once {
+            self.book.dialogue.lines.least_line_ms
+        } else {
+            line_ms_with_rules(
+                library,
+                node,
+                (voice.as_ref().map(|(_, ms)| *ms), voiced),
+                (dlg.animated_cut, clip.is_some()),
+                self.book,
+            )
+        };
         let length = timed
             .max(clip.unwrap_or(0))
             .max(gestured.map_or(0, u64::from));
@@ -208,8 +246,27 @@ impl Step<'_> {
         });
         self.progress(node);
         self.node_fade(&node.fade);
+        // A player who starts a conversation by clicking a body stands it
+        // up from a loop it sits or meditates in (a seated companion on the
+        // Ebon Hawk), unless its first line lists it with a gesture. A scene
+        // that a script starts leaves its bodies in the loops its scripts
+        // played, such as Atton at the helm and the crew at their posts.
+        if clicked
+            && !dlg.animated_cut
+            && !dlg.staged()
+            && !gestures.iter().any(|&(who, _)| who == owner)
+        {
+            self.out
+                .changes
+                .push(crate::script::Change::ResetDialogPose { who: owner });
+        }
+        // A lying or sitting gesture lasts through the lines that leave its
+        // body out (`combat::gesture::posture`). The party knocked out on
+        // Telos (`261exit`) and the player shocked in Visquis's ambush on
+        // Nar Shaddaa (`visquis`) stay down while others speak.
         for (who, animation) in before {
-            if !gestures.contains(&(who, animation)) {
+            if !crate::combat::gesture::posture(animation) && !gestures.contains(&(who, animation))
+            {
                 self.out
                     .changes
                     .push(crate::script::Change::StopAnimating { who, animation });
@@ -221,22 +278,21 @@ impl Step<'_> {
         // scene on the Orion lays the player and Daemon Drexl down with
         // `ANIMATION_LOOPING_DEAD` on every entry, and its scripts pause the
         // conversation between the lines. Any other gesture plays for the
-        // line's length.
+        // line's length. When a gesture ends, its body plays what it went
+        // over again (`combat::gesture`).
         for (who, animation) in gestures {
-            let change = match looping(animation) {
-                true => crate::script::Change::KeepAnimating {
-                    who,
-                    play: (animation, u32::MAX),
-                },
-                false => crate::script::Change::Animate {
-                    who,
-                    play: (animation, u32::try_from(length).unwrap_or(u32::MAX)),
-                },
+            let ms = match looping(animation) {
+                true => u32::MAX,
+                false => u32::try_from(length).unwrap_or(u32::MAX),
             };
-            self.out.changes.push(change);
+            self.out.changes.push(crate::script::Change::Gesture {
+                who,
+                play: (animation, ms),
+                talk: id,
+            });
         }
         for call in [&node.script, &node.script2] {
-            self.call(call, id, owner, pc);
+            self.call_action(call, id, owner, pc);
         }
     }
 
@@ -458,7 +514,8 @@ impl Step<'_> {
 
     /// How `who`, a body, turns to `to` at a line's start (S2), if it
     /// turns: not on the lock-orientation list (`lock_turn`), nor kept from
-    /// turning (TSL's `SetOrientOnClick`, `State::unoriented`); with a head
+    /// turning (`SetOrientOnClick`, `State::orient_on_click`, or the creature
+    /// file's `NotReorienting` until a script turns it on); with a head
     /// arc (its template's `Body::head_arc_h`, a player's by its persona's
     /// appearance, `Library::head_arc`) its head may follow, only by
     /// θ − (arc + 1°) where the angle θ to `to` is past the arc, not at all
@@ -476,7 +533,12 @@ impl Step<'_> {
             || !body
             || c.lock_turn.contains(&who)
             || self.state.lock_turn.contains(&who.0)
-            || self.state.unoriented.contains(&who.0)
+            || !self.state.turns_on_click(
+                who.0,
+                self.view
+                    .facts(who)
+                    .is_some_and(|facts| facts.not_reorienting),
+            )
         {
             return None;
         }

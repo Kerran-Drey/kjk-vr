@@ -82,6 +82,7 @@ const POWER: [&str; 3] = ["name", "iconresref", "spelldesc"];
 
 /// What a level may pick, named as the pages name feats and powers.
 pub fn picks_view(assets: &mut GuiAssets, picks: &sim::levels::Picks) -> PicksView {
+    let feat_chart = listed_chart(&picks.chart, assets.game == vfs::Game::Kotor2);
     let mut name =
         |table: &str, columns, row: u16| (row, entry(assets, table, usize::from(row), columns));
     let mut named = |table: &str, columns, rows: &[u16]| -> Vec<(u16, Entry)> {
@@ -99,7 +100,7 @@ pub fn picks_view(assets: &mut GuiAssets, picks: &sim::levels::Picks) -> PicksVi
         feat_count: picks.feat_count,
         powers,
         power_count: picks.power_count,
-        chart: chart("feat", FEAT, &picks.chart),
+        chart: chart("feat", FEAT, &feat_chart),
         known: picks.known.clone(),
         power_chart: chart("spells", POWER, &picks.power_chart),
         known_powers: picks.known_powers.clone(),
@@ -271,39 +272,73 @@ pub(crate) fn described_row(
     told
 }
 
-/// The rows of a known-rows set (`Rows`) below `limit`.
-/// The `feat.2da` rows KOTOR 2's feat list never shows, though a character
-/// has them: Complex Unarmed Animations (207) and Mine Immunity (238). TSL's
-/// executable leaves these two rows out by number when it builds the list.
-/// KOTOR 1's table has no such rows.
+/// The `feat.2da` rows KOTOR 2's feat list and level-up feat chart never
+/// show, though a character has them: Complex Unarmed Animations (207) and
+/// Mine Immunity (238). TSL's executable leaves these two rows out by
+/// number when it builds the list. KOTOR 1's table has no such rows.
 const TSL_UNLISTED_FEATS: [usize; 2] = [207, 238];
+
+/// Whether KOTOR 2 (`tsl`) leaves `feat.2da` row `row` out of its feat
+/// lists (`TSL_UNLISTED_FEATS`).
+fn unlisted(row: usize, tsl: bool) -> bool {
+    tsl && TSL_UNLISTED_FEATS.contains(&row)
+}
 
 /// The `feat.2da` rows the character screen lists for a character that
 /// `has` them, in KOTOR 2 (`tsl`) without `TSL_UNLISTED_FEATS`.
 pub fn listed_feats(has: impl Fn(u16) -> bool, tsl: bool) -> impl Iterator<Item = usize> {
-    known(has, sim::combat::sheet::Feats::ROWS)
-        .filter(move |row| !(tsl && TSL_UNLISTED_FEATS.contains(row)))
+    known(has, sim::combat::sheet::Feats::ROWS).filter(move |&row| !unlisted(row, tsl))
+}
+
+/// The level-up feat chart (`sim::levels::Picks::chart`) without the
+/// chains that begin with a feat KOTOR 2 (`tsl`) never lists. Those feats
+/// need no other feat, so they only ever begin a chain.
+fn listed_chart(chart: &[[Option<u16>; 3]], tsl: bool) -> Vec<[Option<u16>; 3]> {
+    chart
+        .iter()
+        .filter(|chain| !chain[0].is_some_and(|first| unlisted(usize::from(first), tsl)))
+        .copied()
+        .collect()
 }
 
 /// The probes of the feat list (`kjk sim probes`, group "feat list").
 #[cfg(feature = "probes")]
 pub fn feat_list_probes() -> sim::probe::Checks {
-    let all = |tsl| listed_feats(|row| matches!(row, 5 | 207 | 212 | 238), tsl).collect::<Vec<_>>();
+    let list =
+        |tsl| listed_feats(|row| matches!(row, 5 | 207 | 212 | 238), tsl).collect::<Vec<_>>();
+    let chart = [
+        [Some(5), Some(6), None],
+        [Some(207), None, None],
+        [Some(212), None, None],
+        [Some(238), None, None],
+    ];
+    let charted = |tsl| listed_chart(&chart, tsl);
+    let check = |name: &'static str, ok: bool, seen: String| (name, sim::probe::check(ok, seen));
     vec![
-        (
+        check(
             "tsl hides complex unarmed animations and mine immunity",
-            sim::probe::check(all(true) == [5, 212], format!("{:?}", all(true))),
+            list(true) == [5, 212],
+            format!("{:?}", list(true)),
         ),
-        (
+        check(
             "k1 lists every feat it has",
-            sim::probe::check(
-                all(false) == [5, 207, 212, 238],
-                format!("{:?}", all(false)),
-            ),
+            list(false) == [5, 207, 212, 238],
+            format!("{:?}", list(false)),
+        ),
+        check(
+            "tsl's level-up chart hides complex unarmed animations and mine immunity",
+            charted(true) == [chart[0], chart[2]],
+            format!("{:?}", charted(true)),
+        ),
+        check(
+            "k1's level-up chart keeps every chain",
+            charted(false) == chart,
+            format!("{:?}", charted(false)),
         ),
     ]
 }
 
+/// The rows of a known-rows set (`Rows`) below `limit`.
 fn known(rows: impl Fn(u16) -> bool, limit: u16) -> impl Iterator<Item = usize> {
     (0..limit).filter(move |row| rows(*row)).map(usize::from)
 }
@@ -678,6 +713,7 @@ fn view(
         skill_totals,
         saves,
         alignment: sheet.good_evil,
+        mastery: mastery_label(sheet),
         weapons: [weapon(assets, 0), weapon(assets, 1)],
         damage: [0, 1].map(|hand| damage(sheet, hand)),
         attack: [0, 1].map(|hand| attack(sheet, hand, game)),
@@ -696,6 +732,51 @@ fn view(
         auto_level: None,
         unspent: 0,
     }
+}
+
+/// Summary shown in `LBL_FORCEMASTERY` when `sheet` holds an active alignment
+/// mastery bonus, or `None` when none applies.
+fn mastery_label(sheet: &Sheet) -> Option<String> {
+    let book = &rules::DEFAULTS;
+    let light = sheet.mastery_side_with_rules(book)?;
+    let mut parts = Vec::new();
+    let abs = sheet.mastery_abilities_with_rules(book);
+    for (bonus, name) in abs.into_iter().zip([
+        "Strength",
+        "Dexterity",
+        "Constitution",
+        "Intelligence",
+        "Wisdom",
+        "Charisma",
+    ]) {
+        if bonus > 0 {
+            parts.push(format!("+{bonus} {name}"));
+        }
+    }
+    let dice = sheet.mastery_damage_dice_with_rules(book);
+    if dice > 0 {
+        let die = book.progression.mastery.guardian_dark_die;
+        parts.push(format!(
+            "+{dice}-{} Damage",
+            u16::from(dice) * u16::from(die)
+        ));
+    }
+    if sheet.mastery_poison_immune_with_rules(book) {
+        parts.push("Immunity: Poison".to_string());
+    }
+    let fp = sheet.mastery_fp_with_rules(book);
+    if fp > 0 {
+        parts.push(format!("+{fp} Force Points"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let heading = if light {
+        "Light Side Mastery"
+    } else {
+        "Dark Side Mastery"
+    };
+    Some(format!("{heading}: {}", parts.join(", ")))
 }
 
 /// The journal's quests, the latest updated first: each quest's name and
@@ -840,6 +921,7 @@ fn members(
         let dresses =
             at == 0 || (own == sim::Seat(0) && fighter.mind.driver.is_none_or(|seat| seat == own));
         let may_level = dresses
+            && !(at == 0 && snapshot.progress.unjoined_switch)
             && level
                 .and_then(|level| level.scripts())
                 .is_some_and(|library| {
@@ -920,7 +1002,7 @@ fn members(
 /// older second bar counts them. Under the Advanced rules only a Force user
 /// has one, because Stamina is the bar every other character has.
 fn force_bar(rules: sim::combat::saber::SaberRules, sheet: &Sheet, fp: i32) -> (i32, i32) {
-    if rules.duel() && sheet.max_fp == 0 {
+    if rules.block_points() && sheet.max_fp == 0 {
         (0, 0)
     } else {
         (fp / 100, i32::from(sheet.pool()))

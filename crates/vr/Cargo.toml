@@ -7,13 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 # OpenXR through bevy_oxr (https://github.com/awtterpip/bevy_oxr,
-# MIT/Apache-2.0), its crates.io release for Bevy 0.19 (on Windows it links
-# the Khronos OpenXR loader statically: no openxr_loader.dll to ship).
+# MIT/Apache-2.0). Bevy 0.20 has no crates.io release yet: pinned to the
+# commit of its port, pull request #212 (on Windows it links the Khronos
+# OpenXR loader statically: no openxr_loader.dll to ship). Back to the
+# crates.io release once one is out.
 [dependencies]
 bevy.workspace = true
-bevy_mod_xr = "0.6.0"
-bevy_mod_openxr = "0.6.0"
-openxr = "0.21.1"
+bevy_mod_xr = { git = "https://github.com/awtterpip/bevy_oxr", rev = "e33b525269a7bdb7016c7607d99839f94bac8ba7" }
+bevy_mod_openxr = { git = "https://github.com/awtterpip/bevy_oxr", rev = "e33b525269a7bdb7016c7607d99839f94bac8ba7" }
+openxr = "0.22.0"
 
 [lints]
 workspace = true

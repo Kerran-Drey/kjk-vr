@@ -415,15 +415,22 @@ struct OverlayPart;
 #[derive(Component)]
 pub struct OverlayCamera;
 
-/// The scene's 3D cameras, not the loading screen's.
+/// The scene's 3D cameras, not the loading screen's and not a pipeline
+/// pre-warm's.
 #[cfg(not(feature = "vr"))]
-pub type SceneCamera = (With<Camera3d>, Without<OverlayCamera>);
-/// The scene's 3D cameras, not the loading screen's nor the headset's eyes
-/// (`vr_view`): the views keep reading the window's camera.
+pub type SceneCamera = (
+    With<Camera3d>,
+    Without<OverlayCamera>,
+    Without<crate::warmup::PrewarmCamera>,
+);
+/// The scene's 3D cameras, not the loading screen's, not a pipeline
+/// pre-warm's nor the headset's eyes (`vr_view`): the views keep reading
+/// the window's camera.
 #[cfg(feature = "vr")]
 pub type SceneCamera = (
     With<Camera3d>,
     Without<OverlayCamera>,
+    Without<crate::warmup::PrewarmCamera>,
     Without<vr::XrCamera>,
 );
 
@@ -478,6 +485,11 @@ fn bar_fill(done: f32) -> Transform {
 /// load exceeds `LOADING_SCREEN_DELAY` (so sub-150 ms in-game transitions
 /// never flash the full screen), or immediately when handed over from the
 /// menu/session loading screen.
+/// Whether the loading screen of the install under way covers the area left.
+pub(crate) fn screen_up(loading: &Loading) -> bool {
+    up(loading, false)
+}
+
 fn up(loading: &Loading, already_open: bool) -> bool {
     loading.active
         && ((loading.screen
@@ -971,7 +983,7 @@ fn doors(
         }
         for lit in door.lit.iter_mut().flatten() {
             match &shown {
-                Some((name, at)) => lit.key((&fx, &placed.ir), name, *at),
+                Some((name, at)) => lit.key(&fx, name, *at),
                 None => lit.reset(&placed.ir),
             }
             lit.show(&mut materials, animated.as_deref_mut());

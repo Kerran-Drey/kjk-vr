@@ -47,7 +47,7 @@ use crate::motion::{self, MotionState};
 use crate::reconcile::{Held, Party, Report, drop_stale_left_code, reconcile, roster};
 use crate::script::LibraryDigests;
 use crate::snapshot::{
-    EntityState, Kind, ObjectState, Place, SimId, Snapshot, SnapshotHash, Stashed,
+    CellId, EntityState, Kind, ObjectState, Place, SimId, Snapshot, SnapshotHash, Stashed,
 };
 use crate::wire::{DecodeError, Reader, Writer, read_fixed, write_fixed};
 use crate::world::{Digests, Level, SimWorld, in_doorway};
@@ -220,7 +220,8 @@ impl SimWorld {
         let empty = crate::inventory::Catalog::new([]);
         let catalog = |level: &Level| level.scripts().map(|library| library.items().clone());
         let (last, next_catalog) = (catalog(self.level()), catalog(&level));
-        let next = SimWorld::from_snapshot(&after, level)?;
+        // The world in the next module plays by the same rule book.
+        let next = SimWorld::from_snapshot_with_rules(&after, level, self.rule_book())?;
         // Every companion standing in the module left is kept by the party
         // table as it stands (TSL's executable does so at a module change).
         let objects = crate::Instances::in_snapshot(self.level(), &before);
@@ -411,9 +412,14 @@ pub(crate) fn assemble(
     lent: Option<SimId>,
 ) -> Result<(Snapshot, Option<Report>, Option<String>), InstallError> {
     let module = level.module().cloned().ok_or(InstallError::NoModule)?;
-    let place = level.place().ok_or(InstallError::NoModule)?;
+    let mut place = level.place().ok_or(InstallError::NoModule)?;
     let mut stash = before.stash.to_vec();
     let mut next_id = before.next_id;
+    let mut next_cell = before.next_cell;
+    let mut active_all = before.mod_components.clone();
+    let mut active_auth = before.authority_components.clone();
+    let mut pulled_all = Vec::new();
+    let mut pulled_auth = Vec::new();
     // A minigame's area takes no companions: they wait in the module left
     // (its stash, below) and arrive with the party in the next. Peragus's
     // hangar turret ships its own Atton, out of the troopers' way, to speak
@@ -441,7 +447,18 @@ pub(crate) fn assemble(
                     .entities
                     .iter()
                     .position(|entity| entity.id.0 == *id)?;
-                Some(stashed.entities.remove(at))
+                let entity = stashed.entities.remove(at);
+                let pulled =
+                    crate::components::take_from_sections(&mut stashed.mod_components, |eid| {
+                        eid == entity.id
+                    });
+                crate::components::merge_sections(&mut pulled_all, pulled);
+                let pulled = crate::components::take_from_sections(
+                    &mut stashed.authority_components,
+                    |eid| eid == entity.id,
+                );
+                crate::components::merge_sections(&mut pulled_auth, pulled);
+                Some(entity)
             })
         });
         if let Some(entity) = left.filter(|entity| entity.fighter.is_some_and(|f| f.alive())) {
@@ -450,10 +467,14 @@ pub(crate) fn assemble(
     }
     let following = |entity: &EntityState| companions.iter().any(|(c, _)| c.id == entity.id);
     if let Some(current) = &before.place {
-        let objects = before
+        let objects: Vec<EntityState> = before
             .entities
             .iter()
-            .filter(|entity| matches!(entity.kind, Kind::Object(..)) && !following(entity))
+            .filter(|entity| {
+                matches!(entity.kind, Kind::Object(..))
+                    && !following(entity)
+                    && !matches!(entity.going, Some(crate::snapshot::Going::Departs(_)))
+            })
             .map(|entity| EntityState {
                 object: entity.object.map(|object| ObjectState {
                     tenants: 0,
@@ -462,12 +483,22 @@ pub(crate) fn assemble(
                 ..*entity
             })
             .collect();
+        let mut stashed_ids: Vec<SimId> = objects.iter().map(|e| e.id).collect();
+        stashed_ids.sort_unstable();
+        let stashed_all = crate::components::take_from_sections(&mut active_all, |eid| {
+            stashed_ids.binary_search(&eid).is_ok()
+        });
+        let stashed_auth = crate::components::take_from_sections(&mut active_auth, |eid| {
+            stashed_ids.binary_search(&eid).is_ok()
+        });
         stash.retain(|stashed| !stashed.place.module.eq_ignore_ascii_case(&current.module));
         stash.push(Stashed {
             place: current.clone(),
             entities: objects,
             spawned: before.spawned.to_vec(),
             roster: before.roster.as_deref().cloned(),
+            mod_components: stashed_all,
+            authority_components: stashed_auth,
         });
     }
     // The area as it was left, else its placements anew (new ids, in their
@@ -476,6 +507,13 @@ pub(crate) fn assemble(
         .iter()
         .position(|stashed| stashed.place.module.eq_ignore_ascii_case(&place.module))
         .map(|at| stash.remove(at));
+    if let Some(stashed) = &stashed {
+        place.cell = stashed.place.cell;
+        next_cell = next_cell.max(place.cell.0.saturating_add(1));
+    } else {
+        place.cell = CellId(next_cell);
+        next_cell = next_cell.saturating_add(1);
+    }
     // Left with other data than the level's: re-stamped when only the
     // digest moved (`Restamp`), as a save loads after an update.
     if stashed
@@ -510,8 +548,13 @@ pub(crate) fn assemble(
     };
     let made = stashed.as_ref().map_or(&[][..], |stashed| &stashed.spawned);
     let mut instances = Instances::of(level, made);
+    let (mut returned_all, mut returned_auth) = (Vec::new(), Vec::new());
     let mut entities = match stashed {
-        Some(stashed) => stashed.entities,
+        Some(stashed) => {
+            returned_all = stashed.mod_components;
+            returned_auth = stashed.authority_components;
+            stashed.entities
+        }
         None => {
             let numbers: Vec<u32> = instances.placements().map(|(index, _)| index).collect();
             anew(level, &instances, &numbers, &mut next_id, &[])
@@ -600,7 +643,21 @@ pub(crate) fn assemble(
     // The companions follow, made anew in this module from their templates,
     // each where the safe-location search stands it within `PARTY` of the
     // arrival (`PARTY`), clear of the seats, the area's living creatures and
-    // the companions before it; none found, on the last seat's place.
+    // the companions before it. The search takes a place with a route back
+    // to the arrival where there is one. When it finds none, the companion
+    // stands on the last seat's place. The route leads to where the first
+    // seat stands, which is on the floor even when the arrival point itself
+    // is above it or inside a door.
+    let arrival = origins.first().copied().unwrap_or_else(|| origin_at(soles));
+    let states_by_index: std::collections::HashMap<u32, ObjectState> = objects(&entities)
+        .map(|(index, state)| (index, *state))
+        .collect();
+    let object_state = |index: u32| {
+        states_by_index
+            .get(&index)
+            .copied()
+            .unwrap_or(ObjectState::default())
+    };
     let mut stood: Vec<([f32; 3], f32)> = origins
         .iter()
         .map(|origin| (*origin, crate::world::strikes::humanoid_space(0.0)))
@@ -628,7 +685,9 @@ pub(crate) fn assemble(
         );
         let origin = level
             .with(states.as_deref(), |world| {
-                stand_among(level, world, soles, &stood, (space, PARTY))
+                stand_among_reachable(level, world, soles, &stood, (space, PARTY), &|stand| {
+                    crate::walk::leads(level, stand, arrival, &object_state)
+                })
             })
             .or_else(|| origins.last().copied())
             .unwrap_or_else(|| {
@@ -762,6 +821,16 @@ pub(crate) fn assemble(
         }
     }
     entities.sort_by_key(|entity| entity.id);
+    crate::components::merge_sections(&mut active_all, pulled_all);
+    crate::components::merge_sections(&mut active_all, returned_all);
+    crate::components::retain_section_entities(&mut active_all, |eid| {
+        entities.binary_search_by_key(&eid, |e| e.id).is_ok()
+    });
+    crate::components::merge_sections(&mut active_auth, pulled_auth);
+    crate::components::merge_sections(&mut active_auth, returned_auth);
+    crate::components::retain_section_entities(&mut active_auth, |eid| {
+        entities.binary_search_by_key(&eid, |e| e.id).is_ok()
+    });
     let after = Snapshot {
         tick: before.tick,
         time_ms: before.time_ms,
@@ -837,6 +906,9 @@ pub(crate) fn assemble(
         shared: before.shared,
         authority: before.authority,
         next_id,
+        next_cell,
+        mod_components: active_all,
+        authority_components: active_auth,
         seats_held: before.seats_held,
     };
     Ok((after, reconciled, fallback))
@@ -897,6 +969,11 @@ fn objects(entities: &[EntityState]) -> impl Iterator<Item = (u32, &ObjectState)
             (Kind::Object(_, index), Some(object)) => Some((index, object)),
             _ => None,
         })
+}
+
+/// The box origin (units) of a body whose soles are at `soles` (metres).
+pub fn origin_at([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x / UNIT, y / UNIT, z / UNIT - motion::SOLE_Z]
 }
 
 /// Where arriving by `tag` puts the party: the module's own door or
@@ -993,7 +1070,8 @@ fn placed(id: SimId, index: u32, object: &ObjectData) -> EntityState {
         let sheet = object.sheet.unwrap_or_else(Sheet::commoner);
         let mut origin = math::scale(object.position, 1.0 / UNIT);
         origin[2] += 0.125 - motion::SOLE_Z;
-        let fighter = Fighter::of(&sheet).hurt_as(object.hit_points, sheet.flags);
+        let mut fighter = Fighter::of(&sheet).hurt_as(object.hit_points, sheet.flags);
+        fighter.hidden = object.will_not_render;
         let motion = if fighter.alive() {
             MotionState::standing(origin, object.yaw)
         } else {
@@ -1015,6 +1093,7 @@ fn placed(id: SimId, index: u32, object: &ObjectData) -> EntityState {
         object: Some(ObjectState {
             state: object.state,
             lock: crate::snapshot::lock::PLACED,
+            hidden: object.will_not_render && fighter.is_none(),
             ..ObjectState::default()
         }),
         fighter,
@@ -1091,10 +1170,7 @@ pub(crate) fn spots(
             &box_extents,
             Contents::PLAYER_SOLID,
         );
-        if trace.start_solid
-            || trace.fraction >= 1.0
-            || trace.plane.normal[2] < crate::motion::WALKABLE_NORMAL_Z
-        {
+        if !on_walkable(&trace) {
             continue;
         }
         let stand = math::scale(trace.end, 1.0 / UNIT);
@@ -1139,13 +1215,25 @@ fn at_spot(spot: &Spot, count: usize) -> Vec<[f32; 3]> {
 }
 
 /// How far a safe-location search looks around its mark (`jump_place`):
-/// its rings' reach (metres), and whether a ring's place needs a straight
-/// walk on the walkmesh back to the mark.
+/// its rings' reach (metres), whether a ring's place needs a straight
+/// walk on the walkmesh back to the mark, and what must fit there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Reach {
     metres: f32,
     walks_back: bool,
-    whole_body: bool,
+    fit: Fit,
+}
+
+/// What a safe-location search needs room for at a place (`Reach`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fit {
+    /// The walker's column.
+    Column,
+    /// The whole body's standing box.
+    WholeBody,
+    /// The whole body's standing box, which may stand on ground that rises
+    /// up to a step within its width, as a walking body does.
+    WholeBodyOverSteps,
 }
 
 /// A script's jump, a GIT creature's or a script-made one's place, with
@@ -1153,23 +1241,23 @@ pub(crate) struct Reach {
 pub(crate) const JUMP: Reach = Reach {
     metres: rules::scripts::jumps::SEARCH_M,
     walks_back: true,
-    whole_body: false,
+    fit: Fit::Column,
 };
 /// The walker's column alone can fit where half of the box is inside a wall,
 /// and a body placed there stays stuck.
 pub(crate) const ARENA: Reach = Reach {
-    whole_body: true,
+    fit: Fit::WholeBody,
     ..JUMP
 };
-/// The party's members around their leader as they arrive, with no walk
-/// back, each with room for its whole body: an arrival next to a door
+/// The party's members around their leader as they arrive. Each needs room
+/// for its whole body, and no straight walk back. An arrival next to a door
 /// (the elevator into Gadon's room in Taris's hidden Bek base) put a
 /// companion's box half inside the shut door, and the push out of it sent
 /// the companion back into the elevator.
 pub(crate) const PARTY: Reach = Reach {
     metres: rules::scripts::jumps::PARTY_M,
     walks_back: false,
-    whole_body: true,
+    fit: Fit::WholeBodyOverSteps,
 };
 /// The half width (metres) of a search's first ring.
 const JUMP_FIRST_RING_M: f32 = rules::scripts::jumps::RING_M;
@@ -1189,6 +1277,11 @@ const JUMP_COLUMN_M: f32 = f32::INFINITY;
 /// How many steps below a place its floor is looked for (and a step above
 /// it).
 const JUMP_FLOOR_STEPS: f32 = 2.0;
+/// How far (metres) the drawn top under a body's edge may lie over or under
+/// the plane of the top under its middle, for both to count as one floor
+/// (`wide_top`). It allows for the seams and bumps of a drawn floor, and it
+/// is less than the height of any seat over its floor.
+const WIDE_TOP_BUMP_M: f32 = 0.1;
 /// What a place's column must be clear of above its floor. The executables
 /// test the column against the walkmesh alone. Its non-walkable faces are
 /// a table's top or a room's wall, and kjk's walls along the walkmesh's
@@ -1217,6 +1310,40 @@ pub(crate) fn walker_has_room(world: &dyn CollisionWorld, at: [f32; 3], top: f32
         .start_solid
 }
 
+/// Whether a trace down started in the open and stopped on a floor a body
+/// can stand on.
+fn on_walkable(trace: &collision::Trace) -> bool {
+    !trace.start_solid && trace.fraction < 1.0 && trace.plane.normal[2] >= motion::WALKABLE_NORMAL_Z
+}
+
+/// Whether the walkable drawn top that a trace of `extents` stopped on at
+/// `top` (a box origin, metres), with the plane `normal`, is as wide as a
+/// body. The top counts as wide when it lies under at least three of the
+/// body's four edges, a body's half width out along x and along y, within
+/// `WIDE_TOP_BUMP_M` of its plane. A floor drawn a little over the walkmesh
+/// is wide, also where it meets a wall on one side. A chair's seat is
+/// narrower than a body, and a bench is no deeper than one.
+fn wide_top(
+    world: &dyn CollisionWorld,
+    top: [f32; 3],
+    normal: [f32; 3],
+    extents: &Extents,
+) -> bool {
+    let half = motion::HALF_WIDTH * UNIT;
+    let edges = [[half, 0.0], [-half, 0.0], [0.0, half], [0.0, -half]];
+    let under = edges.iter().filter(|[dx, dy]| {
+        let [x, y] = [top[0] + dx, top[1] + dy];
+        let z = top[2] - (normal[0] * dx + normal[1] * dy) / normal[2];
+        on_walkable(&world.trace(
+            [x, y, z + WIDE_TOP_BUMP_M],
+            [x, y, z - WIDE_TOP_BUMP_M],
+            extents,
+            Contents::PLAYER_SOLID,
+        ))
+    });
+    under.count() + 1 >= edges.len()
+}
+
 /// Where the safe-location search (`jump_place`) stands a body of personal
 /// space `space` (metres) put at `to` (soles, metres), clear of the bodies
 /// `stood` (box origins, units, and their personal spaces, metres) by both
@@ -1229,11 +1356,24 @@ pub(crate) fn stand_among(
     stood: &[([f32; 3], f32)],
     (space, reach): (f32, Reach),
 ) -> Option<[f32; 3]> {
+    stand_among_reachable(level, world, to, stood, (space, reach), &|_| true)
+}
+
+/// [`stand_among`], preferring a place from which `reachable` holds
+/// (`jump_place_reachable`).
+pub(crate) fn stand_among_reachable(
+    level: &Level,
+    world: &dyn CollisionWorld,
+    to: [f32; 3],
+    stood: &[([f32; 3], f32)],
+    (space, reach): (f32, Reach),
+    reachable: &dyn Fn([f32; 3]) -> bool,
+) -> Option<[f32; 3]> {
     let taken: Vec<([f32; 3], f32)> = stood
         .iter()
         .map(|(origin, theirs)| (*origin, (space + theirs) / UNIT))
         .collect();
-    jump_place(level, world, to, &taken, (space, reach))
+    jump_place_reachable(level, world, to, &taken, (space, reach), reachable)
 }
 
 /// Whether `level`'s walkmesh lies anywhere under or over `to` (soles,
@@ -1250,8 +1390,11 @@ pub(crate) fn on_walkmesh(level: &Level, to: [f32; 3]) -> bool {
 #[cfg(feature = "probes")]
 pub fn probe_party_place(level: &Level, to: [f32; 3]) -> Option<[f32; 3]> {
     let space = crate::world::strikes::humanoid_space(0.0);
+    let arrival = origin_at(to);
     level.with(None, |world| {
-        jump_place(level, world, to, &[], (space, PARTY))
+        stand_among_reachable(level, world, to, &[], (space, PARTY), &|stand| {
+            crate::walk::leads(level, stand, arrival, &|_| ObjectState::default())
+        })
     })
 }
 
@@ -1271,11 +1414,16 @@ pub fn probe_party_place(level: &Level, to: [f32; 3]) -> Option<[f32; 3]> {
 /// a straight walk on the walkmesh to it, so no jump lands beyond a wall.
 /// A placeable's drawn shape takes no room from the column, because the
 /// shape is not part of the walkmesh. The floor under the soles is the
-/// top of a drawn shape that lies over the walkmesh's height within a step,
-/// unless the place is inside that shape (a seated character in its chair),
-/// where it stays at the walkmesh's height. A `reach` of the
+/// top of a drawn shape that lies over the walkmesh's height within a step.
+/// The place stays at the walkmesh's height when it is inside that shape.
+/// A walker's column also stays there when the top is part of the room,
+/// the top is narrower than a body (`wide_top`), as a chair's seat is, and
+/// the column has room at the walkmesh's height (a seated character in its
+/// chair). A `reach` of the
 /// whole body (`ARENA`, `PARTY`) also needs room in the level for the
-/// body's standing box there, drawn shapes included. When no place is
+/// body's standing box there, drawn shapes included. `PARTY`'s box starts a
+/// step over the floor, so the drawn ground's bumps do not keep a body from
+/// the open ground it stands on. When no place is
 /// free, there is no jump, and the jumper stays where it is.
 pub(crate) fn jump_place(
     level: &Level,
@@ -1314,7 +1462,20 @@ pub(crate) fn jump_place_reachable(
         maxs: [half_width, half_width, motion::SOLE_Z * UNIT],
     };
     let body_extents = motion::body_box(motion::STAND_HEIGHT);
-    let whole_body = reach.whole_body;
+    let ring_extents = Extents {
+        mins: [
+            body_extents.mins[0],
+            body_extents.mins[1],
+            (motion::SOLE_Z + motion::STEP_HEIGHT) * UNIT,
+        ],
+        maxs: body_extents.maxs,
+    };
+    let whole_extents = match reach.fit {
+        Fit::Column => None,
+        Fit::WholeBody => Some(body_extents),
+        Fit::WholeBodyOverSteps => Some(ring_extents),
+    };
+    let whole_body = whole_extents.is_some();
     let nav = level.nav();
     let height = |[x, y, z]: [f32; 3]| match nav {
         Some(nav) => nav.height([x, y, z], JUMP_COLUMN_M, JUMP_COLUMN_M),
@@ -1364,9 +1525,16 @@ pub(crate) fn jump_place_reachable(
                 // needs its whole box in the level, shapes included, so it
                 // stands on the floor of what is drawn where one lies a
                 // little over the walkmesh. Any other body stands on a drawn
-                // top that lies over its place too, unless its place is
-                // inside the drawn shape: a seated character's place is in
-                // the chair, and the executables keep it there.
+                // top that lies over its place too, with two exceptions. It
+                // stays at the walkmesh's height when its place is inside
+                // the drawn shape. It also stays there when the top is part
+                // of the room, the top is narrower than a body (`wide_top`),
+                // and the walkmesh's height has room for its column. A
+                // seated character's place is in its chair, and the
+                // executables keep it there (the bridge crew in 222tel). A
+                // placeable's top still lifts a body, so that the body does
+                // not stand inside the placeable's shape (a shyrack on a
+                // dung heap in Korriban's shyrack cave, 711kor).
                 let inside = || {
                     world
                         .trace(on_mesh, on_mesh, &soles_extents, Contents::SHAPE)
@@ -1380,12 +1548,17 @@ pub(crate) fn jump_place_reachable(
                         Contents::PLAYER_SOLID,
                     )
                 });
-                let lifted = up.filter(|up| {
-                    !up.start_solid
-                        && up.fraction < 1.0
-                        && up.plane.normal[2] >= motion::WALKABLE_NORMAL_Z
-                });
-                let at = lifted.map_or(on_mesh, |up| up.end);
+                let at = match up.filter(on_walkable) {
+                    Some(up)
+                        if whole_body
+                            || up.entity.is_some()
+                            || wide_top(world, up.end, up.plane.normal, &soles_extents)
+                            || room_at(on_mesh) =>
+                    {
+                        up.end
+                    }
+                    _ => on_mesh,
+                };
                 (at, drawn && !room_at(at))
             }
             None => {
@@ -1398,13 +1571,7 @@ pub(crate) fn jump_place_reachable(
                     &soles_extents,
                     Contents::PLAYER_SOLID,
                 );
-                (
-                    trace.end,
-                    !trace.start_solid
-                        && trace.fraction < 1.0
-                        && trace.plane.normal[2] >= motion::WALKABLE_NORMAL_Z
-                        && !room_at(trace.end),
-                )
+                (trace.end, on_walkable(&trace) && !room_at(trace.end))
             }
         };
         let stand = math::scale(end, 1.0 / UNIT);
@@ -1413,7 +1580,9 @@ pub(crate) fn jump_place_reachable(
             dx * dx + dy * dy >= apart * apart
         });
         let whole = || {
-            !whole_body || world.fits(end, &Shape::Upright(body_extents), Contents::PLAYER_SOLID)
+            whole_extents.is_none_or(|extents| {
+                world.fits(end, &Shape::Upright(extents), Contents::PLAYER_SOLID)
+            })
         };
         (stands && clear && whole()).then_some(stand)
     };
@@ -1454,14 +1623,6 @@ pub(crate) fn jump_place_reachable(
     // 2 cm column spot that walks back when no ring spot fits the whole body.
     const RING_FIT: Contents =
         Contents((Contents::PLAYER_SOLID.0 | Contents::ROUTED_SOLID.0) & !Contents::BODY.0);
-    let ring_extents = Extents {
-        mins: [
-            body_extents.mins[0],
-            body_extents.mins[1],
-            (motion::SOLE_Z + motion::STEP_HEIGHT) * UNIT,
-        ],
-        maxs: body_extents.maxs,
-    };
     let body_fits = |stand: [f32; 3]| {
         whole_body
             || world.fits(
@@ -1507,8 +1668,13 @@ const MAGIC: &[u8; 4] = b"KJKA";
 /// 2: the seats installed with. 4: the players planned for (I30 P21).
 /// 5: the script library's digest, its digest without the game text, and the
 /// digests of the game text it reads and of its voiced lines' lengths
-/// (`Digests::scripts`).
-const VERSION: u32 = 5 + crate::pending::INSTALL;
+/// (`Digests::scripts`). 6: per-section component digests (`component_digests`).
+/// 6: Phase 2B: mod component section digests in install announcements for
+/// desync attribution.
+const VERSION: u32 = 6 + crate::pending::INSTALL;
+/// The install version that added `component_digests` (`5 + 1`; verify against
+/// `VERSION` if another install bump merges before this branch).
+const COMPONENT_DIGESTS_SINCE: u32 = 6;
 
 /// The host's word that it installed a module: everything a client needs
 /// to install the same one from its own install and reach the same state,
@@ -1531,6 +1697,9 @@ pub struct Announcement {
     pub digests: Digests,
     /// The snapshot's hash right after the install.
     pub after: SnapshotHash,
+    /// Per-section 8-byte BLAKE3 digests of `after.mod_components`, used by
+    /// `check_after` to attribute an install desync to a mod component.
+    pub component_digests: Vec<(String, String, [u8; 8])>,
 }
 
 /// What differs between an announcement and a client's own level or
@@ -1573,8 +1742,13 @@ pub enum Mismatch {
     /// The same level, but another state after installing it (the state
     /// before already differed).
     State {
+        module: String,
+        cell: Option<CellId>,
+        tick: u64,
         host: SnapshotHash,
         here: SnapshotHash,
+        /// Mod components whose section digest differed from the host's.
+        components: Box<[crate::components::CorruptSection]>,
     },
 }
 
@@ -1611,12 +1785,40 @@ impl fmt::Display for Mismatch {
                 "the scripts, conversations or templates of {module} are not the same here \
                  as on the host. Both players need the same game files and the same mods"
             ),
-            Mismatch::State { host, here } => write!(
-                f,
-                "state after the install: host {}, here {}",
-                host.short(),
-                here.short()
-            ),
+            Mismatch::State {
+                module,
+                cell,
+                tick,
+                host,
+                here,
+                components,
+            } => {
+                match cell {
+                    Some(cell) => write!(
+                        f,
+                        "state after the install of {module} (cell {}, tick {tick}): host {}, here {}",
+                        cell.0,
+                        host.short(),
+                        here.short()
+                    )?,
+                    None => write!(
+                        f,
+                        "state after the install of {module} (tick {tick}): host {}, here {}",
+                        host.short(),
+                        here.short()
+                    )?,
+                }
+                if !components.is_empty() {
+                    f.write_str("; mod component mismatch: ")?;
+                    for (idx, bad) in components.iter().enumerate() {
+                        if idx > 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(f, "{}/{}", bad.mod_id, bad.component_id)?;
+                    }
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -1645,6 +1847,17 @@ impl Announcement {
     /// `arrival`) after tick `after.tick`.
     pub fn new(level: &Level, arrival: Option<&str>, after: &Snapshot) -> Option<Announcement> {
         let module = level.module()?;
+        let component_digests = after
+            .mod_components
+            .iter()
+            .map(|s| {
+                (
+                    s.mod_id.clone(),
+                    s.component_id.clone(),
+                    crate::components::section_digest(s.size, &s.rows),
+                )
+            })
+            .collect();
         Some(Announcement {
             game: module.game.clone(),
             module: module.name.clone(),
@@ -1654,6 +1867,7 @@ impl Announcement {
             players: module.players,
             digests: level.digests().clone(),
             after: after.hash(),
+            component_digests,
         })
     }
 
@@ -1706,9 +1920,49 @@ impl Announcement {
         if here == self.after {
             Ok(())
         } else {
+            let here_digests: Vec<(String, String, [u8; 8])> = after
+                .mod_components
+                .iter()
+                .map(|s| {
+                    (
+                        s.mod_id.clone(),
+                        s.component_id.clone(),
+                        crate::components::section_digest(s.size, &s.rows),
+                    )
+                })
+                .collect();
+            let mut components = Vec::new();
+            for (mod_id, component_id, host_digest) in &self.component_digests {
+                let matched = here_digests
+                    .iter()
+                    .find(|(m, c, _)| m == mod_id && c == component_id)
+                    .is_some_and(|(_, _, d)| d == host_digest);
+                if !matched {
+                    components.push(crate::components::CorruptSection {
+                        mod_id: mod_id.clone(),
+                        component_id: component_id.clone(),
+                    });
+                }
+            }
+            for (mod_id, component_id, _) in &here_digests {
+                let on_host = self
+                    .component_digests
+                    .iter()
+                    .any(|(m, c, _)| m == mod_id && c == component_id);
+                if !on_host {
+                    components.push(crate::components::CorruptSection {
+                        mod_id: mod_id.clone(),
+                        component_id: component_id.clone(),
+                    });
+                }
+            }
             Err(Mismatch::State {
+                module: self.module.clone(),
+                cell: after.place.as_ref().map(|place| place.cell),
+                tick: after.tick,
                 host: self.after,
                 here,
+                components: components.into_boxed_slice(),
             })
         }
     }
@@ -1746,6 +2000,15 @@ impl Announcement {
             }
         }
         out.bytes(&self.after.0);
+        out.u16(
+            u16::try_from(self.component_digests.len())
+                .expect("fewer than 2^16 component sections"),
+        );
+        for (mod_id, component_id, digest) in &self.component_digests {
+            out.string(mod_id);
+            out.string(component_id);
+            out.bytes(digest);
+        }
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Announcement, DecodeError> {
@@ -1756,34 +2019,84 @@ impl Announcement {
     }
 
     pub(crate) fn read(input: &mut Reader) -> Result<Announcement, DecodeError> {
-        input.header(MAGIC, VERSION)?;
-        Ok(Announcement {
-            game: input.string()?,
-            module: input.string()?,
-            arrival: input.string()?,
-            tick: input.u64()?,
-            seats: input.u8()?,
-            players: input.u8()?,
-            digests: Digests {
-                module: input.array()?,
-                collision: input.string()?,
-                anims: input.array()?,
-                nav: read_fixed(input, &[0; 32], |input| input.array(), "nav flag")?,
-                scripts: {
-                    let at = input.at();
-                    match input.u8()? {
-                        0 => None,
-                        1 => Some(Box::new(LibraryDigests {
-                            whole: input.array()?,
-                            code: input.array()?,
-                            text: input.array()?,
-                            voices: input.array()?,
-                        })),
-                        _ => return Err(input.invalid("scripts flag", at)),
-                    }
-                },
+        Announcement::read_inner(input, false)
+    }
+
+    /// Reads an announcement of either a previous version (`5..=VERSION`) or the
+    /// current version, for converted replay checking (`Recording::decode_converting`).
+    pub fn decode_converting(bytes: &[u8]) -> Result<Announcement, DecodeError> {
+        let mut input = Reader::new("announcement", bytes);
+        let announcement = Announcement::read_converting(&mut input)?;
+        input.finish()?;
+        Ok(announcement)
+    }
+
+    pub(crate) fn read_converting(input: &mut Reader) -> Result<Announcement, DecodeError> {
+        Announcement::read_inner(input, true)
+    }
+
+    fn read_inner(input: &mut Reader, converting: bool) -> Result<Announcement, DecodeError> {
+        let version = if converting {
+            let at = input.at();
+            let magic = input.take(MAGIC.len())?;
+            if magic != MAGIC {
+                return Err(input.invalid("announcement magic", at));
+            }
+            let ver = input.u32()?;
+            if !(5..=VERSION).contains(&ver) {
+                return Err(input.invalid("announcement version", at));
+            }
+            ver
+        } else {
+            input.header(MAGIC, VERSION)?;
+            VERSION
+        };
+        let game = input.string()?;
+        let module = input.string()?;
+        let arrival = input.string()?;
+        let tick = input.u64()?;
+        let seats = input.u8()?;
+        let players = input.u8()?;
+        let digests = Digests {
+            module: input.array()?,
+            collision: input.string()?,
+            anims: input.array()?,
+            nav: read_fixed(input, &[0; 32], |input| input.array(), "nav flag")?,
+            scripts: {
+                let at = input.at();
+                match input.u8()? {
+                    0 => None,
+                    1 => Some(Box::new(LibraryDigests {
+                        whole: input.array()?,
+                        code: input.array()?,
+                        text: input.array()?,
+                        voices: input.array()?,
+                    })),
+                    _ => return Err(input.invalid("scripts flag", at)),
+                }
             },
-            after: SnapshotHash(input.array()?),
+        };
+        let after = SnapshotHash(input.array()?);
+        let mut component_digests = Vec::new();
+        if version >= COMPONENT_DIGESTS_SINCE {
+            let count = usize::from(input.u16()?);
+            for _ in 0..count {
+                let mod_id = input.string()?;
+                let component_id = input.string()?;
+                let digest: [u8; 8] = input.array()?;
+                component_digests.push((mod_id, component_id, digest));
+            }
+        }
+        Ok(Announcement {
+            game,
+            module,
+            arrival,
+            tick,
+            seats,
+            players,
+            digests,
+            after,
+            component_digests,
         })
     }
 }

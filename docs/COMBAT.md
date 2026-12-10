@@ -599,10 +599,17 @@ KOTOR crowd control); a character's best row of a chain is its JA level.
 on the press, and grip, lightning and drain run while their buttons are
 held. Costs are `spells.2da` `forcepoints` (`ModuleData::force_costs`; in
 TSL as its executable adjusts them, below), paid at the cast; a held power
-with no script pays it again per second after its first half second. Where
-a power's script runs, a lightning or drain use is half a second, paid
-once and striking once, and a grip is paid once when it takes hold
-(Q-0750, Q-0751). Force Push, Force Pull, Force Wave, lightning and drain
+at ranks 2 and 3 stays active while kept held, paying its cost again per
+second when unscripted, or over each `force.channel.impact_every_ms` (2 s)
+when scripted. Where a power's script runs, a rank 1 lightning or drain
+use is half a second, paid once and striking once, a rank 2 or 3
+lightning or drain strikes at once and every `impact_every_ms` while held
+(retrying every 50 ms if no target is yet caught), and a grip is paid
+once when it takes hold (Q-0750, Q-0751). A scripted lightning or drain
+strike is assessed once and dealt in equal slices, one every
+`force.channel.stream_every_ms` (250 ms) over `impact_every_ms`, with its
+healing and Force points (`ForceState::streams`, `world::harm::hurt`). Force Push, Force Pull, Force
+Wave, lightning and drain
 in a line and the crowd control reach 15 m; Force Whirlwind, Force Storm,
 Death Field and the grips reach 10 m (Q-0754). Out of combat
 the pool refills in 20 s. In a K1 fight a character with Force points
@@ -694,8 +701,9 @@ step, decides everything else, damage included: `GetSpellId`, `…Target…`,
 `GetSpellSaveDC` (`force::save_dc`), `ResistForce` (`force::resistance`),
 the saves (d20 + `Sheet::save`; immune: 2), its
 `GetFirst/NextObjectInShape` the caught. Push, lightning, drain, grip and
-crowd control so; a lightning or drain impacts once a use (a held key
-uses it again after its delay, Q-0750), a grip at its latch. Choke, Kill and Wound tick from code
+crowd control so; a rank 2–3 lightning or drain impacts immediately and
+every `force.channel.impact_every_ms` while held (rank 1 once, Q-0750), a
+grip at its latch. Choke, Kill and Wound tick from code
 their impact defers (K1's iterative damage, 1, 3 and 5 s in), and the grip
 is that damage: it holds while the code waits (no level's time limit), and
 let go (released, out of reach or sight, knocked down) its ticks still to
@@ -1851,12 +1859,36 @@ items, a player's sheet's base items (model variation 1 until the
 inventory). The weapon of the hand out hangs at the right hand's `rhand`
 node (JA's `*r_hand` bolt on `--body ja`), two blades in both hands; a
 blade weapon is gripped JA's way (`asset_ja::rig::Grip`). A K1 hilt's blade
-planes give way to JA's blade (glow sprites and core, `single_1`'s or
-`dual_1`'s length, the planes' colour), lit as the sim lights it
+planes give way to JA's blade (`single_1`'s or `dual_1`'s length and
+radius, the planes' colour), lit as the sim lights it
 (`blades::slots`), growing and trailing per drawn frame; a thrown saber
 flies, spinning, where the snapshots have it. Dumps list each character's
 weapons and lit blades (`characters.roster`), `blade_ends` the blades
 drawn.
+
+A blade is drawn as two tubes of glowing haze around the blade's line
+(`game::saber_capsule`): a thin core and a wide glow. For each pixel, the
+shader steps the eye's ray through each tube and adds up its density. The
+core's density is JA's core texture by the distance from the blade's line,
+and the glow's is JA's glow texture. Seen from the side, this adds up to
+JA's core quad and glow sprites, so the blade keeps JA's widths, colours,
+softness and jitter, and a mod's own blade textures carry over. Seen down
+the blade, the ray crosses more of each tube, and the tubes round over at
+the tip. Behind the emitter, each tube fades out within a quarter of its
+radius, inside the hilt's metal, so no glow reaches back over the hilt and
+the hand.
+
+The steps stop at the scene's depth, so the emitter's metal and the hand
+hide the part of the blade behind them and leave the part in front. The
+shader reads the depth prepass's texture, under multi-sample anti-aliasing
+too. The blade does not ask for the prepass, so the GPU load check still
+leaves it out on a GPU fast enough to do without it. While a blade is lit
+and the prepass is left out, the main pass's depth is copied into the
+prepass texture after the solid surfaces are drawn, which costs one copy on
+the GPU and nothing on the CPU. A blade whose glow or core texture is
+missing is drawn as JA's sprites. `KJK_SABER_BLADE=sprites` draws JA's own
+blade for every hilt (camera-facing glow sprites from the tip to the hilt
+and a core quad), to compare.
 
 A KOTOR lightsaber can be drawn with a JA hilt instead (the base game's or
 a mod folder's, `docs/VFS.md`; `kjk sabers` lists them; the options offer

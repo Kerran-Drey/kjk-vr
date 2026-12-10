@@ -1,4 +1,4 @@
-//! Phase 6 Live ReSTIR DI compute pass (`rt_direct.wgsl`).
+//! Phase 6 Live ReSTIR DI compute pass (`rt_direct.wesl`).
 //!
 //! Performs half-resolution (960x540) spatiotemporal reservoir resampling over the
 //! fitted-lights grid plus 1-spp HW RT shadow rays for Twin Suns and the chosen
@@ -11,7 +11,7 @@
 use std::num::NonZero;
 use std::sync::OnceLock;
 
-use bevy::asset::uuid_handle;
+use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::camera::{MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
@@ -66,6 +66,7 @@ fn debug_mode() -> u32 {
 }
 
 #[derive(Component, ExtractComponent, Clone, Copy)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct RtDirectEnabled;
 
 type RtDirectBindKey = (usize, [TextureViewId; 3], [BufferId; 2]);
@@ -93,8 +94,9 @@ impl RtDirectResources {
     }
 }
 
-/// Extracted frame state controlling `rt_direct.wgsl`.
+/// Extracted frame state controlling `rt_direct.wesl`.
 #[derive(Resource, ExtractResource, Clone, Default)]
+#[extract_app(bevy::render::RenderApp)]
 struct RtDirectState {
     active: bool,
     force_baked: bool,
@@ -122,18 +124,7 @@ impl Plugin for RtDirectPlugin {
         if !crate::ray_structures::available() {
             return;
         }
-        let shader = crate::shader_checks::wgsl(
-            concat!("enable wgpu_ray_query;\n", include_str!("rt_direct.wgsl")),
-            std::path::Path::new(file!())
-                .parent()
-                .map_or_else(Default::default, |dir| dir.join("rt_direct.wgsl"))
-                .to_string_lossy()
-                .into_owned(),
-        );
-        let _ = app
-            .world_mut()
-            .resource_mut::<Assets<Shader>>()
-            .insert(&SHADER, shader);
+        load_internal_asset!(app, SHADER, "rt_direct.wesl", crate::shader_checks::wesl);
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
@@ -161,8 +152,12 @@ fn update_state(
     let visual = crate::visual_settings::active(visual.as_deref());
     let traced = queries.is_some_and(|q| q.traced);
     let baked = scene.as_ref().is_some_and(|s| s.0.baked);
-    let enhanced = lighting.is_some_and(|l| l.enhanced());
-    let direct_wanted = rt_direct_active_for(baked, traced, visual.rt_direct);
+    let lighting_mode = lighting
+        .as_deref()
+        .copied()
+        .unwrap_or(LightingMode::Classic);
+    let enhanced = lighting_mode.enhanced();
+    let direct_wanted = rt_direct_active_for(lighting_mode, baked, traced, visual.rt_direct);
 
     let mut any_on = false;
     for (entity, hdr, msaa, has_comp) in &cameras {
@@ -274,10 +269,16 @@ fn init(mut commands: Commands, device: Res<RenderDevice>, cache: Res<PipelineCa
             ),
         ),
     );
+    let shader_defs = if crate::visual_settings::ss_opt_enabled() {
+        vec![bevy::shader::ShaderDefVal::from("SS_OPT")]
+    } else {
+        Vec::new()
+    };
     let initial_pipeline = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("rt_direct_initial_temporal".into()),
         layout: vec![layout.clone()],
         shader: SHADER,
+        shader_defs: shader_defs.clone(),
         entry_point: Some("initial_temporal".into()),
         ..default()
     });
@@ -285,6 +286,7 @@ fn init(mut commands: Commands, device: Res<RenderDevice>, cache: Res<PipelineCa
         label: Some("rt_direct_spatial_resolve".into()),
         layout: vec![layout.clone()],
         shader: SHADER,
+        shader_defs,
         entry_point: Some("spatial_resolve".into()),
         ..default()
     });

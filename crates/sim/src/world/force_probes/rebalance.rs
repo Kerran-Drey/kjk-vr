@@ -1,10 +1,19 @@
 //! The probes of the Force rebalance's powers (`kjk sim probes --only "tsl
 //! force"`), in the placeholder arena with a module and scripts, no
 //! install. A Jedi faces one hostile foe standing straight ahead:
-//! - one use of Force Storm or Death Field whose script runs strikes once,
-//!   runs the script once and is charged once; a key held for 3.9 seconds
-//!   strikes twice and is charged twice, and with no script the power
-//!   stays held and is charged again each second (QUIRKS.md Q-0750);
+//! - rank 2 and 3 lightning and drain powers (Force Storm, Death Field)
+//!   whose script runs stay channeled while held, strike at once (retrying
+//!   every 50 ms if no target is yet caught) and then every
+//!   `force.channel.impact_every_ms` (2 s), paying their listed cost once
+//!   for the first 0.5 s and the same amount again over each 2 s they
+//!   continue, ending when FP runs out; a 1-tick tap still lands its first
+//!   strike, rank 1 (Shock) stays a single 0.5 s use, and with no script
+//!   the power stays held and is charged again each second (QUIRKS.md
+//!   Q-0750);
+//! - a scripted lightning or drain strike deals its damage, its healing
+//!   and the Force points it drains in 8 equal parts, one every
+//!   `force.channel.stream_every_ms` (250 ms), adding up to what the same
+//!   effect deals whole from another power;
 //! - a scripted Force Kill is charged its listed cost once, when the grip
 //!   takes hold, and nothing while its script's deferred damage waits
 //!   (Q-0751);
@@ -26,9 +35,10 @@ use super::super::{Clock, Fighting, Hit, Hits, Id, Player, SimWorld};
 use crate::combat::force::{Power, ja};
 use crate::combat::sheet::{Rows, factions, flags};
 use crate::combat::spells::{
-    FORCE_POWER_DEATH_FIELD, FORCE_POWER_FORCE_ARMOR, FORCE_POWER_FORCE_PUSH,
-    FORCE_POWER_FORCE_STORM, FORCE_POWER_FORCE_WAVE, FORCE_POWER_FORCE_WHIRLWIND, FORCE_POWER_KILL,
-    FORCE_POWER_LIGHTNING, FORCE_POWER_STUN,
+    FORCE_POWER_DEATH_FIELD, FORCE_POWER_DRAIN_FORCE, FORCE_POWER_DRAIN_LIFE,
+    FORCE_POWER_FORCE_ARMOR, FORCE_POWER_FORCE_PUSH, FORCE_POWER_FORCE_STORM,
+    FORCE_POWER_FORCE_WAVE, FORCE_POWER_FORCE_WHIRLWIND, FORCE_POWER_KILL, FORCE_POWER_LIGHTNING,
+    FORCE_POWER_SHOCK, FORCE_POWER_STUN,
 };
 use crate::combat::{Fighter, Sheet};
 use crate::input::{Command, Seat, TickInput, buttons};
@@ -288,6 +298,42 @@ impl Run {
         (charged, running)
     }
 
+    /// `effect` applied by the Jedi to `target` as `spell`'s, then the
+    /// changes `read` saw on the target over the next `ms`: when each came
+    /// (ms after the effect took hold) and by how much.
+    fn changes(
+        &mut self,
+        (spell, effect, target): (u16, Effect, SimId),
+        read: fn(&Fighter) -> i32,
+        ms: u64,
+    ) -> Vec<(u64, i32)> {
+        let mut state = self.world.script_state().clone();
+        state.applied.push(Applied {
+            target: ObjectId(target.0),
+            by: ObjectId(self.jedi.0),
+            effect,
+            until: None,
+            spell,
+            id: 1,
+            at: None,
+            save: None,
+            laid: false,
+        });
+        self.world.set_script_state(state);
+        let start = self.now();
+        let mut last = self.fighter(target).map_or(0, |f| read(&f));
+        let mut seen = Vec::new();
+        for _ in 0..ms / u64::from(MSEC) {
+            self.step(Command::default());
+            let now = self.fighter(target).map_or(0, |f| read(&f));
+            if now != last {
+                seen.push((self.now() - start, now - last));
+                last = now;
+            }
+        }
+        seen
+    }
+
     /// The Jedi strikes the foe with its lightsaber, a hit that cannot
     /// miss: the damage the foe took and the Force points it lost
     /// (hundredths).
@@ -318,7 +364,7 @@ impl Run {
 /// The key that uses `row`: its own button for a held power, else the
 /// power button with the row selected.
 fn key(row: u16) -> Command {
-    let button = match crate::combat::force::of_row(row) {
+    let button = match crate::combat::force::Shapes::none().of_row(row) {
         Some((Power::Lightning, _)) => buttons::FORCE_LIGHTNING,
         Some((Power::Drain, _)) => buttons::FORCE_DRAIN,
         Some((Power::Grip, _)) => buttons::FORCE_GRIP,
@@ -331,34 +377,164 @@ fn key(row: u16) -> Command {
     }
 }
 
-/// One use of each scripted area lightning and drain power, then the key
-/// held for 3.9 seconds, then the key held with no script.
+/// Channeled lightning and drain behaviour (QUIRKS.md Q-0750):
+/// - 1-tick tap lands the first strike and pays once;
+/// - holding Force Storm or Death Field for 3.9 s keeps the channel
+///   running, strikes twice (at start and 2 s), and pays cost + 3.4/2.0
+///   of cost;
+/// - holding until FP runs out ends the channel cleanly;
+/// - missing on tick 0 retries every 50 ms and connects as soon as a foe
+///   enters range;
+/// - rank 1 (Shock) stops after 0.5 s with 1 strike and 1× cost;
+/// - with no script, the power stays held and pays per second.
 fn single_strikes() -> Result<String, String> {
     let cost = COST * 100;
     let mut seen = Vec::new();
     let mut ok = true;
     for row in [FORCE_POWER_FORCE_STORM, FORCE_POWER_DEATH_FIELD] {
         let mut tap = Run::new(row, true, 5.0)?;
-        let (tap_paid, _) = tap.hold(key(row), 600, 500);
+        let (tap_paid, tap_started) = tap.hold(key(row), u64::from(MSEC), 500);
+        let tap_ended = tap
+            .fighter(tap.jedi)
+            .is_some_and(|f| f.force.channel.is_none());
         let tap_runs = tap.token(RUNS);
         let mut held = Run::new(row, true, 5.0)?;
-        let (held_paid, _) = held.hold(key(row), 3900, 500);
+        let (held_paid, held_running) = held.hold(key(row), 3900, 0);
         let held_runs = held.token(RUNS);
+        let mut depleted = Run::new(row, true, 5.0)?;
+        let jedi = depleted.jedi;
+        depleted.alter(jedi, |f| f.fp = 2 * cost);
+        let (depleted_paid, depleted_running) = depleted.hold(key(row), 3000, 0);
+        let depleted_fp = depleted.fighter(jedi).map_or(-1, |f| f.fp);
+        let depleted_runs = depleted.token(RUNS);
+        let mut sweep = Run::new(row, true, 15.0)?;
+        let (_, _) = sweep.hold(key(row), 200, 0);
+        let before_sweep = sweep.token(RUNS);
+        sweep.stand_ahead(5.0);
+        let (_, sweep_running) = sweep.hold(key(row), 100, 0);
+        let after_sweep = sweep.token(RUNS);
         let mut native = Run::new(row, false, 5.0)?;
         let (native_paid, native_running) = native.hold(key(row), 2000, 0);
+        let want_held_paid = cost + (3400 * cost / 2000);
         ok &= tap_runs == 1
             && tap_paid == cost
+            && tap_started
+            && tap_ended
             && held_runs == 2
-            && held_paid == 2 * cost
+            && held_running
+            && held_paid == want_held_paid
+            && !depleted_running
+            && depleted_fp == 0
+            && depleted_paid == 2 * cost
+            && depleted_runs == 2
+            && before_sweep == 0
+            && after_sweep == 1
+            && sweep_running
             && native_running
             && native_paid > cost;
         seen.push(format!(
-            "row {row}: a use runs the script {tap_runs} time(s) for {tap_paid}, \
-             3.9 s held {held_runs} time(s) for {held_paid}; with no script, \
-             still held after 2 s {native_running} for {native_paid}"
+            "row {row}: 1-tick tap ran {tap_runs} time(s) for {tap_paid} (started {tap_started}, ended {tap_ended}); \
+             3.9 s held ran {held_runs} time(s) for {held_paid} (running {held_running}); \
+             2x pool ran {depleted_runs} time(s) ending at {depleted_fp} (running {depleted_running}); \
+             sweep {before_sweep}->{after_sweep} (running {sweep_running}); \
+             unscripted running {native_running} for {native_paid}"
         ));
     }
+    let mut shock = Run::new(FORCE_POWER_SHOCK, true, 5.0)?;
+    let (shock_paid, shock_running) = shock.hold(key(FORCE_POWER_SHOCK), 1000, 0);
+    let shock_runs = shock.token(RUNS);
+    ok &= shock_runs == 1 && shock_paid == cost && !shock_running;
+    seen.push(format!(
+        "row {FORCE_POWER_SHOCK}: 1 s held ran {shock_runs} time(s) for {shock_paid} (running {shock_running})"
+    ));
     check(ok, format!("{} (cost {cost})", seen.join("; ")))
+}
+
+/// A lightning strike's damage, a drain's healing of the Jedi and a
+/// drain's Force points, each applied as the power's and as Force Push's:
+/// the power's comes in 8 parts 250 ms apart, adding up to Force Push's,
+/// which comes whole.
+fn streamed_strikes() -> Result<String, String> {
+    /// A case's name, the power, the effect, whether it lands on the Jedi,
+    /// and the number it changes.
+    type Case = (&'static str, u16, Effect, bool, fn(&Fighter) -> i32);
+    const EVERY_MS: u64 = rules::force::channel::STREAM_EVERY_MS;
+    let parts = (rules::force::channel::IMPACT_EVERY_MS / EVERY_MS) as usize;
+    let hp = |f: &Fighter| f.hp;
+    let fp = |f: &Fighter| f.fp;
+    let cases: [Case; 3] = [
+        (
+            "Force Storm's damage",
+            FORCE_POWER_FORCE_STORM,
+            Effect::Damage {
+                amount: 43,
+                kind: 0,
+            },
+            false,
+            hp,
+        ),
+        (
+            "Drain Life's healing",
+            FORCE_POWER_DRAIN_LIFE,
+            Effect::Heal(43),
+            true,
+            hp,
+        ),
+        (
+            "Drain Force's drain",
+            FORCE_POWER_DRAIN_FORCE,
+            Effect::DamageForcePoints(43),
+            false,
+            fp,
+        ),
+    ];
+    let mut seen = Vec::new();
+    let mut ok = true;
+    for (name, row, effect, on_jedi, read) in cases {
+        let mut dealt = [Vec::new(), Vec::new()];
+        for (spell, changes) in [row, FORCE_POWER_FORCE_PUSH].into_iter().zip(&mut dealt) {
+            let mut run = Run::new(row, false, 5.0)?;
+            let target = if on_jedi { run.jedi } else { run.foe };
+            if on_jedi {
+                run.alter(target, |f| f.hp = 100);
+            }
+            run.step(Command::default());
+            *changes = run.changes((spell, effect.clone(), target), read, 2500);
+        }
+        // Natural regeneration moves the other way between the parts.
+        let sign = dealt[1].first().map_or(0, |(_, by)| by.signum());
+        let [streamed, whole] = dealt.map(|changes| {
+            changes
+                .into_iter()
+                .filter(|(_, by)| by.signum() == sign)
+                .collect::<Vec<_>>()
+        });
+        let total = |changes: &[(u64, i32)]| changes.iter().map(|(_, by)| by).sum::<i32>();
+        let apart = streamed
+            .windows(2)
+            .all(|pair| pair[1].0 - pair[0].0 == EVERY_MS);
+        let even = streamed
+            .iter()
+            .all(|(_, by)| (by * parts as i32 - total(&streamed)).abs() <= parts as i32);
+        ok &= streamed.len() == parts
+            && whole.len() == 1
+            && total(&streamed) == total(&whole)
+            && total(&whole) != 0
+            && apart
+            && even;
+        let times: Vec<String> = streamed
+            .iter()
+            .map(|(at, by)| format!("{by}@{at}"))
+            .collect();
+        seen.push(format!(
+            "{name}: {} parts ({}) for {}, whole {}",
+            streamed.len(),
+            times.join(" "),
+            total(&streamed),
+            total(&whole)
+        ));
+    }
+    check(ok, seen.join("; "))
 }
 
 /// A scripted Force Kill held for 4 seconds while its script's deferred
@@ -530,6 +706,7 @@ fn block_and_crouch_leave_force_regen_unchanged() -> Result<String, String> {
 pub fn probes() -> Checks {
     vec![
         ("lightning_and_drain_strike_once", single_strikes()),
+        ("lightning_and_drain_strikes_streamed", streamed_strikes()),
         ("scripted_grip_charged_once", grip_charged_once()),
         ("power_ranges", ranges()),
         ("speed_extra_attack_damage", speed_damage()),

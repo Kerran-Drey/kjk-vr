@@ -66,6 +66,10 @@ pub struct Command {
     /// point along its way, at its strength rather than the charge's
     /// (`world::firing`). Live only, as `hand`.
     pub throw: Option<Throw>,
+    /// Extra held input bits (Phase 2B.2): bits 0..16 are reserved for
+    /// first-party inputs (Phase 2C vehicles), and bits 16..64 (48 bits) are
+    /// assigned to mods' `held` inputs at profile mount.
+    pub extra: u64,
 }
 
 /// A thrown grenade's start, way and strength (`Command::throw`): the
@@ -131,17 +135,18 @@ impl Command {
         self.holds |= holds::FEAT;
     }
 
-    /// Whether this command holds an attack: [Attack], [Alt attack], or a
-    /// blaster's [Feat attack].
+    /// Whether this command holds an attack: [Attack], [Alt attack], a
+    /// blaster's [Feat attack], or a bare-handed [Grab].
     pub fn attacks(&self) -> bool {
-        self.buttons & (buttons::ATTACK | buttons::ALT_ATTACK) != 0 || self.holds & holds::FEAT != 0
+        self.buttons & (buttons::ATTACK | buttons::ALT_ATTACK) != 0
+            || self.holds & (holds::FEAT | holds::GRAB) != 0
     }
 
     /// Lets go of every attack: [Attack] and [Alt attack], a blaster's
-    /// [Feat attack], and [Aim], which raises the gun.
+    /// [Feat attack], a bare-handed [Grab], and [Aim], which raises the gun.
     pub fn drop_attacks(&mut self) {
         self.buttons &= !(buttons::ATTACK | buttons::ALT_ATTACK);
-        self.holds &= !(holds::FEAT | holds::AIM);
+        self.holds &= !(holds::FEAT | holds::AIM | holds::GRAB);
     }
 
     /// Turns this command into a walk. It holds the walking button, and its
@@ -223,10 +228,14 @@ pub mod holds {
     pub const AIM: u8 = 1 << 2;
     /// A blaster's feat attack.
     pub const FEAT: u8 = 1 << 3;
+    /// Fire a wrist launcher's dart or rocket.
+    pub const LAUNCHER: u8 = 1 << 4;
+    /// Grab the enemy in front with bare hands.
+    pub const GRAB: u8 = 1 << 5;
     /// A creature fights an enemy whose blade is held in a tracked hand
     /// (the VR fork's): its attacks play slower and chain less
     /// (`ai.blades.calm`). A mind's, never a player's.
-    pub const CALM: u8 = 1 << 4;
+    pub const CALM: u8 = 1 << 6;
 }
 
 /// How many seats there can be: every value of a `Seat`.
@@ -326,6 +335,7 @@ impl TickInput {
                 left_hand: _,
                 blades: _,
                 throw: _,
+                extra,
             } = *command;
             for angle in angles {
                 out.u16(angle as u16);
@@ -341,6 +351,7 @@ impl TickInput {
                 out.i8(step);
             }
             out.u8(holds);
+            out.varint(extra);
         }
         out.u16(self.views.len() as u16);
         for (seat, lag) in &self.views {
@@ -390,6 +401,11 @@ impl TickInput {
                 left_hand: None,
                 blades: [None; 2],
                 throw: None,
+                extra: if input.since(crate::since::snapshot::FEAT_MODDING_PHASE_2B) {
+                    input.varint()?
+                } else {
+                    0
+                },
             };
             commands.insert(Seat(seat), command);
         }

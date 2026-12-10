@@ -51,6 +51,9 @@ pub enum Scene {
     Setup {
         start: bool,
     },
+    /// A story of the UI catalogue on a virtual screen (`kjk gui
+    /// catalogue`).
+    Catalogue(Box<crate::catalogue_view::Start>),
 }
 
 /// Keeps the Chrome trace writer alive until the app is dropped; dropping it
@@ -178,8 +181,14 @@ pub fn run(options: RunOptions) -> AppExit {
         _ => None,
     };
     let menu = matches!(options.scene, Scene::Empty);
-    let setup = match options.scene {
-        Scene::Setup { start } => Some(crate::setup::SetupPlugin { start }),
+    let setup = match &options.scene {
+        Scene::Setup { start } => Some(crate::setup::SetupPlugin { start: *start }),
+        _ => None,
+    };
+    let catalogue = match &options.scene {
+        Scene::Catalogue(start) => Some(crate::catalogue_view::CataloguePlugin {
+            start: (**start).clone(),
+        }),
         _ => None,
     };
     // A viewer whose scene has thunder to play hears it.
@@ -187,7 +196,7 @@ pub fn run(options: RunOptions) -> AppExit {
         if scene.weather.lightning.as_ref().is_some_and(|lightning| !lightning.thunder.is_empty()));
     let mut launch = None;
     let sim = match options.scene {
-        Scene::Empty | Scene::Setup { .. } => None,
+        Scene::Empty | Scene::Setup { .. } | Scene::Catalogue(_) => None,
         Scene::Launch(launching) => {
             launch = Some(launching);
             None
@@ -223,7 +232,34 @@ pub fn run(options: RunOptions) -> AppExit {
     #[cfg(dlss)]
     app.insert_resource(crate::temporal::dlss_project_id());
     configure_vulkan_extra_exts(&mut app);
-    let base_plugins = DefaultPlugins.set(log).set(render);
+    // Bevy caps `async_compute` at 4 threads by default, throttling parallel
+    // shader & Vulkan pipeline compilation on multi-core CPUs while `compute`
+    // threads sit idle (our schedules run single-threaded via `ExecutorsPlugin`).
+    let async_threads = std::thread::available_parallelism()
+        .map_or(4, |cores| cores.get().saturating_sub(2).clamp(2, 12));
+    let task_pools = bevy::app::TaskPoolPlugin {
+        task_pool_options: bevy::app::TaskPoolOptions {
+            async_compute: bevy::app::TaskPoolThreadAssignmentPolicy {
+                min_threads: 2,
+                max_threads: async_threads,
+                percent: 0.75,
+                on_thread_spawn: None,
+                on_thread_destroy: None,
+            },
+            ..default()
+        },
+    };
+    let base_plugins = DefaultPlugins
+        .set(log)
+        .set(render)
+        .set(task_pools)
+        // `kjk` renders forward-only; skipping Bevy's deferred lighting plugin
+        // avoids loading and compiling unused deferred shaders/pipelines on
+        // cold startup (especially impactful on low-power integrated GPUs).
+        .set(bevy::pbr::PbrPlugin {
+            add_default_deferred_lighting_plugin: false,
+            ..default()
+        });
     #[cfg(dlss)]
     let base_plugins = base_plugins.disable::<bevy::anti_alias::AntiAliasPlugin>();
     if options.headless {
@@ -276,6 +312,9 @@ pub fn run(options: RunOptions) -> AppExit {
             app.add_plugins((crate::vr_view::VrViewPlugin, crate::coop::CoopPlugin));
         }
     }
+    // Load the persistent wgpu pipeline cache before FSR and scene plugins so
+    // both Bevy's `PipelineCache` and FSR's worker share it.
+    app.add_plugins(crate::pipeline_disk_cache::PipelineDiskCachePlugin);
     #[cfg(dlss)]
     app.add_plugins((
         bevy::anti_alias::fxaa::FxaaPlugin,
@@ -284,6 +323,10 @@ pub fn run(options: RunOptions) -> AppExit {
         bevy::anti_alias::contrast_adaptive_sharpening::CasPlugin,
         crate::dlss_pass::KjkDlssPlugin,
     ));
+    #[cfg(feature = "fsr")]
+    app.add_plugins(crate::fsr_pass::FsrPlugin);
+    app.add_plugins(crate::frame_gen::FrameGenPlugin);
+    app.add_plugins(crate::pass_times::PassTimesPlugin);
     laps.lap("engine (window, render device)");
     // After Bevy's render plugin, which makes the render device that loads
     // ReShade's Vulkan layer.
@@ -303,6 +346,9 @@ pub fn run(options: RunOptions) -> AppExit {
     }
     if let Some(setup) = setup {
         app.add_plugins(setup);
+    }
+    if let Some(catalogue) = catalogue {
+        app.add_plugins((crate::sound::SoundPlugin, catalogue));
     }
     if let Some(setup) = sim {
         app.add_plugins((
@@ -337,7 +383,7 @@ pub fn run(options: RunOptions) -> AppExit {
             ),
             crate::body_marks::BodyMarksPlugin,
             crate::shot_fx::ShotFxPlugin,
-            crate::power_fx::PowerFxPlugin,
+            (crate::power_fx::PowerFxPlugin, crate::blasts::BlastsPlugin),
             crate::force_view::ForceViewPlugin,
             crate::lifecycle_view::LifecycleViewPlugin,
             crate::fade_view::FadeViewPlugin,
@@ -462,7 +508,11 @@ pub fn run(options: RunOptions) -> AppExit {
     }
     laps.lap("game plugins");
     crate::launch_times::mark("app built");
+    if player.0 {
+        crate::crash::start_watchdog(folder.clone());
+    }
     let exit = app.run();
+    crate::crash::stop_watchdog();
     crate::crash::mark(&folder, crate::crash::ENDED);
     if !options.headless && exit.is_success() {
         crate::display::ended_well();

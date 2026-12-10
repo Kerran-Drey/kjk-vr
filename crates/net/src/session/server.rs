@@ -183,6 +183,17 @@ pub struct ServerConfig {
     pub quorum_percent: u8,
 }
 
+/// Per-mod `mod_components` byte threshold above which the server emits a
+/// rate-limited `ServerEvent::ModComponentBudget` warning (Phase 2B.4).
+pub const MOD_COMPONENT_FRAME_WARN_BYTES: usize = 1024;
+
+fn is_power_of_ten(mut count: u64) -> bool {
+    while count >= 10 && count.is_multiple_of(10) {
+        count /= 10;
+    }
+    count == 1
+}
+
 /// What happened, for the host's log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerEvent {
@@ -230,6 +241,15 @@ pub enum ServerEvent {
     /// (`Server::begin` gave the host another seat, and nobody keeps the
     /// first one any more).
     Moved { peer: Peer, from: Seat, to: Seat },
+    /// One mod's `all_peers` component sections exceeded
+    /// `MOD_COMPONENT_FRAME_WARN_BYTES` on a snapshot frame (rate-limited at
+    /// powers of ten: 1, 10, 100, ...).
+    ModComponentBudget {
+        mod_id: String,
+        bytes: usize,
+        limit: usize,
+        count: u64,
+    },
 }
 
 /// The co-op lobby before the world exists: players gather, and no one is
@@ -260,6 +280,9 @@ struct SeatState {
     missing: u32,
     /// Presses of late commands, for the next command applied.
     carry: u16,
+    /// Extra input presses (`Command::extra`) of late commands, for the next
+    /// command applied (Phase 2B.2).
+    carry_extra: u64,
 }
 
 /// A command waiting for its tick, with its view lag and when it came.
@@ -291,6 +314,7 @@ impl SeatState {
             idle: None,
             missing: 0,
             carry: 0,
+            carry_extra: 0,
         }
     }
 
@@ -301,6 +325,7 @@ impl SeatState {
         self.last = None;
         self.missing = 0;
         self.carry = 0;
+        self.carry_extra = 0;
     }
 
     /// Forgets every command, the idle one too, for `occupant` (a new one,
@@ -620,6 +645,10 @@ pub struct Server {
     /// The VR fork's: the host's 1:1 combat tuning, sent to every player
     /// as it changes and to each as it is welcomed (`share_tuning`).
     tuning: Option<Vec<u8>>,
+    /// Last tick checked for per-mod component frame byte warnings.
+    last_comp_warn_tick: u64,
+    /// Per-mod count of ticks exceeding `MOD_COMPONENT_FRAME_WARN_BYTES`.
+    comp_warn_counts: std::collections::BTreeMap<String, u64>,
 }
 
 impl Server {
@@ -657,6 +686,8 @@ impl Server {
             next_copy: 0,
             lobby: None,
             host_seat: 0,
+            last_comp_warn_tick: 0,
+            comp_warn_counts: std::collections::BTreeMap::new(),
         }
     }
 
@@ -1453,6 +1484,8 @@ impl Server {
                     applied.missed = false;
                     let had = applied.command.map_or(0, |command| command.buttons);
                     seat.carry |= command.buttons & !had;
+                    let had_extra = applied.command.map_or(0, |command| command.extra);
+                    seat.carry_extra |= command.extra & !had_extra;
                     connection.stats.late += 1;
                     connection.report.late += 1;
                     connection.report.miss = connection.report.miss.max(Some(tick));
@@ -1534,6 +1567,7 @@ impl Server {
             };
             let command = command.map(|(mut command, lag)| {
                 command.buttons |= std::mem::take(&mut seat.carry);
+                command.extra |= std::mem::take(&mut seat.carry_extra);
                 (command, lag)
             });
             seat.applied[slot] = Some(Applied {
@@ -2321,6 +2355,34 @@ impl Server {
             slot.conn.due = false;
             return false;
         }
+        if sync_encode && newest.tick != self.last_comp_warn_tick {
+            self.last_comp_warn_tick = newest.tick;
+            let base_blob = &base.stepped.parts().mod_components;
+            let mod_blob = &newest.parts().mod_components;
+            if (mod_blob.len() > MOD_COMPONENT_FRAME_WARN_BYTES
+                || base_blob.len() > MOD_COMPONENT_FRAME_WARN_BYTES)
+                && !Arc::ptr_eq(base_blob, mod_blob)
+                && base_blob != mod_blob
+            {
+                for (mod_id, bytes) in
+                    sim::components::mod_changed_section_bytes(base_blob, mod_blob)
+                {
+                    if bytes > MOD_COMPONENT_FRAME_WARN_BYTES {
+                        let count = self.comp_warn_counts.entry(mod_id.clone()).or_insert(0);
+                        *count += 1;
+                        let c = *count;
+                        if is_power_of_ten(c) {
+                            self.events.push_back(ServerEvent::ModComponentBudget {
+                                mod_id,
+                                bytes,
+                                limit: MOD_COMPONENT_FRAME_WARN_BYTES,
+                                count: c,
+                            });
+                        }
+                    }
+                }
+            }
+        }
         if single_seat {
             if !sync_encode {
                 return false;
@@ -3074,6 +3136,8 @@ fn filter_parts_for_seat(
         entities,
         tail: now_parts.tail.clone(),
         tail_cold: now_parts.tail_cold.clone(),
+        mod_components: now_parts.mod_components.clone(),
+        authority_components: sim::components::empty_sections_bytes(),
         stash: now_parts.stash.clone(),
     };
     (parts, selected_ids, skipped_ids)

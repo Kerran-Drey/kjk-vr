@@ -23,7 +23,8 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::camera::{Camera3dDepthLoadOp, MainPassResolutionOverride};
@@ -33,6 +34,7 @@ use bevy::ecs::message::Messages;
 use bevy::input::mouse::{
     AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButtonInput, MouseMotion, MouseWheel,
 };
+use bevy::pbr::ScreenSpaceTransmission;
 use bevy::prelude::*;
 use bevy::render::camera::TemporalJitter;
 use bevy::render::render_resource::binding_types::{texture_depth_2d, uniform_buffer};
@@ -45,7 +47,7 @@ use bevy::render::render_resource::{
     TextureFormat, TextureUsages, TextureViewId,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, RetainedViewEntity, ViewDepthTexture, ViewTarget};
+use bevy::render::view::{ExtractedView, RetainedViewEntity, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{RenderApp, RenderStartup};
 use bevy::window::CursorMoved;
 
@@ -55,7 +57,7 @@ use crate::temporal::{Antialias, Temporal};
 const DEPTH_SHADER: Handle<Shader> = uuid_handle!("6e2b4d91-3a57-4c80-b1f2-8a4d7c9e2b51");
 const DEPTH_DEBUG_SHADER: Handle<Shader> = uuid_handle!("2c8f5e14-7b39-4d62-a0e8-9f1b4c6d3e72");
 
-fn depth_debug_enabled() -> bool {
+pub(crate) fn depth_debug_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         std::env::var("KJK_RESHADE_DEPTH_DEBUG")
@@ -120,19 +122,77 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 /// Set once, before the first frame (`ReshadePlugin::finish`).
 static KEEPS_DEPTH: AtomicBool = AtomicBool::new(false);
 
+/// How many times ReShade has drawn its effects over a frame. ReShade's
+/// callbacks write these on the thread that presents the frame, and the bug
+/// report reads them (`effects_seen`).
+static EFFECT_PASSES: AtomicU64 = AtomicU64::new(0);
+/// The techniques drawn so far in the effects ReShade is drawing now.
+static TECHNIQUES_NOW: AtomicU32 = AtomicU32::new(0);
+/// The techniques drawn the last time ReShade finished drawing its effects.
+static LAST_TECHNIQUES: AtomicU32 = AtomicU32::new(0);
+/// When ReShade last began drawing its effects, in milliseconds after
+/// `CLOCK` started, plus 1. Zero means never.
+static LAST_PASS_MS: AtomicU64 = AtomicU64::new(0);
+static CLOCK: OnceLock<Instant> = OnceLock::new();
+
+/// What ReShade's effects have done since kjk registered with ReShade.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EffectsSeen {
+    /// How many times ReShade drew its effects over a frame.
+    pub passes: u64,
+    /// The techniques ReShade drew the last time it drew its effects.
+    pub last_techniques: u32,
+    /// How long ago ReShade last began drawing its effects.
+    pub since_last: Option<Duration>,
+}
+
+/// What ReShade's effects have done, as its add-on events told kjk.
+pub fn effects_seen() -> EffectsSeen {
+    let clock = CLOCK.get_or_init(Instant::now);
+    let last = LAST_PASS_MS.load(Ordering::Relaxed);
+    EffectsSeen {
+        passes: EFFECT_PASSES.load(Ordering::Relaxed),
+        last_techniques: LAST_TECHNIQUES.load(Ordering::Relaxed),
+        since_last: last
+            .checked_sub(1)
+            .map(|ms| clock.elapsed().saturating_sub(Duration::from_millis(ms))),
+    }
+}
+
+/// ReShade begins drawing its effects over a frame.
+#[cfg_attr(not(any(windows, feature = "probes")), allow(dead_code))]
+pub(crate) fn effects_began() {
+    let ms = CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64;
+    LAST_PASS_MS.store(ms + 1, Ordering::Relaxed);
+    EFFECT_PASSES.fetch_add(1, Ordering::Relaxed);
+    TECHNIQUES_NOW.store(0, Ordering::Relaxed);
+}
+
+/// ReShade drew one technique of its effects.
+#[cfg_attr(not(any(windows, feature = "probes")), allow(dead_code))]
+pub(crate) fn technique_drawn() {
+    TECHNIQUES_NOW.fetch_add(1, Ordering::Relaxed);
+}
+
+/// ReShade finished drawing its effects over a frame.
+#[cfg_attr(not(any(windows, feature = "probes")), allow(dead_code))]
+pub(crate) fn effects_finished() {
+    LAST_TECHNIQUES.store(TECHNIQUES_NOW.load(Ordering::Relaxed), Ordering::Relaxed);
+}
+
 impl Plugin for ReshadePlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(
             app,
             DEPTH_SHADER,
-            "reshade_depth.wgsl",
-            crate::shader_checks::wgsl
+            "reshade_depth.wesl",
+            crate::shader_checks::wesl
         );
         load_internal_asset!(
             app,
             DEPTH_DEBUG_SHADER,
-            "reshade_depth_debug.wgsl",
-            crate::shader_checks::wgsl
+            "reshade_depth_debug.wesl",
+            crate::shader_checks::wesl
         );
         app.init_resource::<Reshade>()
             .init_resource::<Overlay>()
@@ -228,15 +288,20 @@ pub(crate) fn keeps_depth_choice(env: Option<&str>, loaded: bool) -> bool {
 /// world's depth stays in it until the frame is presented. The overlays draw
 /// only blended quads, which neither test nor write depth
 /// (`OdysseyMaterial::on_top`), so they look the same either way.
-pub(crate) fn overlay_camera() -> Camera3d {
-    if KEEPS_DEPTH.load(Ordering::Relaxed) {
+///
+/// The overlays draw `OdysseyMaterial`, whose shader reads the transmission
+/// texture. Bevy binds that texture only for a camera with
+/// `ScreenSpaceTransmission`, which Bevy no longer adds to every `Camera3d`.
+pub(crate) fn overlay_camera() -> (Camera3d, ScreenSpaceTransmission) {
+    let camera = if KEEPS_DEPTH.load(Ordering::Relaxed) {
         Camera3d {
             depth_load_op: Camera3dDepthLoadOp::Load,
             ..default()
         }
     } else {
         Camera3d::default()
-    }
+    };
+    (camera, ScreenSpaceTransmission::default())
 }
 
 /// Maps `VisualSettings::overlay_key` to its Bevy `KeyCode`.
@@ -403,7 +468,7 @@ fn refresh_external_facts(
 /// or `None` when they can.
 ///
 /// Upscaled TAA / DLSS modes rescale `ViewPrepassTextures::depth` into the
-/// full-window `ViewDepthTexture` (`rescale_depth`), so only MSAA > 1 remains
+/// full-window `ViewDepthStencilTexture` (`rescale_depth`), so only MSAA > 1 remains
 /// incompatible with ReShade's depth buffer.
 pub(crate) fn depth_limit(used: Antialias) -> Option<&'static str> {
     match used {
@@ -416,7 +481,7 @@ pub(crate) fn depth_limit(used: Antialias) -> Option<&'static str> {
 }
 
 /// Whether `rescale_depth` should expand the sub-viewport prepass depth into
-/// the full-window `ViewDepthTexture` for ReShade this frame.
+/// the full-window `ViewDepthStencilTexture` for ReShade this frame.
 pub(crate) fn should_rescale_depth(
     keeps_depth: bool,
     drawn: UVec2,
@@ -538,7 +603,7 @@ struct ViewDepthRescaleCache {
 
 type RescaleDepthView = (
     &'static ExtractedView,
-    &'static ViewDepthTexture,
+    &'static ViewDepthStencilTexture,
     &'static Msaa,
     Option<&'static ViewPrepassTextures>,
     Option<&'static MainPassResolutionOverride>,
@@ -546,7 +611,7 @@ type RescaleDepthView = (
 );
 
 /// Expands the sub-viewport prepass depth (`0..drawn`) into the full-window
-/// `ViewDepthTexture` (`0..full`) after upscaling completes, so ReShade's
+/// `ViewDepthStencilTexture` (`0..full`) after upscaling completes, so ReShade's
 /// depth effects line up with the fullscreen upscaled image.
 #[allow(clippy::too_many_arguments)]
 fn rescale_depth(
@@ -559,7 +624,7 @@ fn rescale_depth(
     mut ctx: RenderContext,
 ) {
     let (extracted, view_depth, msaa, prepass, resolution, jitter) = view.into_inner();
-    let tex_size = view_depth.texture.size();
+    let tex_size = view_depth.texture().size();
     let full = UVec2::new(tex_size.width, tex_size.height);
     let drawn = resolution.map_or(full, |r| r.0);
     let prepass_depth = prepass.and_then(|p| p.depth.as_ref());
@@ -575,10 +640,10 @@ fn rescale_depth(
     let (Some(pipelines), Some(prepass_depth)) = (pipelines.as_deref_mut(), prepass_depth) else {
         return;
     };
-    if prepass_depth.texture.texture.id() == view_depth.texture.id() {
+    if prepass_depth.texture.texture.id() == view_depth.texture().id() {
         return;
     }
-    let pipeline_id = pipelines.depth_pipeline(&cache, view_depth.texture.format());
+    let pipeline_id = pipelines.depth_pipeline(&cache, view_depth.texture().format());
     let Some(pipeline) = cache.get_render_pipeline(pipeline_id) else {
         return;
     };
@@ -639,7 +704,10 @@ fn rescale_depth(
         label: Some("reshade_depth_rescale"),
         color_attachments: &[],
         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: view_depth.view(),
+            view: view_depth
+                .attachment
+                .depth_stencil_views()
+                .attachment_view(),
             depth_ops: Some(Operations {
                 load: LoadOp::Load,
                 store: StoreOp::Store,
@@ -655,9 +723,9 @@ fn rescale_depth(
     pass.draw(0..3, 0..1);
 }
 
-/// Renders `ViewDepthTexture` onto `ViewTarget` when `KJK_RESHADE_DEPTH_DEBUG=1`.
+/// Renders `ViewDepthStencilTexture` onto `ViewTarget` when `KJK_RESHADE_DEPTH_DEBUG=1`.
 fn debug_view_depth(
-    view: ViewQuery<(&ViewDepthTexture, &ViewTarget, &Msaa)>,
+    view: ViewQuery<(&ViewDepthStencilTexture, &ViewTarget, &Msaa)>,
     mut pipelines: Option<ResMut<DepthRescalePipelines>>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
@@ -669,7 +737,7 @@ fn debug_view_depth(
     let (view_depth, target, msaa) = view.into_inner();
     if *msaa != Msaa::Off
         || !view_depth
-            .texture
+            .texture()
             .usage()
             .contains(TextureUsages::TEXTURE_BINDING)
     {
@@ -686,7 +754,7 @@ fn debug_view_depth(
     let bind_group = device.create_bind_group(
         "reshade_depth_debug",
         &layout,
-        &BindGroupEntries::single(view_depth.view()),
+        &BindGroupEntries::single(crate::prepasses::depth_view(view_depth)),
     );
     let post = target.post_process_write();
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -767,6 +835,12 @@ mod platform {
     /// `addon_event::reshade_open_overlay`, the same number from ReShade
     /// 6.0.0 to 6.8.0.
     const OPEN_OVERLAY: u32 = 86;
+    /// `addon_event::reshade_begin_effects`, `reshade_finish_effects` and
+    /// `reshade_render_technique`, the same numbers from ReShade 6.0.0 to
+    /// 6.8.0. Their callbacks return nothing.
+    const BEGIN_EFFECTS: u32 = 76;
+    const FINISH_EFFECTS: u32 = 77;
+    const RENDER_TECHNIQUE: u32 = 83;
 
     /// `bool ReShadeRegisterAddon(void *module, uint32_t api_version)`.
     type RegisterAddon = unsafe extern "C" fn(HMODULE, u32) -> bool;
@@ -788,6 +862,53 @@ mod platform {
     extern "C" fn on_open_overlay(_runtime: *mut c_void, open: bool, _source: i32) -> bool {
         super::OPEN.store(open, Ordering::Relaxed);
         false
+    }
+
+    /// The callback of `reshade_begin_effects`, and of
+    /// `reshade_finish_effects`, which has the same signature:
+    /// `void (api::effect_runtime *runtime, api::command_list *cmd_list,
+    /// api::resource_view rtv, api::resource_view rtv_srgb)`. A resource
+    /// view is a 64-bit handle.
+    extern "C" fn on_begin_effects(
+        _runtime: *mut c_void,
+        _list: *mut c_void,
+        _rtv: u64,
+        _srgb: u64,
+    ) {
+        super::effects_began();
+    }
+
+    extern "C" fn on_finish_effects(
+        _runtime: *mut c_void,
+        _list: *mut c_void,
+        _rtv: u64,
+        _srgb: u64,
+    ) {
+        super::effects_finished();
+    }
+
+    /// The callback of `reshade_render_technique`:
+    /// `void (api::effect_runtime *runtime, api::effect_technique technique,
+    /// api::command_list *cmd_list, api::resource_view rtv,
+    /// api::resource_view rtv_srgb)`. A technique is a 64-bit handle.
+    extern "C" fn on_render_technique(
+        _runtime: *mut c_void,
+        _technique: u64,
+        _list: *mut c_void,
+        _rtv: u64,
+        _srgb: u64,
+    ) {
+        super::technique_drawn();
+    }
+
+    /// The events kjk listens to, each with its callback.
+    fn events() -> [(u32, *mut c_void); 4] {
+        [
+            (OPEN_OVERLAY, on_open_overlay as *mut c_void),
+            (BEGIN_EFFECTS, on_begin_effects as *mut c_void),
+            (FINISH_EFFECTS, on_finish_effects as *mut c_void),
+            (RENDER_TECHNIQUE, on_render_technique as *mut c_void),
+        ]
     }
 
     /// Detects loaded OptiScaler / DLSS NR / DLSS FG modules in the current process.
@@ -920,9 +1041,11 @@ mod platform {
             return false;
         }
         OWN.store(own as usize, Ordering::Relaxed);
-        // SAFETY: the callback has the event's signature, and lives as long
-        // as the process.
-        unsafe { register_event(OPEN_OVERLAY, on_open_overlay as *mut c_void) };
+        for (event, callback) in events() {
+            // SAFETY: each callback has its event's signature, and lives as
+            // long as the process.
+            unsafe { register_event(event, callback) };
+        }
         bevy::log::info!("kjk is registered with ReShade as an add-on");
         true
     }
@@ -940,11 +1063,13 @@ mod platform {
                 reshade_fn::<UnregisterAddon>(c"ReShadeUnregisterAddon"),
             )
         };
-        // SAFETY: ReShade's functions, called with the callback and the
+        // SAFETY: ReShade's functions, called with the callbacks and the
         // module registered before.
         unsafe {
             if let Some(unregister_event) = unregister_event {
-                unregister_event(OPEN_OVERLAY, on_open_overlay as *mut c_void);
+                for (event, callback) in events() {
+                    unregister_event(event, callback);
+                }
             }
             if let Some(unregister_addon) = unregister_addon {
                 unregister_addon(own);

@@ -193,7 +193,7 @@ pub enum GameAction {
 /// the game (`sim::combat::bar::Content`). An item kind and a feat attack
 /// line are named by their place in the game's own lists of them
 /// (`Shelf::ALL`, `FeatLine::ALL`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BarContent {
     /// A Force power, by its `spells.2da` row.
     Power(u16),
@@ -231,7 +231,7 @@ pub enum Fitting {
 /// The workbench a script opened (`sim::action::Workbench`): its item
 /// creation table, the lab station's or not, and the party member whose
 /// skills it uses.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BenchDesc {
     pub list: String,
     pub lab: bool,
@@ -350,6 +350,9 @@ pub enum Intent {
     Swap(&'static str),
     /// Close every screen.
     CloseAll,
+    /// What the player chose in this visit to the menus, kept until the
+    /// last screen closes (`screen::Visit`).
+    Remember(crate::screen::Remembered),
     Session(SessionIntent),
     /// Something a player did in the co-op lobby (`screens::lobby`).
     Lobby(LobbyIntent),
@@ -359,6 +362,10 @@ pub enum Intent {
     Game(GameAction),
     /// A setting changed: its key and value.
     Setting(String, String),
+    /// The player's answer to "Keep these settings?" after a graphics
+    /// change slowed the game down (`screens::keep_settings::KeepSettings`):
+    /// true keeps the change, false puts the settings back.
+    KeepGraphics(bool),
     /// Show the party's nth member on the in-game pages (`ViewModel::party`).
     View(usize),
     /// A conversation's answer: the nth reply offered (from 0), or none to
@@ -385,6 +392,8 @@ pub enum Intent {
     /// The party fallen (I30 P13): the host loads its latest save, for
     /// every seat.
     ReloadLatest,
+    /// The catalogue's list picked a story: its screen module and its name.
+    OpenStory(String, String),
     /// Leave the program.
     Quit,
 }

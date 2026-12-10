@@ -23,6 +23,8 @@ use crate::vm::{BreakButton, ViewModel};
 
 /// The button that quits to the desktop, made from `BTN_QUIT` (`shape`).
 const DESKTOP: &str = "BTN_QUITDESKTOP";
+/// The button to the Interface page, made from `BTN_SOUND` (`shape`).
+const INTERFACE: &str = crate::screens::options::INTERFACE_BUTTON;
 /// The VR fork's button to its options pages, under Sound (`shape`), only
 /// in a VR build (`ViewModel::vr`).
 const VR: &str = "BTN_VR";
@@ -53,6 +55,7 @@ impl Page for OptionsInGame {
             "BTN_LOADGAME" => enabled(vm.load_in_play),
             "BTN_QUIT" => text(strings::QUIT_TO_MENU),
             DESKTOP => text(strings::QUIT_TO_DESKTOP),
+            INTERFACE => text(strings::INTERFACE),
             VR if !vm.vr => ControlState {
                 hidden: true,
                 ..ControlState::default()
@@ -80,6 +83,7 @@ impl Page for OptionsInGame {
             "BTN_FEEDBACK" => out.push(Intent::Open("options_feedback")),
             "BTN_GRAPHICS" => out.push(Intent::Open("options_graphics")),
             "BTN_SOUND" => out.push(Intent::Open("options_sound")),
+            INTERFACE => out.push(Intent::Open("options_interface")),
             VR if vm.vr => out.push(Intent::Open("options_vr")),
             _ => {}
         }
@@ -90,11 +94,28 @@ impl Page for OptionsInGame {
     }
 
     /// `BTN_QUIT`'s copy one button's pitch below it (`copy_below`), and
-    /// the VR fork's button put in under Sound, the quits moved down a row
-    /// (`insert_below`; hidden outside a VR build).
+    /// the Interface page's button under Sound, as on the main options
+    /// page. The two quit buttons move down a pitch to make room for it.
+    /// The VR fork's button goes in under Interface, the quits moved down
+    /// a row again (`insert_below`; hidden outside a VR build).
     fn shape(&self, gui: &mut Gui) {
         crate::screens::copy_below(gui, "BTN_QUIT", DESKTOP);
-        crate::screens::insert_below(gui, "BTN_SOUND", VR);
+        let (Some(sound), Some(graphics)) = (gui.find("BTN_SOUND"), gui.find("BTN_GRAPHICS"))
+        else {
+            return;
+        };
+        let (left, below, pitch) = (
+            sound.extent.left,
+            sound.extent.top,
+            sound.extent.top - graphics.extent.top,
+        );
+        for control in &mut gui.controls {
+            if control.extent.left == left && control.extent.top > below {
+                control.extent.top += pitch;
+            }
+        }
+        crate::screens::copy_below(gui, "BTN_SOUND", INTERFACE);
+        crate::screens::insert_below(gui, INTERFACE, VR);
     }
 }
 

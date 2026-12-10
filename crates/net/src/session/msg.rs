@@ -198,6 +198,7 @@ pub struct Welcome {
 
 /// The level a client builds to join: a stage by its id, or the current
 /// module install's announcement.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LevelRequest {
     /// A level without a module (`arena`, `course`), by name and digest.
@@ -587,16 +588,16 @@ const BUTTONS: u16 = 1 << 6;
 const SELECT: u16 = 1 << 7;
 const AIM: u16 = 1 << 8;
 const HOLDS: u16 = 1 << 9;
+const EXTRA: u16 = 1 << 10;
 /// The tracked aiming hands (`Command::hand`, `Command::left_hand`, the
 /// VR fork's).
-const HAND: u16 = 1 << 10;
-const LEFT_HAND: u16 = 1 << 11;
+const HAND: u16 = 1 << 11;
+const LEFT_HAND: u16 = 1 << 12;
 /// The tracked blades (`Command::blades`), each its own bit.
-const BLADE: u16 = 1 << 12;
-const SECOND_BLADE: u16 = 1 << 13;
+const BLADE: u16 = 1 << 13;
+const SECOND_BLADE: u16 = 1 << 14;
 /// A gesture throw (`Command::throw`).
-const THROW: u16 = 1 << 14;
-const ALL: u16 = (THROW << 1) - 1;
+const THROW: u16 = 1 << 15;
 
 /// Appends `command` coded against `before`: a varint mask of the fields
 /// that changed (one byte while only the first seven do), then each.
@@ -614,6 +615,7 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
         reply,
         aim,
         holds,
+        extra,
         hand,
         left_hand,
         blades,
@@ -655,6 +657,10 @@ pub fn put_command(out: &mut Vec<u8>, before: &Command, command: &Command) {
     if holds != before.holds {
         mask |= HOLDS;
         body.push(holds);
+    }
+    if extra != before.extra {
+        mask |= EXTRA;
+        put_varint(&mut body, extra);
     }
     for (hand, before, bit) in [
         (hand, before.hand, HAND),
@@ -721,9 +727,9 @@ fn selected(command: &Command) -> (u8, u16, u8) {
 /// Reads a command coded against `before`. A field the mask names must
 /// differ from `before`'s (one command has one encoding).
 pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command, WireError> {
+    // Every one of the sixteen bits names a field (`THROW` is the last).
     let mask = u16::try_from(input.varint("command mask")?)
         .ok()
-        .filter(|mask| mask & !ALL == 0)
         .ok_or(WireError::Invalid {
             what: "command mask",
         })?;
@@ -780,6 +786,13 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
             return Err(WireError::Invalid { what: "holds" });
         }
     }
+    let mut extra = before.extra;
+    if mask & EXTRA != 0 {
+        extra = input.varint("extra")?;
+        if extra == before.extra {
+            return Err(WireError::Invalid { what: "extra" });
+        }
+    }
     let mut hand = before.hand;
     if mask & HAND != 0 {
         hand = read_hand(input, before.hand)?;
@@ -812,6 +825,7 @@ pub fn read_command(input: &mut Reader<'_>, before: &Command) -> Result<Command,
         reply,
         aim,
         holds,
+        extra,
         hand,
         left_hand,
         blades,

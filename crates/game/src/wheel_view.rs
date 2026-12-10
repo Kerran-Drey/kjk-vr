@@ -843,6 +843,7 @@ fn let_go(
     }
     bar_use.force = bar_use.force.or(used.force);
     bar_use.buttons |= used.buttons;
+    bar_use.holds |= used.holds;
     bar_use.still |= used.still;
     if due.done() {
         wheel.queue.pop_front();

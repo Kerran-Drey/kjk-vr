@@ -250,6 +250,7 @@ impl Script {
                     left_hand: None,
                     blades: [None; 2],
                     throw: None,
+                    extra: 0,
                 };
             }
             from = to;

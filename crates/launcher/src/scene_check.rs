@@ -75,6 +75,7 @@ use fmt_odyssey::ResType;
 use kjk_game::play_view::{LineShots, ShotKind};
 use kjk_game::viewer::{self, ResolverSource};
 use serde_json::{Value, json};
+use sim::combat::gesture::lying;
 use sim::combat::idle::Acting;
 use sim::module::ObjectData;
 use sim::script::Library;
@@ -127,8 +128,6 @@ const INSIDE_M: f32 = 0.3;
 const LOOKED_AT_M: [f32; 2] = [1.6, 1.0];
 /// The screen's width to its height.
 const ASPECT: f32 = 16.0 / 9.0;
-/// `ANIMATION_LOOPING_*` poses a body lies in: dead, dead3, sleep, prone.
-const LYING: [u16; 4] = [26, 30, 22, 23];
 /// How far (m) from a line's speaker bodies' weapons are checked.
 const WEAPONS_NEAR_M: f32 = 15.0;
 /// How long past a scene its bodies are watched (ms): a body stopped by its
@@ -1221,7 +1220,7 @@ impl Checker<'_> {
                 self.judged_end("a living body is off the floor", &last, who.clone());
             }
             if fighter.alive()
-                && let Some(acting) = fighter.acting.filter(|a| a.ms == u32::MAX && !LYING.contains(&a.animation))
+                && let Some(acting) = fighter.acting.filter(|a| a.ms == u32::MAX && !lying(a.animation))
             {
                 let name = self.assets.animation_name(acting.animation);
                 self.note(21, format!("a looping clip goes on past the scene: {name}"), &last, who.clone());
@@ -1386,7 +1385,7 @@ impl Checker<'_> {
             self.fail(6, "the dead rose", &at, self.name(id));
         }
         match fighter.acting.filter(|a| a.playing(now)) {
-            Some(acting) if LYING.contains(&acting.animation) && acting.ms == u32::MAX => {
+            Some(acting) if lying(acting.animation) && acting.ms == u32::MAX => {
                 self.watch.lying.insert(id, (acting.animation, soles(entity)));
             }
             Some(_) => {}
@@ -1812,8 +1811,65 @@ impl Checker<'_> {
         }
     }
 
+    /// Where `talk`'s staged participants stand (`play_view::staged_places`),
+    /// resolving empty `StuntModel` entries from the participant's own model.
+    fn staged_places(
+        &mut self,
+        level: &sim::Level,
+        snapshot: &Snapshot,
+        talk: &Conversation,
+        now: u64,
+    ) -> BTreeMap<SimId, Vec3> {
+        let assets = &mut self.assets;
+        let mut models_cache = BTreeMap::new();
+        let mut tables = Tables::default();
+        std::mem::swap(&mut models_cache, &mut assets.models);
+        std::mem::swap(&mut tables, &mut assets.tables);
+        let mut own = |id: SimId| -> Option<Arc<asset_odyssey::model::ModelIr>> {
+            let objects = sim::Instances::in_snapshot(level, snapshot);
+            let entity = snapshot.get(id)?;
+            let look = {
+                let source = ResolverSource(&assets.resolver);
+                let given = entity.fighter.as_ref().and_then(|f| f.look.appearance);
+                let appearance = match entity.kind {
+                    sim::Kind::Avatar(seat) => {
+                        Some(snapshot.personas.iter().find(|p| p.seat == seat)?.appearance)
+                    }
+                    _ => given,
+                };
+                match appearance {
+                    Some(row) => {
+                        creature::resolve_appearance(&source, u32::from(row), None, &mut tables)
+                            .ok()
+                    }
+                    None => creature::resolve_with(
+                        &source,
+                        &objects.of_entity(entity)?.template,
+                        &mut tables,
+                    )
+                    .ok(),
+                }
+            }?;
+            viewer::cached(&mut models_cache, &assets.resolver, &look.body)
+                .ok()?
+                .map(Arc::new)
+        };
+        let places = kjk_game::play_view::staged_places(
+            level,
+            snapshot,
+            talk,
+            &assets.camera_models,
+            &mut own,
+            now as f64,
+        );
+        std::mem::swap(&mut models_cache, &mut assets.models);
+        std::mem::swap(&mut tables, &mut assets.tables);
+        places.into_iter().collect()
+    }
+
     /// The view from `talk`'s shot at `now`, as the view takes it.
     fn camera(&mut self, snapshot: &Snapshot, world: &sim::SimWorld, talk: &Conversation, now: u64) -> Option<(Frustum, Vec3)> {
+        let staged = self.staged_places(world.level(), snapshot, talk, now);
         let level = world.level();
         let states = level.states_in(snapshot);
         let walls = |from: Vec3, to: Vec3| {
@@ -1823,10 +1879,6 @@ impl Checker<'_> {
                     < 1.0
             })
         };
-        let staged: BTreeMap<SimId, Vec3> =
-            kjk_game::play_view::staged_places(level, snapshot, talk, &self.assets.camera_models, now as f64)
-                .into_iter()
-                .collect();
         let head = |id: SimId| {
             snapshot.get(id).map(|e| {
                 staged.get(&e.id).copied().unwrap_or_else(|| soles(e)) + Vec3::Z * kjk_game::cast::HEAD_M
@@ -1853,6 +1905,10 @@ impl Checker<'_> {
         if now < talk.shown_ms + due && (taken > 0 || talk.until_ms > talk.shown_ms + due) {
             return;
         }
+        // A staged line's participants stand where the view draws them, on
+        // their stunts' marks (`play_view::staged_places`), not where the
+        // sim has them.
+        let staged = self.staged_places(world.level(), snapshot, talk, now);
         let level = world.level();
         let states = level.states_in(snapshot);
         let walls = |from: Vec3, to: Vec3| {
@@ -1862,13 +1918,6 @@ impl Checker<'_> {
                     < 1.0
             })
         };
-        // A staged line's participants stand where the view draws them, on
-        // their stunts' marks (`play_view::staged_places`), not where the
-        // sim has them.
-        let staged: BTreeMap<SimId, Vec3> =
-            kjk_game::play_view::staged_places(level, snapshot, talk, &self.assets.camera_models, now as f64)
-                .into_iter()
-                .collect();
         let soles = |e: &EntityState| staged.get(&e.id).copied().unwrap_or_else(|| soles(e));
         let head = |id: SimId| {
             snapshot

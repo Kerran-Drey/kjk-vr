@@ -309,6 +309,7 @@ pub fn install(world: &mut World, installer: Option<Arc<Installer>>) {
 /// modulation (xyz) and saturation (w), the noise's strength (x) and the
 /// frame's seed (y).
 #[derive(Component, ExtractComponent, Clone, Copy, PartialEq)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct VideoGrade {
     tint: Vec4,
     noise: Vec4,
@@ -318,7 +319,7 @@ pub struct VideoEffectPlugin;
 
 impl Plugin for VideoEffectPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "video_effect.wgsl", crate::shader_checks::wgsl);
+        load_internal_asset!(app, SHADER, "video_effect.wesl", crate::shader_checks::wesl);
         app.add_plugins(ExtractComponentPlugin::<VideoGrade>::default())
             .add_systems(
                 Update,
@@ -540,6 +541,8 @@ fn pass(
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    active_fg: Option<Res<crate::frame_gen::ActiveFrameGen>>,
+    #[cfg(feature = "fsr")] deferred_noise: Option<Res<crate::frame_gen::FgDeferredNoise>>,
     mut view_cache: Local<HashMap<RetainedViewEntity, ViewVideoEffectCache>>,
     mut ctx: RenderContext,
 ) {
@@ -547,13 +550,24 @@ fn pass(
     let Some(render) = compiled.render(&cache, id.0) else {
         return;
     };
+    #[cfg_attr(not(feature = "fsr"), allow(unused_variables))]
+    let fg_hudless = active_fg.as_deref().is_some_and(|fg| fg.hudless());
+    #[cfg_attr(not(feature = "fsr"), allow(unused_mut))]
+    let mut noise = grade.noise;
+    #[cfg(feature = "fsr")]
+    if fg_hudless && noise.x > 0.0 {
+        if let Some(deferred) = deferred_noise.as_deref() {
+            deferred.set(Some((noise.x, noise.y as u32)));
+        }
+        noise.x = 0.0;
+    }
     let post = target.post_process_write();
     let mut param_bytes = [0u8; 32];
     for (idx, value) in grade
         .tint
         .to_array()
         .into_iter()
-        .chain(grade.noise.to_array())
+        .chain(noise.to_array())
         .enumerate()
     {
         param_bytes[idx * 4..(idx + 1) * 4].copy_from_slice(&value.to_le_bytes());

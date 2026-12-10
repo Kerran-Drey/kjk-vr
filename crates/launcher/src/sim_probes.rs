@@ -31,6 +31,7 @@ const GROUPS: &[Group] = &[
     ("destroyed placeables", kjk_game::going_view::probes),
     ("conversation music", kjk_game::ambience::talk_music_probes),
     ("menu music", kjk_game::ambience::menu_music_probes),
+    ("menu figure", kjk_game::menu_figure_probes),
     ("sound groups", asset_odyssey::sound::group_probes),
     ("pad", kjk_game::pad::probes),
     ("camera sizes", kjk_game::display::probes),
@@ -42,10 +43,17 @@ const GROUPS: &[Group] = &[
     ("klm lightmap", klm_lightmap_probes),
     ("light probes", kjk_game::light_probes::probes::probes),
     ("particle light", kjk_game::particle_light::probes),
+    ("particle trim", kjk_game::model_fx::particle_trim_probes),
     ("ui material", kjk_game::ui_material::probes),
+    (
+        "catalogue commands",
+        kjk_game::catalogue_view::command_probes,
+    ),
     ("cut-out surfaces", kjk_game::material::cutout_probes),
+    ("alpha mips", kjk_game::scene::alpha_mip_probes),
     ("texture sort key", kjk_game::material::sort_key_probes),
     ("room objects", kjk_game::material::room_object_probes),
+    ("scene visuals", kjk_game::scene::visual_probes),
     ("transparency hints", kjk_game::material::hint_probes),
     ("pbr material", kjk_game::material::pbr_probes),
     ("phase5 visuals", kjk_game::material::phase5_probes),
@@ -56,8 +64,10 @@ const GROUPS: &[Group] = &[
     ("power_wheel", kjk_game::wheel_view::probes::probes),
     ("bindings", kjk_game::settings::binding_probes),
     ("hide interface", kjk_game::hide_probes),
+    ("world beside a menu", kjk_game::world_rest_probes),
     ("console overlay", kjk_game::console_view::probes::probes),
     ("photo mode", kjk_game::photo_mode::probes),
+    ("arena panel", kjk_game::arena::probes),
     ("reshade", kjk_game::reshade::probes),
     ("dlss5 readiness", kjk_game::exposure::probes),
     ("stance sets table", kjk_game::stance_sets::probes),
@@ -65,6 +75,7 @@ const GROUPS: &[Group] = &[
     ("kept on", kjk_game::acting::kept_probes),
     ("creature_attack", kjk_game::acting::attack_probes),
     ("baton swing view", kjk_game::acting::baton_swing_probes),
+    ("unarmed swing view", kjk_game::acting::unarmed_swing_probes),
     ("damage numbers", kjk_game::floaty_view::damage_probes),
     (
         "status summary option",
@@ -84,6 +95,10 @@ const GROUPS: &[Group] = &[
     ),
     ("conversation voice", kjk_game::dialogue_view::voice_probes),
     ("shown names", kjk_game::dialogue_view::name_probes),
+    (
+        "subtitle chunks",
+        kjk_game::dialogue_view::subtitle_chunk_probes,
+    ),
     ("bark range", kjk_game::bark_view::probes),
     ("transcript tokens", kjk_game::transcript::probes),
     ("dialogue check", crate::scene_check::probes),
@@ -109,9 +124,14 @@ const GROUPS: &[Group] = &[
     ("crash", kjk_game::crash::probes),
     ("shader bounds", kjk_game::shader_checks::probes),
     ("render facts", kjk_game::render_facts::probes),
+    ("report performance", kjk_game::report_perf::probes),
+    ("room queries", kjk_game::room_query_probes),
     ("autosave", kjk_game::sim_host::autosave_probes),
     ("solo reload", kjk_game::solo_reload_probes),
-    ("perfect-block slow motion", kjk_game::sim_host::slow_motion_probes),
+    (
+        "perfect-block slow motion",
+        kjk_game::sim_host::slow_motion_probes,
+    ),
     ("look", kjk_game::sim_host::look_probes),
     ("loading hold", kjk_game::sim_host::loading_hold_probes),
     ("sim worker queue", kjk_game::sim_worker::queue_probes),
@@ -166,7 +186,10 @@ const GROUPS: &[Group] = &[
     ("commands", commands::probes::probes),
     ("block reticle view", kjk_game::block_reticle_view::probes),
     ("equip numbers", kjk_game::character::probes),
-    ("target block point", kjk_game::target_view::menu_node_probes),
+    (
+        "target block point",
+        kjk_game::target_view::menu_node_probes,
+    ),
     ("hitmarkers", kjk_game::hitmarker_view::probes),
     ("perfect block feedback", kjk_game::blade_fx::probes),
     ("bulks", sim::bulk_probes::probes),
@@ -187,6 +210,7 @@ const GROUPS: &[Group] = &[
     ("untrained skills", sim::stealth::untrained_probes),
     ("tsl force", sim::force_probes::probes),
     ("force fixes", sim::force_probes::fixes::probes),
+    ("power shapes", sim::force_probes::shapes::probes),
     ("force scream", sim::scream_probes::probes),
     ("holds", sim::hold_probes::probes),
     ("power and feat cycle", sim::power_cycle_probes::probes),
@@ -206,7 +230,10 @@ const GROUPS: &[Group] = &[
         crate::ute_encounter_probes::probes,
     ),
     ("talk walks in the games", crate::talk_walk_probes::probes),
-    ("seated characters in the games", crate::seated_probes::probes),
+    (
+        "seated characters in the games",
+        crate::seated_probes::probes,
+    ),
     ("influence", sim::script::influence::probes),
     ("presentation", sim::presentation_probes::probes),
     ("sheath", sim::strikes::sheath_probes),
@@ -225,6 +252,7 @@ const GROUPS: &[Group] = &[
     ("talk ends", sim::talk_end_probes::probes),
     ("chained dialogue", sim::talk_end_probes::chained_probes),
     ("speakers", sim::speaker_probes::probes),
+    ("persuade roll", sim::persuade_roll_probes::probes),
     ("harness chase", crate::playthrough::probes),
     ("harness walls", crate::playthrough::wall_probes),
     ("harness fallen", crate::playthrough::fallen_probes),
@@ -241,6 +269,7 @@ const GROUPS: &[Group] = &[
     ("seat models", kjk_game::play::seat_probes),
     ("held states", kjk_game::held_probes::probes),
     ("up again", kjk_game::rise_probes::probes),
+    ("cloth turns", kjk_game::loose_turn_probes::probes),
     ("aim pose", kjk_game::aim_pose_probes::probes),
     ("foot plant", kjk_game::foot_plant_probes::probes),
     ("head look", kjk_game::head_look_probes::probes),
@@ -255,6 +284,9 @@ const GROUPS: &[Group] = &[
     ("script feats", crate::script_feat_probes::probes),
     ("rows by label", crate::rows_by_label_probes::probes),
     ("real mods", crate::real_mods_probes::probes),
+    ("sith bleed", crate::sith_bleed_probes::probes),
+    ("power registry", crate::power_registry_probes::probes),
+    ("saber styles", crate::saber_styles_probes::probes),
 ];
 
 /// The scripts' and conversations' clips (`session::clip_probes`), on K1's
@@ -391,7 +423,10 @@ pub fn probes(only: Option<&str>) -> ExitCode {
     let wanted: Option<Vec<&str>> = only.map(|only| only.split(',').map(str::trim).collect());
     let picked = |name: &str| wanted.as_ref().is_none_or(|wanted| wanted.contains(&name));
     let groups_only = wanted.as_ref().is_some_and(|wanted| {
-        !wanted.is_empty() && wanted.iter().all(|name| GROUPS.iter().any(|(g, _)| g == name))
+        !wanted.is_empty()
+            && wanted
+                .iter()
+                .all(|name| GROUPS.iter().any(|(g, _)| g == name))
     });
     let mut failed = 0;
     let mut facts = Vec::new();

@@ -345,6 +345,18 @@ pub struct ClientStats {
     /// Installs whose result was the host's, and those that differed.
     pub installs_agreed: u64,
     pub installs_differed: u64,
+    /// Mod component sections that failed their per-section BLAKE3 digest on
+    /// a failed snapshot frame rebuild (Phase 2B.3).
+    pub component_desyncs: Vec<ComponentDesync>,
+}
+
+/// One mod component section flagged during a client frame check failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentDesync {
+    pub mod_id: String,
+    pub component_id: String,
+    pub cell: Option<sim::CellId>,
+    pub tick: u64,
 }
 
 /// Where the clocks stand, in ticks.
@@ -408,6 +420,11 @@ struct Install {
     before: Option<Snapshot>,
     announced: Option<(u16, sim::Announcement)>,
     level: Option<Level>,
+    /// Whether the host had heard this client loaded the world the install
+    /// leaves. That world goes on if the host abandons the install. A new
+    /// level sent while the install runs (`Message::Level`) replaces that
+    /// world, so it clears this too.
+    told_loaded: bool,
 }
 
 /// Prediction and presentation, once loaded.
@@ -704,6 +721,13 @@ impl Client {
         }
     }
 
+    fn session_mut(&mut self) -> Option<&mut Session> {
+        match &mut self.state {
+            State::Connected(session) => Some(session),
+            _ => None,
+        }
+    }
+
     fn finished(&self) -> Option<&Final> {
         match &self.state {
             State::Ended(last) => last.as_deref(),
@@ -754,6 +778,30 @@ impl Client {
             (None, Some(session)) => session.stats.clone(),
             (None, None) => ClientStats::default(),
         }
+    }
+
+    /// Flips the last byte of the newest confirmed snapshot's `mod_components`
+    /// blob in place (for desync attribution probes/tests). Returns `true` if
+    /// the newest snapshot had non-empty mod component bytes to mutate.
+    #[doc(hidden)]
+    pub fn corrupt_newest_mod_components(&mut self) -> bool {
+        let Some(session) = self.session_mut() else {
+            return false;
+        };
+        let Some(rebuilt) = session.ring.newest_mut() else {
+            return false;
+        };
+        if rebuilt.parts.mod_components.len() <= 2 {
+            return false;
+        }
+        let mut bytes = rebuilt.parts.mod_components.to_vec();
+        if let Some(last) = bytes.last_mut() {
+            *last ^= 0xFF;
+        }
+        let mut parts = (*rebuilt.parts).clone();
+        parts.mod_components = Arc::from(bytes);
+        rebuilt.parts = Arc::new(parts);
+        true
     }
 
     /// Where the clocks stand, once they run.
@@ -1345,6 +1393,9 @@ impl Client {
                 session.wanted = Some(request.clone());
                 session.play = None;
                 session.told_loaded = false;
+                if let Some(install) = &mut session.install {
+                    install.told_loaded = false;
+                }
                 session.last_idle_cmd = None;
                 session.idle_cmds = 0;
                 self.events.push_back(ClientEvent::NeedLevel(request));
@@ -1365,10 +1416,18 @@ impl Client {
                 session.running = false;
                 session.was_held = false;
                 session.starting_rebase = false;
+                // An install that starts before the last one ended finds
+                // `told_loaded` already cleared, so it keeps the last one's.
+                let told_loaded = session.told_loaded
+                    || session
+                        .install
+                        .as_ref()
+                        .is_some_and(|prev| prev.told_loaded);
                 session.install = Some(Install {
                     before,
                     announced: None,
                     level: None,
+                    told_loaded,
                 });
                 // The actions held name the world this install leaves.
                 session.told_loaded = false;
@@ -1421,12 +1480,11 @@ impl Client {
             }
             Message::Resume { tick } => {
                 // Resumed with no announcement: the host abandoned it.
-                if session
+                if let Some(install) = session
                     .install
-                    .as_ref()
-                    .is_some_and(|install| install.announced.is_none())
+                    .take_if(|install| install.announced.is_none())
                 {
-                    session.install = None;
+                    session.told_loaded |= install.told_loaded;
                 }
                 session.running = true;
                 session.starting_rebase = false;
@@ -2102,9 +2160,34 @@ fn tell_loaded(session: &mut Session, loaded: &[u8], unsent: &mut Vec<sim::actio
 /// another hash, or to no snapshot, is a codec bug. The client then asks
 /// the host for a keyframe.
 fn rebuild_failed(session: &mut Session, error: CodecError) {
+    let cell = session
+        .ring
+        .newest()
+        .and_then(|rebuilt| rebuilt.snapshot.place.as_ref())
+        .map(|place| place.cell);
     let stats = &mut session.stats;
     match error {
-        CodecError::Check { .. } | CodecError::Snapshot(_) => {
+        CodecError::Check {
+            tick,
+            corrupt_components,
+        } => {
+            stats.check_failures += 1;
+            for bad in corrupt_components {
+                if stats.component_desyncs.len() < 16 {
+                    stats.component_desyncs.push(ComponentDesync {
+                        mod_id: bad.mod_id,
+                        component_id: bad.component_id,
+                        cell,
+                        tick,
+                    });
+                }
+            }
+            if !session.resync_asked {
+                session.resync_asked = true;
+                let _ = session.link.send_reliable(&Message::Resync.to_bytes());
+            }
+        }
+        CodecError::Snapshot(_) => {
             stats.check_failures += 1;
             if !session.resync_asked {
                 session.resync_asked = true;

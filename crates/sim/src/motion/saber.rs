@@ -238,7 +238,7 @@ impl Move<'_, '_> {
     /// kick key kicks, and the alternate attack throws the saber.
     fn staff_kick_held(&self, arms: &Arms) -> bool {
         let kick = self.cmd.holds & holds::KICK != 0;
-        kick || (!arms.rules.duel() && self.alternate_held())
+        kick || (!arms.rules.duel_kicks() && self.alternate_held())
     }
 
     fn jumping(&self) -> bool {
@@ -275,7 +275,7 @@ impl Move<'_, '_> {
     /// rules from its Stamina, and not while it is tired; under Jedi
     /// Academy's rules from its pool. When not, the no-power event.
     fn affords(&mut self, arms: &Arms, percent: u16) -> bool {
-        let enough = if arms.rules.duel() {
+        let enough = if arms.rules.block_points() {
             duel::standing::may_start_special_with_rules(
                 meter::meter(arms.fighter),
                 self.stamina_cost(arms, percent),
@@ -293,7 +293,7 @@ impl Move<'_, '_> {
     }
 
     fn pay(&self, arms: &mut Arms, percent: u16) {
-        if arms.rules.duel() {
+        if arms.rules.block_points() {
             let cap = duel::standing::cap_with_rules(arms.kit.level, self.rules);
             meter::spend(arms.fighter, self.stamina_cost(arms, percent), cap);
         } else if let Some(cost) = arms.kit.cost_with_rules(percent, self.rules) {
@@ -361,6 +361,7 @@ impl Move<'_, '_> {
             .binary_search_by_key(&entity, |other| other.entity)
             .ok()
             .map(|i| arms.others[i])
+            .filter(|other| (arms.is_hostile)(other.entity))
     }
 
     /// The body leaps along the flat view at `forward` with `up` (units/s).
@@ -390,8 +391,8 @@ impl Move<'_, '_> {
         if !blade.saber && !arms.fighter.saber.on && self.tracked_blades() {
             self.ignite(arms);
         }
-        if arms.rules.duel() {
-            Self::duel_broken(arms, forced);
+        Self::duel_broken(arms, forced);
+        if arms.rules.block_button() {
             self.duel_block(arms, blade);
         }
 
@@ -430,7 +431,7 @@ impl Move<'_, '_> {
             arms.fighter.weapon_wait_ms = 0;
         }
 
-        if arms.rules.duel() && arms.keyed && self.duel_fake(arms) {
+        if arms.rules.duel_attacks() && arms.keyed && self.duel_fake(arms) {
             return;
         }
         let unlit = !arms.fighter.saber.on;
@@ -505,7 +506,7 @@ impl Move<'_, '_> {
     /// fights with one blade, in a single style.
     fn duel_broken(arms: &mut Arms, forced: Option<Style>) {
         let saber = &mut arms.fighter.saber;
-        if !arms.rules.duel() || !saber.duel.broken || forced != Some(Style::Staff) {
+        if !arms.rules.duel_attacks() || !saber.duel.broken || forced != Some(Style::Staff) {
             return;
         }
         if !saber.second_off {
@@ -727,7 +728,7 @@ impl Move<'_, '_> {
         if self.ps.torso.timer <= 0 {
             self.torso_follows_legs();
         }
-        let wants = self.either_held();
+        let wants = self.either_held() || self.power_throw(arms);
         if putting_away && wants {
             arms.fighter.weapon_wait_ms = 0;
             self.ps.torso.timer = 0;
@@ -839,7 +840,7 @@ impl Move<'_, '_> {
         let fighter = &*arms.fighter;
         let power = throw::by_power(&self.cmd) && self.cmd.force == known.row;
         let alternate = self.alternate_held()
-            && if arms.rules.duel() {
+            && if arms.rules.duel_kicks() {
                 blade.saber && !self.attack_held()
             } else {
                 fighter.saber.style != Some(Style::Staff)
@@ -899,8 +900,45 @@ impl Move<'_, '_> {
     /// it needs `kicks::USES` (`meter::can_kick`). Under JA's rules a kick
     /// needs none.
     fn kick_affordable(&self, arms: &Arms) -> bool {
-        !arms.rules.duel()
+        !arms.rules.block_points()
             || meter::can_kick_with_rules(i32::from(arms.fighter.saber.duel.points), self.rules)
+    }
+
+    /// Bare-handed air kick: uses `duel.kicks.bare_air_above` so a normal
+    /// (non-Force) jump reaches air kicks cleanly.
+    pub(super) fn bare_airborne_kick(&mut self, kick: SaberMove) -> Option<SaberMove> {
+        let legs = self.ps.legs;
+        let min_above = self.rules.duel.kicks.bare_air_above;
+        let above = self.ground_below();
+        let vz = self.ps.velocity[2];
+        if (!is_flip(legs.anim) || legs.timer <= 0)
+            && above > min_above
+            && (vz >= 0.0 || above > -vz * 0.15)
+        {
+            Some(in_the_air(kick))
+        } else {
+            None
+        }
+    }
+
+    /// The kick to play for `kick` when airborne: its air version when high
+    /// enough above the ground (`air_kick_above`), the ground kick just before
+    /// landing (`ground_kick_above`), or `None` in between.
+    pub(super) fn airborne_kick(&mut self, kick: SaberMove) -> Option<SaberMove> {
+        let legs = self.ps.legs;
+        let specials = &self.rules.saber_moves.specials;
+        let above = self.ground_below();
+        let vz = self.ps.velocity[2];
+        if (!is_flip(legs.anim) || legs.timer <= 0)
+            && above > specials.air_kick_above
+            && above > -vz - specials.air_kick_above
+        {
+            Some(in_the_air(kick))
+        } else if above > specials.ground_kick_above || vz >= 0.0 {
+            None
+        } else {
+            Some(kick)
+        }
     }
 
     /// The staff's kick from ready: the keys' kick on the ground; in the
@@ -922,19 +960,7 @@ impl Move<'_, '_> {
         if self.on_ground() {
             return Some(kick);
         }
-        let specials = &self.rules.saber_moves.specials;
-        let above = self.ground_below();
-        let vz = self.ps.velocity[2];
-        if (!is_flip(legs.anim) || legs.timer <= 0)
-            && above > specials.air_kick_above
-            && above > -vz - specials.air_kick_above
-        {
-            Some(in_the_air(kick))
-        } else if above > specials.ground_kick_above || vz >= 0.0 {
-            None
-        } else {
-            Some(kick)
-        }
+        self.airborne_kick(kick)
     }
 
     /// Whether the style's kata can start: standing ready (or starting a
@@ -973,7 +999,7 @@ impl Move<'_, '_> {
     fn react(&mut self, arms: &mut Arms, blade: Blade) {
         let current = arms.fighter.saber.current_move;
         let blocked = arms.fighter.saber.blocked;
-        let defence = if arms.rules.duel() {
+        let defence = if arms.rules.blade_exchange() {
             1
         } else {
             usize::from(arms.kit.defence(blade).min(3))
@@ -1564,7 +1590,7 @@ impl Move<'_, '_> {
         let limit = arms.fighter.mind.pace.chain_limit;
         // Against a held blade (`holds::CALM`) under any rules.
         let calm = self.cmd.holds & crate::input::holds::CALM != 0;
-        if (arms.rules.duel() || calm) && !arms.player && limit != 0 && chain >= i32::from(limit) {
+        if (arms.rules.paced_enemies() || calm) && !arms.player && limit != 0 && chain >= i32::from(limit) {
             return true;
         }
         let chains = &self.rules.saber_moves.chains;
@@ -1678,14 +1704,38 @@ impl Move<'_, '_> {
             Parts::UPPER
         };
 
-        let duel = arms.rules.duel().then_some(&arms.fighter.saber.duel);
-        let mut speed =
+        let duel = arms
+            .rules
+            .block_points()
+            .then_some(&arms.fighter.saber.duel);
+        let speed =
             move_speed_with_rules(duel, arms.kit, style, anim, next, self.time_ms, self.rules);
+        // A mod style or a move hook stretches the swing: the start that
+        // winds it up and the attack itself (`hooks::MoveSite`). A move at
+        // speed `s` is held for `2 - s` of its frames (`move_hold_ms`), so
+        // the speed that holds it `k` times as long is `2 - k * (2 - s)`.
+        let stretched = (next.attack() || next.start())
+            .then(|| {
+                arms.moves.eval(
+                    arms.id,
+                    style,
+                    arms.fighter.stance_set,
+                    next,
+                    self.cmd.extra,
+                )
+            })
+            .flatten();
+        let speed = match stretched {
+            Some(moves) => 2.0 - moves.swing_time_permille as f32 / 1000.0 * (2.0 - speed),
+            None => speed,
+        };
         // A creature against a held blade swings slower (`ai.blades.calm`).
         let calm = self.cmd.holds & crate::input::holds::CALM != 0 && !arms.player;
-        if calm && (next.attack() || next.start() || next.transition() || next.ret()) {
-            speed *= crate::vr_tuning::get().swing_speed;
-        }
+        let speed = if calm && (next.attack() || next.start() || next.transition() || next.ret()) {
+            speed * crate::vr_tuning::get().swing_speed
+        } else {
+            speed
+        };
         self.animator.play_at(self.ps, parts, anim, set, speed);
         if parts != Parts::LOWER
             && matches!(self.ps.legs.anim, BOTH_ARIAL_LEFT | BOTH_ARIAL_RIGHT)
@@ -1709,7 +1759,7 @@ impl Move<'_, '_> {
         if next.special() {
             arms.fighter.weapon_wait_ms = arms.fighter.weapon_wait_ms.max(self.ps.torso.timer);
         }
-        if arms.rules.duel() {
+        if arms.rules.block_points() {
             let cap = duel::standing::cap_with_rules(arms.kit.level, self.rules);
             meter::started_with_rules(arms.fighter, current, next, cap, self.rules);
             if !arms.keyed {

@@ -5,7 +5,7 @@
 //! to a surface: under a chin, in an armpit, where a crate meets a wall or a
 //! floor. The room's light is the area's flat ambient, the light probes'
 //! light (`light_probes`) and the lightmap. A lamp's light, a fight's light
-//! and a surface's own glow are never darkened (`odyssey.wgsl`,
+//! and a surface's own glow are never darkened (`odyssey.wesl`,
 //! `room_light_kept`). A lightmapped surface takes the occlusion at
 //! `LIGHTMAP_SHARE` of its strength, which is all of it.
 //!
@@ -15,9 +15,9 @@
 //! has none either, as Bevy's own pass has none there.
 //!
 //! The occlusion is worked out from the scene camera's depth and normal
-//! prepass, before the main pass, by Bevy 0.19.1's own method: its
+//! prepass, before the main pass, by Bevy 0.20.1's own method: its
 //! `ScreenSpaceAmbientOcclusion` pass. Its three compute passes are run here
-//! from a copy of its shaders (`ambient_occlusion.wgsl`), for one reason.
+//! from a copy of its shaders (`ambient_occlusion.wesl`), for one reason.
 //! Bevy's passes measure a place on the frame by the window's size. Under an
 //! upscaler the camera draws a smaller frame, in the top left corner of the
 //! window-sized depth and normal textures. Bevy's passes then work out each
@@ -26,13 +26,13 @@
 //! copy measures places on the drawn frame and runs over it only. The copy
 //! also changes one count. Bevy's method hid a sliver of the horizon on
 //! every flat surface, so a floor in the open kept only 0.83 of the room's
-//! light. The copy keeps about 0.93 there (`ambient_occlusion.wgsl`,
+//! light. The copy keeps about 0.93 there (`ambient_occlusion.wesl`,
 //! `SLIVER`).
 //!
 //! Everything else is Bevy's. The camera carries Bevy's
 //! `ScreenSpaceAmbientOcclusion`, which brings the normal prepass, the
 //! textures and their bindings, and binds the result with the view, where
-//! `odyssey.wgsl` reads it. Bevy's own dispatch is held back each frame
+//! `odyssey.wesl` reads it. Bevy's own dispatch is held back each frame
 //! (`hold_back`), and this module's dispatch (`occlude`) runs in its place,
 //! between the prepass and the main pass, with Bevy's bind groups.
 //!
@@ -72,7 +72,8 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedComputePipelineId,
     ComputePassDescriptor, ComputePipelineDescriptor, PipelineCache, SamplerBindingType,
-    ShaderStages, StorageTextureAccess, TextureFormat, TextureSampleType, TextureUsages,
+    ShaderStages, ShaderType, StorageTextureAccess, TextureFormat, TextureSampleType,
+    TextureUsages,
 };
 use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ViewUniform, ViewUniformOffset};
@@ -92,7 +93,7 @@ const SHADER: Handle<Shader> = uuid_handle!("5d0e8b37-a1c4-4f92-8e6b-3c7a9f2d1b4
 /// owner chose 1 from captures at 0, 0.5 and 1 on 2026-11-14.
 pub const LIGHTMAP_SHARE: f32 = 1.0;
 
-/// The share of step 2's contact darkening (`odyssey.wgsl`, `contact_shade`)
+/// The share of step 2's contact darkening (`odyssey.wesl`, `contact_shade`)
 /// kept while ambient occlusion is on (0 to 1). 1 keeps all of it.
 pub const CONTACT_SHARE: f32 = 1.0;
 
@@ -226,9 +227,12 @@ pub(crate) fn active_level(
 pub(crate) fn component(
     quality_level: ScreenSpaceAmbientOcclusionQualityLevel,
 ) -> ScreenSpaceAmbientOcclusion {
+    // Bevy 0.20 added `radius`. Its default, 0.7285 metres, is the radius
+    // that Bevy 0.19's shader used, so the pass reaches as far as before.
     ScreenSpaceAmbientOcclusion {
         quality_level,
         constant_object_thickness: THICKNESS,
+        ..default()
     }
 }
 
@@ -251,8 +255,8 @@ impl Plugin for AmbientOcclusionPlugin {
         load_internal_asset!(
             app,
             SHADER,
-            "ambient_occlusion.wgsl",
-            crate::shader_checks::wgsl
+            "ambient_occlusion.wesl",
+            crate::shader_checks::wesl
         );
         let ran = Ran::default();
         app.init_resource::<AmbientOcclusion>()
@@ -355,20 +359,10 @@ fn mark(
         // A camera may be gone by the time this is applied.
         match (wanted, existing) {
             (Some(level), None) => {
-                commands
-                    .entity(camera)
-                    .try_insert(ScreenSpaceAmbientOcclusion {
-                        quality_level: level,
-                        constant_object_thickness: THICKNESS,
-                    });
+                commands.entity(camera).try_insert(component(level));
             }
             (Some(level), Some(cur)) if cur.quality_level != level => {
-                commands
-                    .entity(camera)
-                    .try_insert(ScreenSpaceAmbientOcclusion {
-                        quality_level: level,
-                        constant_object_thickness: THICKNESS,
-                    });
+                commands.entity(camera).try_insert(component(level));
             }
             (None, Some(_)) => {
                 commands
@@ -442,15 +436,30 @@ struct Pipelines {
     occlusion_layout: BindGroupLayoutDescriptor,
     depth: CachedComputePipelineId,
     denoise: CachedComputePipelineId,
-    /// The occlusion pass by quality and whether the view jitters.
-    occlusion: HashMap<(u32, u32, bool), CachedComputePipelineId>,
+    /// The blur after a pass that traced one pixel of each 2 by 2 quad.
+    denoise_quarter: CachedComputePipelineId,
+    /// The occlusion pass by quality, whether the view jitters, and whether
+    /// high-res 2x2 quarter-res checkerboard tracing is active.
+    occlusion: HashMap<(u32, u32, bool, bool), CachedComputePipelineId>,
     /// The textures are 16-bit floats (else 32-bit), as Bevy chose.
     half_float: bool,
 }
 
+/// The layout of Bevy's settings buffer, which Bevy keeps private: the
+/// radius and the thickness, `ambient_occlusion.wesl`'s `SsaoSettings`.
+#[derive(ShaderType)]
+struct SettingsUniform {
+    radius: f32,
+    thickness: f32,
+}
+
 /// A view's occlusion pipeline.
 #[derive(Component)]
-struct OcclusionPipeline(CachedComputePipelineId);
+struct OcclusionPipeline {
+    id: CachedComputePipelineId,
+    checkerboard: bool,
+    quarter: bool,
+}
 
 fn init(mut commands: Commands, adapter: Res<RenderAdapter>, cache: Res<PipelineCache>) {
     // As Bevy's `SsaoPipelines` chooses its depth format.
@@ -500,7 +509,7 @@ fn init(mut commands: Commands, adapter: Res<RenderAdapter>, cache: Res<Pipeline
                 texture_storage_2d(format, StorageTextureAccess::WriteOnly),
                 texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::WriteOnly),
                 uniform_buffer::<GlobalsUniform>(false),
-                uniform_buffer::<f32>(false),
+                uniform_buffer::<SettingsUniform>(false),
             ),
         ),
     );
@@ -515,10 +524,14 @@ fn init(mut commands: Commands, adapter: Res<RenderAdapter>, cache: Res<Pipeline
             ),
         ),
     );
-    let defs = |pass: &str| {
+    let ss_opt = crate::visual_settings::ss_opt_enabled();
+    let defs = |pass: &'static str| {
         let mut defs = vec![ShaderDefVal::from(pass)];
         if half_float {
             defs.push("USE_R16FLOAT".into());
+        }
+        if ss_opt {
+            defs.push("SS_OPT".into());
         }
         defs
     };
@@ -532,9 +545,19 @@ fn init(mut commands: Commands, adapter: Res<RenderAdapter>, cache: Res<Pipeline
     });
     let denoise = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("ambient_occlusion_denoise".into()),
-        layout: vec![denoise_layout, common.clone()],
+        layout: vec![denoise_layout.clone(), common.clone()],
         shader: SHADER,
         shader_defs: defs("DENOISE_PASS"),
+        entry_point: Some("spatial_denoise".into()),
+        ..default()
+    });
+    let mut quarter_defs = defs("DENOISE_PASS");
+    quarter_defs.push("QUARTER_RES_CHECKER".into());
+    let denoise_quarter = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("ambient_occlusion_denoise_quarter".into()),
+        layout: vec![denoise_layout, common.clone()],
+        shader: SHADER,
+        shader_defs: quarter_defs,
         entry_point: Some("spatial_denoise".into()),
         ..default()
     });
@@ -543,29 +566,59 @@ fn init(mut commands: Commands, adapter: Res<RenderAdapter>, cache: Res<Pipeline
         occlusion_layout,
         depth,
         denoise,
+        denoise_quarter,
         occlusion: HashMap::new(),
         half_float,
     });
 }
 
+/// The fewest pixels in a drawn frame for which `KJK_SS_OPT` traces one
+/// pixel of each 2 by 2 quad in place of one of each pair. That is 3840 by
+/// 1600, so only frames of about 4K are traced this way. At 3840 by 2160
+/// the pass then traces about 2.1 million pixels in place of 4.1 million.
+/// A 2560 by 1440 frame, and a 4K window under an upscaler, keep one pixel
+/// of each pair. At those sizes the coarser grid shows as grain and
+/// flicker, and it saves about 1% of the frame time.
+pub(crate) const QUARTER_CHECKER_MIN_PIXELS: u64 = 3840 * 1600;
+
+/// Whether a view traces one pixel of each 2 by 2 quad.
+pub(crate) fn use_quarter_checker(drawn_size: UVec2, jitter: bool, ss_opt: bool) -> bool {
+    ss_opt
+        && jitter
+        && u64::from(drawn_size.x) * u64::from(drawn_size.y) >= QUARTER_CHECKER_MIN_PIXELS
+}
+
 /// Each view's occlusion pipeline, for its quality and its jitter. A view
 /// that jitters turns the pass's noise each frame, so TAA or the upscaler
 /// averages it over frames.
+#[allow(clippy::type_complexity)]
 fn prepare(
     mut commands: Commands,
     cache: Res<PipelineCache>,
     pipelines: Option<ResMut<Pipelines>>,
-    views: Query<(Entity, &ScreenSpaceAmbientOcclusion, Has<TemporalJitter>)>,
+    views: Query<(
+        Entity,
+        &ScreenSpaceAmbientOcclusion,
+        Has<TemporalJitter>,
+        &ExtractedCamera,
+        Option<&MainPassResolutionOverride>,
+    )>,
 ) {
     let Some(mut pipelines) = pipelines else {
         return;
     };
     let pipelines = &mut *pipelines;
-    for (entity, settings, jitter) in &views {
+    let ss_opt = crate::visual_settings::ss_opt_enabled();
+    for (entity, settings, jitter, camera, drawn) in &views {
         let (slices, steps) = samples(settings.quality_level);
+        let size = drawn
+            .map(|d| d.0)
+            .or(camera.physical_viewport_size)
+            .unwrap_or(UVec2::ZERO);
+        let quarter = use_quarter_checker(size, jitter, ss_opt);
         let id = *pipelines
             .occlusion
-            .entry((slices, steps, jitter))
+            .entry((slices, steps, jitter, quarter))
             .or_insert_with(|| {
                 let mut defs = vec![
                     ShaderDefVal::from("OCCLUSION_PASS"),
@@ -574,6 +627,12 @@ fn prepare(
                 ];
                 if jitter {
                     defs.push("TEMPORAL_JITTER".into());
+                }
+                if quarter {
+                    defs.push("QUARTER_RES_CHECKER".into());
+                }
+                if ss_opt {
+                    defs.push("SS_OPT".into());
                 }
                 if pipelines.half_float {
                     defs.push("USE_R16FLOAT".into());
@@ -587,7 +646,11 @@ fn prepare(
                     ..default()
                 })
             });
-        commands.entity(entity).insert(OcclusionPipeline(id));
+        commands.entity(entity).insert(OcclusionPipeline {
+            id,
+            checkerboard: jitter,
+            quarter,
+        });
     }
 }
 
@@ -622,11 +685,16 @@ fn occlude(
     let Some(pipelines) = pipelines else {
         return;
     };
-    let (Some(window), Some(depth), Some(occlusion), Some(denoise)) = (
+    let denoise_id = if occlusion.quarter {
+        pipelines.denoise_quarter
+    } else {
+        pipelines.denoise
+    };
+    let (Some(window), Some(depth), Some(occlusion_pipe), Some(denoise)) = (
         camera.physical_viewport_size,
         compiled.compute(&cache, pipelines.depth),
-        compiled.compute(&cache, occlusion.0),
-        compiled.compute(&cache, pipelines.denoise),
+        compiled.compute(&cache, occlusion.id),
+        compiled.compute(&cache, denoise_id),
     ) else {
         return;
     };
@@ -639,24 +707,43 @@ fn occlude(
     let time_span = diagnostics.time_span(ctx.command_encoder(), "ambient_occlusion");
     let encoder = ctx.command_encoder();
     encoder.push_debug_group("ambient_occlusion");
-    for (label, pipeline, group, per_workgroup) in [
+    let ssao_x = if occlusion.checkerboard {
+        size.x.div_ceil(2).div_ceil(8)
+    } else {
+        size.x.div_ceil(8)
+    };
+    let ssao_y = if occlusion.quarter {
+        size.y.div_ceil(2).div_ceil(8)
+    } else {
+        size.y.div_ceil(8)
+    };
+    // The blur takes a pair of pixels a thread, or a quad in quarter mode.
+    let denoise_y = if occlusion.quarter {
+        size.y.div_ceil(16)
+    } else {
+        size.y.div_ceil(8)
+    };
+    for (label, pipeline, group, wg_x, wg_y) in [
         (
             "ambient_occlusion_depth",
             depth,
             &bind_groups.preprocess_depth_bind_group,
-            16,
+            size.x.div_ceil(16),
+            size.y.div_ceil(16),
         ),
         (
             "ambient_occlusion",
-            occlusion,
+            occlusion_pipe,
             &bind_groups.ssao_bind_group,
-            8,
+            ssao_x,
+            ssao_y,
         ),
         (
             "ambient_occlusion_denoise",
             denoise,
             &bind_groups.spatial_denoise_bind_group,
-            8,
+            size.x.div_ceil(16),
+            denoise_y,
         ),
     ] {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
@@ -666,11 +753,7 @@ fn occlude(
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.set_bind_group(1, &bind_groups.common_bind_group, &[offset.offset]);
-        pass.dispatch_workgroups(
-            size.x.div_ceil(per_workgroup),
-            size.y.div_ceil(per_workgroup),
-            1,
-        );
+        pass.dispatch_workgroups(wg_x, wg_y, 1);
     }
     encoder.pop_debug_group();
     time_span.end(ctx.command_encoder());

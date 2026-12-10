@@ -57,7 +57,7 @@ use crate::pad::Actions;
 use crate::play::BodyScene;
 use crate::scene::{Headless, SceneContent};
 use crate::settings::{Action, MouseFeel};
-use crate::sim_worker::{HostLink, Order, OrderInput, Prepare, Stepper, WorldSlot};
+use crate::sim_worker::{HostLink, Order, OrderInput, Prepare, Stepper, Wait, WorldSlot};
 use crate::solo::Solo;
 #[cfg(feature = "probes")]
 pub use crate::view_clock::probes as view_clock_unit_probes;
@@ -76,6 +76,22 @@ const KEPT_IN_A_JUMP: usize = 256;
 
 /// Ticks between the hashes a live session's recording keeps.
 const RECORD_EVERY: u64 = 100;
+
+/// The longest a frame waits for the ticks it has just queued. When they land
+/// in time, the frame draws them as the frame would without the step thread.
+const LANDING_WAIT: Duration = Duration::from_millis(2);
+
+/// How much each landed tick's step time moves the running mean that
+/// `Pacing` keeps, against what the mean held before.
+const TICK_US_WEIGHT: f64 = 0.2;
+
+/// How much each behind frame's landed ticks move the running mean of ticks
+/// landed per frame that `Pacing` keeps, against what the mean held before.
+const LANDED_WEIGHT: f64 = 0.2;
+
+/// The behind frames in a row after which the step thread counts as
+/// saturated (`Pacing::saturated`).
+const SATURATED_AFTER: u32 = 3;
 
 /// Degrees of view per unit of mouse motion (JA's `m_yaw` 0.022 at
 /// `sensitivity` 5).
@@ -128,6 +144,98 @@ pub struct Lifecycle {
 pub struct StepPolicy {
     pub batch: bool,
     pub async_queue: bool,
+    pub landing: Landing,
+}
+
+/// How long a frame waits for the ticks it has just queued.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Landing {
+    /// Up to `LANDING_WAIT`, and only when the ticks look able to land in it.
+    #[default]
+    Timed,
+    /// Until every queued tick has landed, so a probe's frames do not depend
+    /// on how the machine schedules the step thread.
+    Always,
+}
+
+/// How the step thread keeps up with the frames. It counts the frames in a
+/// row that began with ticks still in flight (behind frames), and keeps the
+/// mean ticks landed per behind frame and the mean step time per tick. It
+/// decides how many ticks a frame may queue and whether it waits for them.
+struct Pacing {
+    behind_frames: u32,
+    landed_per_frame_ema: f64,
+    tick_us_ema: f64,
+}
+
+impl Default for Pacing {
+    fn default() -> Self {
+        Self {
+            behind_frames: 0,
+            landed_per_frame_ema: 1.0,
+            tick_us_ema: 0.0,
+        }
+    }
+}
+
+impl Pacing {
+    fn stepped(&mut self, step_us: u64) {
+        self.tick_us_ema += (step_us as f64 - self.tick_us_ema) * TICK_US_WEIGHT;
+    }
+
+    /// A frame began, with `landed` ticks landed since the last one. It is
+    /// a behind frame when ticks were still in flight (`behind`).
+    fn framed(&mut self, behind: bool, landed: usize) {
+        if !behind {
+            self.behind_frames = 0;
+            return;
+        }
+        self.behind_frames = self.behind_frames.saturating_add(1);
+        if self.behind_frames == 1 {
+            self.landed_per_frame_ema = (landed as f64).max(1.0);
+        } else {
+            self.landed_per_frame_ema +=
+                (landed as f64 - self.landed_per_frame_ema) * LANDED_WEIGHT;
+        }
+    }
+
+    /// Whether the step thread has been behind for `SATURATED_AFTER` frames
+    /// in a row.
+    fn saturated(&self) -> bool {
+        self.behind_frames >= SATURATED_AFTER
+    }
+
+    /// The most ticks that may be in flight. When the step thread was
+    /// `saturated` as the frame began, that is one more than the frames land
+    /// on average, and at least 2. Otherwise it is `sim::MAX_CATCH_UP`.
+    fn queue_cap(&self, saturated: bool) -> u32 {
+        if saturated {
+            (self.landed_per_frame_ema.ceil() as u32 + 1).clamp(2, sim::MAX_CATCH_UP)
+        } else {
+            sim::MAX_CATCH_UP
+        }
+    }
+
+    /// A new world: no frame is behind. The step time per tick is kept.
+    fn reset(&mut self) {
+        self.behind_frames = 0;
+        self.landed_per_frame_ema = 1.0;
+    }
+
+    /// How long a frame that has just queued `queued` ticks waits for them.
+    /// With `Landing::Timed`, it does not wait when this frame is behind,
+    /// nor when the mean time per tick says the ticks would not all land
+    /// within `LANDING_WAIT`.
+    fn wait_for(&self, landing: Landing, queued: usize) -> Option<Wait> {
+        match landing {
+            Landing::Timed => {
+                let expected_us = queued as f64 * self.tick_us_ema;
+                (self.behind_frames == 0 && expected_us <= LANDING_WAIT.as_micros() as f64)
+                    .then(|| Wait::Until(Instant::now() + LANDING_WAIT))
+            }
+            Landing::Always => Some(Wait::Unbounded),
+        }
+    }
 }
 
 fn env_switch(name: &str, default: bool) -> bool {
@@ -146,6 +254,7 @@ impl Default for StepPolicy {
         Self {
             batch: true,
             async_queue: true,
+            landing: Landing::default(),
         }
     }
 }
@@ -158,7 +267,11 @@ impl StepPolicy {
         // stops, which in a headset reads as sluggish moves and a swaying
         // view.
         let async_queue = batch && env_switch("KJK_STEP_ASYNC", !cfg!(feature = "vr"));
-        Self { batch, async_queue }
+        Self {
+            batch,
+            async_queue,
+            landing: Landing::default(),
+        }
     }
 }
 
@@ -185,6 +298,8 @@ pub struct SimSetup {
     pub step_policy: StepPolicy,
     /// Runtime rulebook used when creating a fresh `SimWorld` or loopback client.
     pub rules: Arc<rules::RuleBook>,
+    /// Resolved mod inputs of the active profile, if any.
+    pub mod_inputs: session::mod_hooks::ModInputs,
 }
 
 /// The network role of a run (`kjk play`, `kjk host`, `kjk join`).
@@ -809,8 +924,7 @@ struct Authority {
     stepped_beside: u64,
     reset_checked: bool,
     step_policy: StepPolicy,
-    saturated_frames: u32,
-    landed_per_frame_ema: f64,
+    pacing: Pacing,
     metrics: StepMetrics,
     lifecycle: Option<Lifecycle>,
     job: Option<Job>,
@@ -937,7 +1051,7 @@ impl Slowed {
                     .seen
                     .is_some_and(|(was, before)| was == id && before != at)
         });
-        if on && snapshot.saber_rules.duel() && blocked {
+        if on && snapshot.saber_rules.perfect_blocks() && blocked {
             self.until = now + f64::from(slow_motion::MS) / 1000.0;
         }
         self.seen = seen;
@@ -1101,7 +1215,9 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
             seat,
             step_policy,
             rules: rulebook,
+            mod_inputs,
         } = setup;
+        app.insert_resource(crate::settings::ActiveModInputs(mod_inputs));
         let player = matches!(driver, Driver::Player(_));
         if player {
             app.insert_resource(PlayerCursor);
@@ -1181,7 +1297,7 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
                     Recorder::new(
                         rate.hz(),
                         last.clone(),
-                        world.level().id(),
+                        world.level(),
                         RECORD_EVERY,
                         world.stance_ids(),
                     )
@@ -1260,8 +1376,7 @@ pub fn install(app: &mut World, setup: SimSetup) -> Result<(), String> {
             stepped_beside: 0,
             reset_checked: false,
             step_policy,
-            saturated_frames: 0,
-            landed_per_frame_ema: 1.0,
+            pacing: Pacing::default(),
             metrics: StepMetrics::default(),
             lifecycle,
             job: None,
@@ -1649,7 +1764,8 @@ pub(crate) fn player_command(
         ]
         .iter()
         .filter(|(on, _)| *on)
-        .fold(0, |bits, (_, bit)| bits | bit),
+        .fold(bar.holds, |bits, (_, bit)| bits | bit),
+        extra: actions.mod_extra,
         // The tracked hand's, put in as the command is sent (`CameraAim`).
         hand: None,
         left_hand: None,
@@ -1660,6 +1776,13 @@ pub(crate) fn player_command(
     let own_key = held(Action::DuelAltAttack);
     if (own_key || actions.feat_under_block) && hand.blaster {
         command.holds |= sim::holds::FEAT;
+    } else if (own_key || actions.feat_under_block) && hand.bare {
+        command.holds |= sim::holds::GRAB;
+        // On the pad, LB with RT also sets ATTACK (`UNDER_BLOCK`); drop it so
+        // grabbing does not throw a punch at the same time.
+        if actions.feat_under_block {
+            command.buttons &= !buttons::ATTACK;
+        }
     } else if own_key {
         // The alternate attack's own key is never the shared button's press.
         command.buttons |= buttons::ALT_ATTACK;
@@ -1680,6 +1803,11 @@ pub(crate) struct InHand {
     /// What it holds is a blaster, which aims with the alternate attack's
     /// button (`pad::step`).
     pub blaster: bool,
+    /// Bare hands (`Delivery::Unarmed`). Under the Advanced rules, the shared
+    /// right mouse button stays reserved for Block (`share_button`) so players
+    /// kick with `G` on keyboard/mouse and `LT` on pad, and grab with `R` or
+    /// `LB + RT` (`holds::GRAB`).
+    pub bare: bool,
     /// What it holds is a single blade with no blade in the other hand
     /// (`sim::combat::picks::single_blade`). The next-feat key then cycles
     /// the saber style, as the saber style key does.
@@ -1687,9 +1815,9 @@ pub(crate) struct InHand {
 }
 
 impl InHand {
-    /// Under the duel rules, with a lightsaber or a melee blade in hand.
+    /// Under the duel rules, with a lightsaber, a melee blade, or bare hands.
     fn blocks(self) -> bool {
-        self.rules.duel() && self.blade
+        self.rules.block_button() && (self.blade || self.bare)
     }
 
     /// What the body `seat` moves holds in `last` (`Snapshot::body`: its own
@@ -1711,6 +1839,7 @@ impl InHand {
             rules: last.saber_rules,
             blade: matches!(delivery, Some(Delivery::Saber(_) | Delivery::Melee)),
             blaster: matches!(delivery, Some(Delivery::Blaster(_))),
+            bare: matches!(delivery, Some(Delivery::Unarmed)),
             single_blade,
         }
     }
@@ -1805,7 +1934,7 @@ impl Authority {
                 Recorder::new(
                     self.setup.rate.hz(),
                     after.clone(),
-                    self.world.level().id(),
+                    self.world.level(),
                     RECORD_EVERY,
                     self.world.stance_ids(),
                 )
@@ -1844,6 +1973,7 @@ impl Authority {
         }
         for stepped in stepped {
             self.metrics.step_busy_us_total += stepped.step_us;
+            self.pacing.stepped(stepped.step_us);
             if let Source::Live {
                 recorder: Some(recorder),
             } = &mut self.source
@@ -1882,6 +2012,28 @@ impl Authority {
     fn poll_stepped(&mut self) {
         let drained = Stepper::poll(&mut self.world, &mut self.stepper);
         self.finish_drained(drained);
+    }
+
+    /// Waits for the `queued_now` ticks this frame has just queued, as long
+    /// as `Pacing::wait_for` says.
+    fn wait_landed(&mut self, queued_now: usize) {
+        if self.in_flight() == 0 {
+            return;
+        }
+        let Some(wait) = self.pacing.wait_for(self.step_policy.landing, queued_now) else {
+            return;
+        };
+        let _span = bevy::log::info_span!("sim.wait").entered();
+        let started = Instant::now();
+        let drained = Stepper::wait_landed(&mut self.world, &mut self.stepper, wait);
+        self.metrics.record_wait(started.elapsed());
+        self.finish_drained(drained);
+    }
+
+    /// Whether a player has called a break and no resume is waiting to
+    /// step past it (`Solo::resume_waiting`).
+    fn on_break(&self) -> bool {
+        self.last.paused_by.is_some() && !self.solo.resume_waiting()
     }
 
     fn wait_for_room(&mut self) {
@@ -2127,6 +2279,8 @@ pub(crate) fn current_save(world: &mut World) -> Option<Vec<u8>> {
         script: authority.world.script_state().clone(),
         snapshot,
         stances: authority.world.stance_ids(),
+        power_labels: authority.world.power_labels(),
+        feat_labels: authority.world.feat_labels(),
     };
     Some(save.encode())
 }
@@ -2195,8 +2349,11 @@ fn store(
         script: authority.world.script_state().clone(),
         snapshot,
         stances: authority.world.stance_ids(),
+        power_labels: authority.world.power_labels(),
+        feat_labels: authority.world.feat_labels(),
     };
     let world = save.encode();
+    let copy_world = save.encode_without_authority();
     let story = saves::Story::of(&save, authority.world.level());
     let root = crate::save_view::folder().ok_or("no folder for saves here")?;
     let id = match slot {
@@ -2209,7 +2366,7 @@ fn store(
     // same (`play::load`).
     let bytes = blake3::hash(&world);
     info!(target: "saves", id, tick, %hash, save = %bytes, "saved");
-    Ok((id, meta, world))
+    Ok((id, meta, copy_world))
 }
 
 /// A session started from a save, or from a save's story
@@ -2370,8 +2527,10 @@ fn probe_host_clock_offset(
         step_policy: StepPolicy {
             batch: true,
             async_queue: true,
+            landing: Landing::Always,
         },
         rules: Arc::new(rules::RuleBook::defaults()),
+        mod_inputs: session::mod_hooks::ModInputs::default(),
     };
     install(app.world_mut(), setup)?;
     app.add_systems(Update, advance);
@@ -2386,9 +2545,6 @@ fn probe_host_clock_offset(
             .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_micros(16_667));
         app.update();
-        // Give the async worker a brief window to finish its ~0.1 ms arena ticks
-        // between frames, matching an unsaturated 60 fps session.
-        std::thread::sleep(Duration::from_millis(2));
 
         let authority = app.world().resource::<Authority>();
         if !authority.solo.playing() {
@@ -2660,10 +2816,14 @@ const LIVE_SCREENS: [&str; 5] = [
     "loading",
 ];
 
-fn holds_world(stack: &ui::screen::Stack) -> bool {
-    stack
-        .screens()
-        .any(|screen| !LIVE_SCREENS.contains(&screen.0))
+/// Whether the screens open in `stack` hold the world. They do in a game
+/// played alone while any screen is open that is not in `LIVE_SCREENS`,
+/// and never in a game others can join (`hosting`).
+pub(crate) fn menu_holds_world(hosting: bool, stack: &ui::screen::Stack) -> bool {
+    !hosting
+        && stack
+            .screens()
+            .any(|screen| !LIVE_SCREENS.contains(&screen.0))
 }
 
 struct Ingested {
@@ -2852,18 +3012,9 @@ fn advance(
     let mut stepped = initial_ingest.stepped;
     let mut frame_step_us = initial_ingest.step_us;
     let mut held_up = initial_ingest.held_up;
-    if authority.is_checked_in() && authority.in_flight() > 0 {
-        authority.saturated_frames = authority.saturated_frames.saturating_add(1);
-        if authority.saturated_frames == 1 {
-            authority.landed_per_frame_ema = (initial_ingest.stepped as f64).max(1.0);
-        } else {
-            authority.landed_per_frame_ema +=
-                (initial_ingest.stepped as f64 - authority.landed_per_frame_ema) * 0.2;
-        }
-    } else {
-        authority.saturated_frames = 0;
-    }
-    let saturated = authority.saturated_frames >= 3;
+    let behind = authority.is_checked_in() && authority.in_flight() > 0;
+    authority.pacing.framed(behind, initial_ingest.stepped);
+    let saturated = authority.pacing.saturated();
     if (request.pending.is_some() || reload.0.is_some()) && !authority.world.home() {
         authority.come_home(
             &mut presented,
@@ -2930,8 +3081,13 @@ fn advance(
                 Some(save) => {
                     let seats = authority.last.seats();
                     let tick = authority.last.tick;
-                    let (mut world, mut first) =
-                        crate::play::from_save(&save, &prepared.plan.level, seats, Some(tick))?;
+                    let (mut world, mut first) = crate::play::from_save(
+                        &save,
+                        &prepared.plan.level,
+                        seats,
+                        Some(tick),
+                        authority.world.rule_book(),
+                    )?;
                     // A headless session has no settings, so a save it
                     // loads takes targeted blocks from the environment.
                     let live = matches!(authority.source, Source::Live { .. });
@@ -3069,8 +3225,7 @@ fn advance(
                 authority.reset_checked = true;
                 authority_snapshot.0 = after.clone();
                 authority.view_clock.reset(after.clone());
-                authority.saturated_frames = 0;
-                authority.landed_per_frame_ema = 1.0;
+                authority.pacing.reset();
                 presented.0 = Presented::shared(after.clone());
                 presented.1 = vec![after.clone()];
                 authority.reset_clock(after.tick);
@@ -3150,13 +3305,13 @@ fn advance(
     // pause is a player's own). A replay steps its recorded ticks.
     let movie_up = input.movie_up();
     let live = matches!(authority.source, Source::Live { .. });
-    let mut on_break =
-        live && authority.last.paused_by.is_some() && !authority.solo.resume_waiting();
+    let mut on_break = live && authority.on_break();
     let summary_up = live && input.summary_up() && !authority.solo.hosting();
     let menu_up = live
-        && !authority.solo.hosting()
         && matches!(authority.driver, Driver::Player(None))
-        && ui.as_deref().is_some_and(|ui| holds_world(&ui.stack))
+        && ui
+            .as_deref()
+            .is_some_and(|ui| menu_holds_world(authority.solo.hosting(), &ui.stack))
         && !authority.solo.action_waiting();
     let unseen = picture
         .as_deref()
@@ -3201,7 +3356,7 @@ fn advance(
             &mut frame_step_us,
             &mut held_up,
         );
-        on_break = live && authority.last.paused_by.is_some() && !authority.solo.resume_waiting();
+        on_break = live && authority.on_break();
         waiting = movie_up || on_break || summary_up || menu_up || unseen || photo_up;
     }
     let installing = authority.job.is_some();
@@ -3292,11 +3447,7 @@ fn advance(
         }
         Vec::new()
     } else if matches!(step_mode, StepMode::Queued) {
-        let queue_cap = if saturated {
-            (authority.landed_per_frame_ema.ceil() as u32 + 1).clamp(2, sim::MAX_CATCH_UP)
-        } else {
-            sim::MAX_CATCH_UP
-        };
+        let queue_cap = authority.pacing.queue_cap(saturated);
         let room = queue_cap.saturating_sub(authority.in_flight() as u32);
         // Under saturation, drop unsteppable catch-up time instead of banking
         // multi-frame debt in `residual_ns` (which keeps `in_flight` stuffed
@@ -3651,6 +3802,29 @@ fn advance(
             break;
         }
     }
+    let queue_depth = authority.in_flight();
+    let mut any_landed = any_landed_initial;
+    let mut held_while_waiting = false;
+    if queued && due_len > 0 && authority.job.is_none() {
+        authority.wait_landed(due_len);
+        let caught = ingest_landed(
+            authority,
+            &mut presented,
+            &mut authority_snapshot,
+            &mut world_tick,
+            &mut ui,
+            &mut loading,
+            &mut states,
+        );
+        stepped += caught.stepped;
+        frame_step_us += caught.step_us;
+        any_landed |= caught.stepped > 0;
+        // This says whether a tick that landed during the wait started a
+        // transition or a break, which the frame's earlier checks did not
+        // see.
+        held_while_waiting =
+            caught.held_up && (authority.job.is_some() || (live && authority.on_break()));
+    }
     // Where the play is, for a crash's report.
     let last = &authority.last;
     crate::crash::note(|crumbs| {
@@ -3668,7 +3842,6 @@ fn advance(
             crumbs.conversation = talk.map(|talk| (talk.dialog.clone(), talk.entry));
         }
     });
-    let queue_depth = authority.in_flight();
     let tick_ms = 1000.0 / f64::from(rate.hz());
     let dt_ms = time.delta_secs_f64() * 1000.0;
     let issued_tick = authority
@@ -3677,14 +3850,15 @@ fn advance(
         .and_then(Stepper::issued_tick)
         .unwrap_or(authority.last.tick)
         .max(authority.last.tick);
-    let paused_view = waiting || installing || !playing;
-    let in_flight_ms = crate::view_clock::in_flight_ms(
+    let paused_view = waiting || installing || held_while_waiting || !playing;
+    let unlanded = crate::view_clock::in_flight(
         rate,
         &authority.last,
         issued_tick,
         authority.clock.alpha(),
         paused_view,
     );
+    let in_flight_ms = unlanded.ms();
     let (previous, newest) = match &presented.1[fresh..] {
         [] => (None, None),
         [only] => (None, Some(only.clone())),
@@ -3722,7 +3896,7 @@ fn advance(
         dt_ms,
         scale,
         tick_ms,
-        in_flight_ms,
+        in_flight: unlanded,
         newest_landed: &authority.last,
         queued,
         saturated,
@@ -3740,7 +3914,7 @@ fn advance(
     authority.before = (authority.clock.tick(), authority.clock.alpha());
 
     authority.metrics.max_queue_depth = authority.metrics.max_queue_depth.max(queue_depth);
-    if queued && (queue_depth > 0 || due_len > 0) && !any_landed_initial {
+    if queued && (queue_depth > 0 || due_len > 0) && !any_landed {
         authority.metrics.frames_without_new_tick_while_due += 1;
     }
     let shown_ms = view_ms(&presented.0);
@@ -3956,6 +4130,8 @@ fn write_session(
         snapshot: (*authority.last).clone(),
         script: authority.world.script_state().clone(),
         stances: authority.world.stance_ids(),
+        power_labels: authority.world.power_labels(),
+        feat_labels: authority.world.feat_labels(),
     };
     for (name, bytes) in [("inputs.kjkr", recording), ("end.kjkv", save.encode())] {
         let path = folder.0.join(name);

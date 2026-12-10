@@ -39,6 +39,7 @@ pub mod bark_view;
 pub mod battle_music;
 pub mod blade_fx;
 mod blaster_view;
+mod blasts;
 pub mod block_reticle_view;
 pub mod block_verdict;
 pub mod body_marks;
@@ -84,11 +85,14 @@ pub mod foot_plant_probes;
 mod force_fx;
 mod force_view;
 mod form_view;
+pub mod frame_gen;
+mod fsr_pass;
 mod fx_model;
 mod gait;
 pub mod glow_shell;
 pub mod going_view;
 mod gpu_load;
+pub mod graphics_guard;
 pub mod grapple_view;
 pub mod grass;
 mod grenade_view;
@@ -124,16 +128,22 @@ pub mod lighting_bakes;
 pub mod lobby_guest;
 pub mod lobby_host;
 mod lock_view;
+mod loose_parts;
+mod loose_sim;
+pub mod loose_view;
 mod loot;
 mod made;
 mod map_view;
 pub mod material;
 mod menu_figure;
+#[cfg(feature = "probes")]
+pub use menu_figure::probes as menu_figure_probes;
 mod merchant;
 mod message_log;
 #[cfg(feature = "probes")]
 pub mod minigame_bot;
 mod minigame_view;
+pub mod mod_hooks;
 pub mod model_fx;
 pub mod modules;
 mod motion_proxy;
@@ -151,6 +161,7 @@ mod perf;
 pub mod persona;
 pub mod photo_mode;
 pub mod pick_view;
+mod pipeline_disk_cache;
 pub mod placeable_light;
 pub mod play;
 pub mod play_view;
@@ -164,6 +175,7 @@ mod quad_list;
 mod ragdolls;
 pub mod recoil;
 pub mod report;
+pub mod report_perf;
 pub mod reticle_view;
 pub mod rt_direct;
 pub mod rt_gi;
@@ -178,11 +190,17 @@ pub use minigame_view::takes_view;
 pub use prepasses::load_check_probes;
 pub use ragdolls::doll_fits;
 #[cfg(feature = "probes")]
-pub use ui_view::hide_probes;
+pub use ui_view::{hide_probes, world_rest_probes};
+pub mod catalogue_view;
+pub mod story_watch;
+
 #[cfg(feature = "probes")]
 pub mod held_probes;
+#[cfg(feature = "probes")]
+pub use loose_parts::probes as loose_turn_probes;
 pub mod particle_light;
 mod particle_surfaces;
+mod pass_times;
 pub mod ray_structures;
 mod remote_view;
 pub mod render_facts;
@@ -193,7 +211,10 @@ pub mod rig_timeline;
 pub mod rise_probes;
 pub mod rolloff;
 mod room_queries;
+#[cfg(feature = "probes")]
+pub use room_queries::probes as room_query_probes;
 pub mod runtime;
+pub mod saber_capsule;
 mod saber_flight;
 mod saber_marks;
 pub mod save_view;
@@ -209,6 +230,7 @@ pub use settings::{key_bindings, key_rows};
 pub use warmup::LATE_PIPELINE;
 mod severing;
 pub mod shader_checks;
+pub(crate) mod shader_data;
 pub mod shadow_tiles;
 pub mod shadows;
 pub mod sharpen;
@@ -234,6 +256,7 @@ mod stealth_view;
 mod steam_join;
 pub mod store_verbs;
 pub mod stored_fill;
+pub mod story_stage;
 mod swallow;
 pub mod target_view;
 pub mod temporal;
@@ -670,7 +693,7 @@ pub fn join_session(
         if let Some(sets) = anims.stances().filter(|sets| !sets.is_empty()) {
             data.push(net::handshake::GameFingerprint {
                 game: net::wire::STANCE_GAME.to_string(),
-                digest: sets.digest(),
+                digest: sets.base_digest(),
                 groups: Vec::new(),
             });
         }

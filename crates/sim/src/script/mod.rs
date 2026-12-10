@@ -75,6 +75,8 @@ pub mod xp;
 pub use actions::DOOR_REACH;
 #[cfg(feature = "probes")]
 pub(crate) use engine::MOVE_TO_LOCATION_RANGE;
+#[cfg(feature = "probes")]
+pub(crate) use engine::chooser_casts;
 pub(crate) use engine::immune_effect;
 pub use engine::{CONVERSATION_RANGE, bound};
 pub use engine::{last, local};
@@ -647,6 +649,26 @@ pub fn body_row(
         .or(persona.map(|persona| persona.appearance))
 }
 
+/// Whether `row` (an `appearance.2da` row) has both weapon hands locked in
+/// `equipslotslocked` and thus cannot equip weapons, throw grenades, or use
+/// hand-operated consumables.
+pub fn row_hands_locked(library: Option<&Library>, row: Option<u16>) -> bool {
+    library.zip(row).is_some_and(|(library, row)| {
+        crate::inventory::slots::hands_locked(library.locked_slots(row))
+    })
+}
+
+/// Whether a creature's body (`look`, `facts`, `persona`) has both weapon
+/// hands locked in `appearance.2da` (`equipslotslocked`).
+pub fn body_hands_locked(
+    library: Option<&Library>,
+    look: crate::combat::Look,
+    facts: Option<&crate::module::ObjectData>,
+    persona: Option<&crate::persona::Persona>,
+) -> bool {
+    row_hands_locked(library, body_row(look, facts, persona))
+}
+
 /// The key of `weapondischarge.2da`'s rows every body shares
 /// (`Library::discharge`), beside those of one `appearance.2da` row.
 pub const ANY_BODY: u16 = u16::MAX;
@@ -785,6 +807,15 @@ pub struct Library {
     /// The digest before the talk-table lines were added to it
     /// (`with_talk`). It is zeros without a talk table.
     untalked: [u8; 32],
+    /// `spells.2da` and `feat.2da` `(row, lowercase label)` tables captured for
+    /// save-game remapping across mod load-order changes (not part of the level digest).
+    power_labels: Vec<(u16, String)>,
+    feat_labels: Vec<(u16, String)>,
+    /// The power shapes that mods give their own `spells.2da` rows
+    /// (`with_shapes`).
+    shapes: crate::combat::force::Shapes,
+    /// The lightsaber styles that mods declare (`with_styles`).
+    styles: crate::combat::saber::styles::ModStyles,
 }
 
 /// A script library's digest, and the digests of parts of it. A co-op
@@ -959,7 +990,79 @@ impl Library {
             digest: *hasher.finalize().as_bytes(),
             text_digest: [0; 32],
             untalked: [0; 32],
+            power_labels: Vec::new(),
+            feat_labels: Vec::new(),
+            shapes: crate::combat::force::Shapes::new(),
+            styles: crate::combat::saber::styles::ModStyles::new(),
         }
+    }
+
+    /// The power shapes that mods give their own `spells.2da` rows, in the
+    /// digest when there are any. Two co-op peers whose mods shape rows
+    /// differently therefore have different level digests.
+    pub fn with_shapes(mut self, shapes: crate::combat::force::Shapes) -> Library {
+        if shapes.is_empty() {
+            return self;
+        }
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&self.digest);
+        hasher.update(b"shapes");
+        for &(row, power, level) in shapes.rows() {
+            hasher.update(&row.to_le_bytes());
+            hasher.update(crate::combat::force::shape_name(power).as_bytes());
+            hasher.update(&[0, level]);
+        }
+        self.shapes = shapes;
+        self.digest = *hasher.finalize().as_bytes();
+        self
+    }
+
+    /// The power shapes that mods give their own `spells.2da` rows
+    /// (`with_shapes`).
+    pub fn shapes(&self) -> &crate::combat::force::Shapes {
+        &self.shapes
+    }
+
+    /// The lightsaber styles that mods declare, in the digest when there
+    /// are any. Two co-op peers whose mods declare different styles
+    /// therefore have different level digests.
+    pub fn with_styles(mut self, styles: crate::combat::saber::styles::ModStyles) -> Library {
+        if styles.is_empty() {
+            return self;
+        }
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&self.digest);
+        styles.digest(&mut hasher);
+        self.styles = styles;
+        self.digest = *hasher.finalize().as_bytes();
+        self
+    }
+
+    /// The lightsaber styles that mods declare (`with_styles`).
+    pub fn styles(&self) -> &crate::combat::saber::styles::ModStyles {
+        &self.styles
+    }
+
+    /// Attaches canonical `spells.2da` and `feat.2da` row labels for save
+    /// remapping across mod changes (intentionally omitted from `self.digest`).
+    pub fn with_row_labels(
+        mut self,
+        power_labels: Vec<(u16, String)>,
+        feat_labels: Vec<(u16, String)>,
+    ) -> Library {
+        self.power_labels = power_labels;
+        self.feat_labels = feat_labels;
+        self
+    }
+
+    /// `spells.2da` `(row, lowercase label)` pairs for save remapping.
+    pub fn power_labels(&self) -> &[(u16, String)] {
+        &self.power_labels
+    }
+
+    /// `feat.2da` `(row, lowercase label)` pairs for save remapping.
+    pub fn feat_labels(&self) -> &[(u16, String)] {
+        &self.feat_labels
     }
 
     /// The conversations (by lowercase resref) and their voiced lines'
@@ -975,7 +1078,8 @@ impl Library {
         }
         let mut hasher = blake3::Hasher::new();
         hasher.update(&self.digest);
-        for (name, dlg) in dialogues {
+        for (name, mut dlg) in dialogues {
+            dialogue::fixes::apply(&name, &mut dlg);
             let mut out = crate::wire::Writer::default();
             crate::pack::encode_dlg(&dlg, &mut out);
             hasher.update(name.as_bytes());
@@ -1568,7 +1672,8 @@ impl Library {
     }
 
     /// How far (degrees) the head of a body of `appearance.2da` row
-    /// `appearance` turns from it; 0 for a row it doesn't know.
+    /// `appearance` turns from it; 0 for a row it doesn't know, and for a
+    /// row whose `headtrack` is 0 (`asset_odyssey::creature::head_arc_h`).
     pub fn head_arc(&self, appearance: u16) -> f32 {
         self.head_arcs
             .get(usize::from(appearance))
@@ -2686,14 +2791,15 @@ pub(crate) fn made_sheet(made: &Made, changes: &[Change]) -> crate::combat::Shee
 }
 
 /// Whether the object `made` starts hidden: the latest `EnableRendering` a
-/// script called on it in the step that made it hid it. The object is put in
-/// the world after the step's changes, so it would miss the change otherwise.
+/// script called on it in the step that made it, or else its template's
+/// `WillNotRender`. The object is put in the world after the step's changes,
+/// so it would miss the change otherwise.
 pub(crate) fn made_hidden(made: &Made, changes: &[Change]) -> bool {
     last_change(changes, |change| match *change {
         Change::Render { who, enabled } if who == made.id => Some(!enabled),
         _ => None,
     })
-    .unwrap_or(false)
+    .unwrap_or(made.facts.will_not_render)
 }
 
 /// A faction set at run time (`None`: the sheet's) after a creature joins
@@ -2767,9 +2873,22 @@ pub enum Change {
     Animate { who: ObjectId, play: (u16, u32) },
     /// As `Animate`, but a body already playing that clip goes on with it.
     KeepAnimating { who: ObjectId, play: (u16, u32) },
-    /// `who` stops `animation` if it plays it until stopped (`u32::MAX`): a
-    /// conversation's looping gesture whose entry has gone.
+    /// Conversation `talk`'s line has `who` play a gesture for `ms`
+    /// (`u32::MAX`: a loop, until a line ends it), over what it played
+    /// (`combat::gesture`, `Fighter::gesture`).
+    Gesture {
+        who: ObjectId,
+        play: (u16, u32),
+        talk: u32,
+    },
+    /// `who`'s looping gesture `animation` ends, its line gone: the body
+    /// goes back to what the gesture went over (`Fighter::end_gesture`). A
+    /// script's loop is no gesture and goes on.
     StopAnimating { who: ObjectId, animation: u16 },
+    /// `who` stands up from any loop it sits or meditates in as a player
+    /// starts a conversation with it, unless it lies down or is stunned or
+    /// dead (`Fighter::debilitated`): its gesture is forgotten too.
+    ResetDialogPose { who: ObjectId },
     /// `who` struck by a scene's shot that landed without its bolt, its
     /// answer row `row` (`effects::blows::struck`).
     Struck { who: ObjectId, row: u16 },
@@ -3327,6 +3446,22 @@ impl Step<'_> {
                     && !self.out.made.iter().any(|made| made.id == who))
     }
 
+    /// Whether any non-AI story work is still queued to run (delayed commands,
+    /// pending scripts, or queued conversations / story code actions), so an
+    /// unlocked covering fade may still be lifted by it.
+    pub(super) fn story_work_pending(&self) -> bool {
+        self.state.pending.iter().any(|p| !p.ai)
+            || self.state.delayed.iter().any(|d| !d.ai)
+            || self.state.actions.values().any(|queue| {
+                queue.iter().any(|queued| {
+                    matches!(
+                        queued.action,
+                        Action::Converse { .. } | Action::Code { ai: false, .. }
+                    )
+                })
+            })
+    }
+
     /// A player closed the party selection screen (`View::chosen`): the
     /// forced companions and those picked make the party, each on its
     /// creature here if it stands, else made beside the player; the others
@@ -3882,11 +4017,15 @@ impl Step<'_> {
                     // first door in its entrance scene (`a_entrance_cs`).
                     &Action::Door { door, open } => {
                         self.within_reach(id, thing, legs_free, door, |step| {
-                            step.out.changes.push(Change::Door {
-                                door,
-                                open,
-                                by: who,
-                            });
+                            if open {
+                                step.open_door(who, door);
+                            } else {
+                                step.out.changes.push(Change::Door {
+                                    door,
+                                    open,
+                                    by: who,
+                                });
+                            }
                         })
                     }
                     &Action::UseObject { object } => {
@@ -4296,8 +4435,8 @@ impl Step<'_> {
         let talent = self.library.spell(row);
         let ms = talent.cast_ms;
         if starting {
-            let able =
-                thing.character.is_some() && (cheat || engine::can_cast(self.view, thing, row));
+            let able = thing.character.is_some()
+                && (cheat || engine::can_cast(self.view, thing, row, self.library));
             // Both executables' cast action ends at once when the items
             // worn bar the power, a cheat's too; the AI picks such a power
             // as it would any other (`ModuleData::power_barred`).
@@ -4348,7 +4487,9 @@ impl Step<'_> {
             {
                 *fake = true;
             }
-            if let Some(cost) = engine::cast_cost(self.view, thing, row).filter(|_| !cheat) {
+            if let Some(cost) =
+                engine::cast_cost(self.view, thing, row, self.library).filter(|_| !cheat)
+            {
                 self.out.changes.push(Change::Pay { who, cost });
             }
             let (object, at) = match target {
@@ -4654,13 +4795,29 @@ impl Step<'_> {
                     .insert((pending.caller.0, last::PATTERN), bits);
             }
             let entered = hooked(Hook::Enter);
+            let exited = hooked(Hook::Exit);
+            let clicked = hooked(Hook::Click);
+            if pending.perception == 0
+                && let Some(who) = pending.entering
+            {
+                let caller = pending.caller.0;
+                if entered {
+                    self.state.last.insert((caller, last::ENTERED), who.0);
+                }
+                if exited {
+                    self.state.last.insert((caller, last::EXITED), who.0);
+                }
+                if clicked {
+                    self.state.last.insert((caller, last::CLICKED), who.0);
+                }
+            }
             let on_enter = kind == Some(ObjectKind::Trigger) && entered;
             let cue = pending.entering.filter(|_| on_enter).map(|entering| Cue {
                 trigger: pending.caller,
                 entering,
             });
             let comings = matches!(kind, Some(ObjectKind::Trigger | ObjectKind::Encounter))
-                && (entered || hooked(Hook::Exit));
+                && (entered || exited);
             let guest = pending
                 .entering
                 .filter(|&body| comings && self.view.guest_companion(&self.state.party, body));
@@ -5015,6 +5172,7 @@ pub fn run_due_with_rules(
         .map(|delayed| delayed.order)
         .collect();
     let destroyed_before = step.out.destroyed.len();
+    let mut dropped_story_delayed = false;
     while step.runs < RUNS_PER_STEP {
         let Some(due) = step.state.next_due(view.now_ms) else {
             break;
@@ -5024,17 +5182,38 @@ pub fn run_due_with_rules(
                 && step.out.destroyed[destroyed_before..].contains(&due.caller)
         };
         if step.gone(due.caller) && !due_before_destroyed() {
+            dropped_story_delayed |= !due.ai;
             continue;
         }
         step.run_delayed(&due);
     }
     step.advance();
     dialogue::advance(&mut step);
+    // QUIRKS.md Q-0767: if a destroyed caller dropped a non-AI delayed command
+    // (for example a cutscene NPC destroyed before its delayed `SetGlobalFadeIn`
+    // fired) and no conversations, transitions, or story work remain, lift any
+    // unlocked covering fade so the player is not stranded on a black screen.
+    if dropped_story_delayed
+        && !step.out.lost
+        && step.out.new_module.is_none()
+        && step.out.world_fade_in(view) == crate::snapshot::WorldFadeIn::Done
+        && step.state.talk.conversations.is_empty()
+        && step.state.talk.asked.is_empty()
+        && !step.story_work_pending()
+        && let Some(fade) = step.out.fade(view).filter(|fade| fade.out && !fade.locked)
+    {
+        step.out.fade = Some(fade.lifted(view.now_ms));
+        step.report.line(
+            "lifted orphaned fade after destroyed caller dropped delayed command".to_string(),
+        );
+    }
     pazaak::leaving_module(&mut step);
     pazaak::engaged_stop_watching(&mut step);
     step.levels();
     step.state.dress_changed(library.items(), view, step.out);
+    light_cutscene_sabers(view, step.state, step.out);
     step.summary_closed();
+    step.level_up_dlg();
     // A module a script started: the party leaves it as this step ends,
     // so its leaving's events run now, in the module they belong to.
     if step.out.new_module.is_some() {
@@ -5050,6 +5229,99 @@ pub fn run_due_with_rules(
             state.galaxy.selected = Some(planet);
             state.pending.push(Pending::new(TRAVEL_SCRIPT, player));
         }
+    }
+}
+
+/// Whether a scripted animation played during a conversation or cutscene
+/// should ignite an equipped lightsaber: `ANIMATION_LOOPING_READY` (`19`),
+/// `ANIMATION_FIREFORGET_ACTIVATE` (`115`, used by `a_createpcsaber` and
+/// `a_atrisweapon` in `262tel`), and TSL's `animations.2da` lightsaber and
+/// melee combat, ready, wield, flourish, and saber-throw rows (`10_000 + row`
+/// or `20_000 + row`).
+fn lights_cutscene_saber(animation: u16) -> bool {
+    if matches!(animation, 19 | 115) {
+        return true;
+    }
+    let row = if (10_000..20_000).contains(&animation) {
+        animation - 10_000
+    } else if (20_000..30_000).contains(&animation) {
+        animation - 20_000
+    } else {
+        return false;
+    };
+    matches!(row, 69 | 71 | 94..=216 | 376..=378 | 386..=454)
+}
+
+/// Ignites an equipped lightsaber when a conversation or cutscene plays a
+/// lightsaber-activation, ready, flourish, or combat animation on a creature
+/// holding one (`a_createpcsaber` in `262tel`, lightsaber-form training
+/// cutscenes in mods like Expanded Jedi Training), unless the same step
+/// explicitly called `SetLightsaberPowered` for that creature.
+fn light_cutscene_sabers(view: &View, state: &State, out: &mut Out) {
+    let talking = !state.talk.conversations.is_empty() || state.has_pending_talk();
+    if !talking {
+        return;
+    }
+    let mut to_light: Vec<ObjectId> = Vec::new();
+    for change in &out.changes {
+        let (who, animation) = match *change {
+            Change::Animate {
+                who,
+                play: (animation, _),
+            }
+            | Change::KeepAnimating {
+                who,
+                play: (animation, _),
+            }
+            | Change::Gesture {
+                who,
+                play: (animation, _),
+                ..
+            } => (who, animation),
+            _ => continue,
+        };
+        if !lights_cutscene_saber(animation) || to_light.contains(&who) {
+            continue;
+        }
+        let explicit_power = out
+            .changes
+            .iter()
+            .any(|c| matches!(c, Change::SaberPower { who: target, .. } if *target == who));
+        if explicit_power {
+            continue;
+        }
+        let sheet = out
+            .changes
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Change::Sheet { who: target, sheet } if *target == who => Some(*sheet),
+                _ => None,
+            })
+            .or_else(|| view.thing(who).and_then(|t| t.character).map(|c| c.worn))
+            .or_else(|| {
+                out.made
+                    .iter()
+                    .find(|m| m.id == who)
+                    .and_then(|m| m.facts.sheet)
+            });
+        let has_saber = sheet.is_some_and(|sheet| {
+            sheet
+                .weapons
+                .iter()
+                .flatten()
+                .any(|w| matches!(w.delivery, crate::combat::sheet::Delivery::Saber(_)))
+        });
+        if has_saber {
+            to_light.push(who);
+        }
+    }
+    for who in to_light {
+        out.changes.push(Change::SaberPower {
+            who,
+            on: true,
+            held: true,
+        });
     }
 }
 

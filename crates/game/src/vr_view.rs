@@ -1345,7 +1345,7 @@ fn light_eyes(
         let bloom = enhanced && visual.bloom_strength > 0.0;
         match (bloom, bloomed) {
             (true, false) => {
-                eye.try_insert(crate::rolloff::bloom(visual.bloom_strength));
+                eye.try_insert(crate::rolloff::bloom(visual.bloom_strength, visual.tonemap));
             }
             (false, true) => {
                 eye.try_remove::<bevy_post_process::bloom::Bloom>();

@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `80904f0ee93e0096`.
+Edition `bd0ac65166996b4d`.
 
 ## Contents
 
@@ -21,7 +21,7 @@ Edition `80904f0ee93e0096`.
   - [The Action Bar and the Power Wheel](#controls-bar)
   - [Grenades and Items](#controls-items)
   - [Fists](#controls-unarmed)
-  - [Grabs (Advanced rules)](#controls-grab)
+  - [Grabs](#controls-grab)
   - [Rolls, Getting Up and Stealth](#controls-moving)
 - [Combat](#combat)
   - [Damage](#combat-damage)
@@ -248,6 +248,7 @@ Edition `80904f0ee93e0096`.
   - [Character Creation](#progression-creation)
   - [Party Size](#progression-party)
   - [Influence](#progression-influence)
+  - [Alignment Mastery](#progression-mastery)
 - [The World](#world)
   - [Heartbeat](#world-timings)
   - [Factions](#world-factions)
@@ -330,6 +331,7 @@ Edition `80904f0ee93e0096`.
   - [Disarms](#duel-disarm)
   - [Difficulty](#duel-difficulty)
   - [Swing Speed](#duel-speed)
+  - [Punch Chains](#duel-fists)
   - [Blaster Bolts](#duel-bolts)
   - [Saber Locks](#duel-locks)
   - [Saber Wear](#duel-wear)
@@ -752,79 +754,124 @@ Letting go after choosing uses nothing.
 
 ### <a id="controls-unarmed"></a>Fists
 
-With no weapon in hand, hold [Attack] to punch. The character punches with
-the left fist, then the right. Fists have no swing directions. Under Jedi
-Academy's rules the character throws one punch each round, and fists have
-no special attacks.
+With no weapon in hand, hold [Attack] to punch. Fists have no swing
+directions. Under both rule sets, the character punches again as soon as
+the last punch ends. Each press of [Attack] throws a punch, and holding
+[Attack] keeps punching. A press made during a punch is remembered, and the
+next punch follows as soon as the current one ends.
 
-Under the Advanced rules the character punches again as soon as the last
-punch ends. Each press of [Attack] throws a punch, and holding [Attack]
-keeps punching. A press made during a punch is remembered, and the next
-punch follows as soon as the current one ends. Each punch deals a smaller
-share of damage, so the punches of one round deal as much damage together
-as the single punch of Jedi Academy's rules. Weapon effects that trigger on
-a hit trigger by the same share, so they do not trigger more often in a
-round.
+The punches form a chain. The character throws 2
+quick punches, first with the left fist and then with the right, and the
+next punch is a finisher. A finisher is a longer blow that deals more damage,
+and it strikes partway through. Each style has three finishers, and the
+character throws one of them at random. A character who stops punching for
+1800 ms starts the chain again from the first punch.
+
+Each punch deals a part of a round's damage that matches how long it takes,
+so the punches of one round deal as much damage together as one round's
+attack. Weapon effects that trigger on a hit trigger by the same part, so
+they do not trigger more often in a round.
 
 With a stun baton or a plasma torch in hand, hold [Attack] to swing it. The
 character swings first one way and then the other, and each swing flows into
 the next. The character can walk while swinging. A baton swings about four
 times a round, and each hit deals about a quarter of a round's damage.
 
-[Next feat attack] chooses which melee feat the fists or a stun baton use:
-Power Attack, Critical Strike or Flurry. Each press moves on to the next
-feat the character knows, and then to no feat. Every punch uses the chosen
-feat. Flurry makes every punch come sooner, under both rule sets.
+[Next feat attack] and [Saber style] choose the style the fists punch in.
+Power Attack is the strong style. Its punches and finishers play at
+80% of the normal speed. Critical Strike, or no feat,
+is the medium style, at 100% speed. Flurry is the fast
+style, at 125% speed. Under the Advanced rules, a punch
+uses 2 Stamina in the strong style,
+1 in the medium style and
+1 in the fast style. Under Jedi Academy's rules,
+punches use no Stamina. A stun baton uses [Next feat attack]. One round of
+punches deals the same damage in every style.
 
-Under the Advanced rules, a character with no weapon can also kick. Press
-[Kick] right after a punch to follow it with a spinning kick. The player can
-press [Kick] from the moment the fist is fully out until
-0.3 seconds after the punch ends. This works whether or not
-the punch hit anyone. The spinning kick hits
-every enemy around the character. The next punch waits until the spinning
-kick is over. A spinning kick after a punch never adds a second blow of
-that punch.
+Under both rule sets, a character with no weapon can also kick with [Kick]
+or [Alt attack], on the ground or in the air. Tap the key to throw a quick
+kick. A quick kick staggers the target, and never knocks it down. A target
+that a quick kick staggered cannot be staggered by another quick kick for
+2000 ms. Hold the key to charge a heavy kick, and
+release it to kick. A full charge takes 800 ms. A heavy
+kick can knock the target down. A player that a kick knocked down cannot be
+knocked down by another kick for 3000 ms. Any other
+character cannot be knocked down again for 5000 ms.
+Under the
+Advanced rules, a quick kick uses 12 Stamina, and
+charging uses up to 16 more. Under Jedi
+Academy's rules, kicks use no Stamina.
 
-Press [Kick] with [Strafe left] or [Strafe right] while another character
-stands on each side of the kicking character, within
-2.5 meters. The kicking character then does a split
-kick, which kicks both of them at once, whether they are enemies or
-companions. The split
-kick plays at 60% of its normal speed. Every
-kick, the spinning kick and the split kick included, uses up
-40 Stamina. A kick with no weapon in hand also deals
-the character's Strength modifier and Unarmed Specialist dice as extra
-damage. Under Jedi Academy's rules, a character with
-no weapon cannot kick.
+Press [Kick] or [Alt attack] right after a punch to follow it with a
+spinning kick. Under the Advanced rules, a spinning kick uses
+18 Stamina. The player can press the key from the
+moment the fist is fully out until 0.3 seconds after the
+punch ends, whether or not the punch hit anyone. The spinning kick hits every
+enemy around the character. The next punch waits until the spinning kick is
+over. A spinning kick after a punch never adds a second blow of that punch.
 
-### <a id="controls-grab"></a>Grabs (Advanced rules)
+Press [Kick] or [Alt attack] with [Strafe left] or [Strafe right] while
+another character stands on each side of the kicking character, within
+2.5 meters. The kicking character then jumps into
+a split kick, which kicks both of them at once, whether they are enemies or
+companions. The split kick plays at 60% of its
+normal speed. Under the Advanced rules, it uses
+18 Stamina. A character with too little Stamina
+for it kicks to that side instead.
 
-Under the Advanced rules, a character with no weapon in hand grabs the enemy
-in front with [Alt attack]. The enemy must stand within a punch's reach. A
-grab uses 40 Stamina, and a character with less cannot
-grab. Beasts and droids cannot be grabbed.
+A kick with no weapon in hand also deals the character's Strength modifier
+and Unarmed Specialist dice as extra damage under both rule sets.
 
-A grab is rolled like an attack. It holds far more often on an enemy that
-has less than 40% of its health left. Such an
-enemy counts its Defense 10 lower. Any other enemy
-counts its Defense 5 higher. A grab that misses
-leaves the character stumbling for a moment, unable to act.
+### <a id="controls-grab"></a>Grabs
+
+Under both rule sets, a character with no weapon in hand grabs the enemy in
+front of them with [Saber throw/kata/ranged feat]. The enemy must stand
+within a punch's reach. Under the Advanced rules, starting a grab uses
+12 Stamina, and a grab that holds uses
+13 more. Under Jedi Academy's rules, a grab uses no
+Stamina. Beasts and droids cannot be grabbed.
+
+An enemy who faces the grabber with a ready blade parries the grab and
+pushes the grabber back. A blade is ready when it is a lit lightsaber or
+another melee weapon, and the enemy is not tired, staggered or in the middle
+of a swing. A grab from behind is never parried.
+
+An enemy who does not parry makes a Fortitude save. The save's difficulty is
+10, plus half the grabber's level, plus the grabber's Strength modifier, plus
+the grabber's Unarmed Specialist ranks. An enemy with an opening takes a
+-5 penalty on the save. An enemy has an
+opening when it is staggered or tired, when it has less than
+40% of its health, or when it is grabbed from
+behind. An enemy who makes the save breaks free. An enemy with the Force
+pushes the grabber back and knocks them down. Any other enemy shoves the
+grabber away into a stumble. A character let go by a grab cannot be grabbed
+again for 5000 ms.
 
 A grab that holds plays a finisher on both characters. A movement key picks
-the finisher. The key held when the grab reaches the enemy picks it. When
-no key is held then, the key held when [Alt attack] was pressed picks it.
-When no key is held at either moment, the first finisher plays. No key or
-[Forward] punches the enemy and knocks it down. [Strafe left] or
-[Strafe right] catches its kick by the foot, swings it over and slams it to
-the ground, knocking it down. [Backward] chokes it and throws it to
-the ground. Each blow of a finisher deals the damage of
-a whole round of punches, and it always hits. An enemy that a blow would
-kill dies when the finisher lets it go. After [Backward], such an enemy
-dies as it is thrown and flies limp. While a finisher plays, neither
-character can attack, change weapons or use anything. Knocking the grabber down breaks the grab. Pushing
-the two apart breaks it too, once they stand about 40% farther apart than
-the finisher placed them. Enemies with bare hands grab too, but only a character
-below 40% of its health.
+the finisher. The key held when the grab reaches the enemy picks it. When no
+key is held then, the key held when [Saber throw/kata/ranged feat] was
+pressed picks it. When no key is held at either moment, the first finisher
+plays. No key or [Forward] punches the enemy and knocks it down.
+[Strafe left] or [Strafe right] catches its kick by the foot, swings it over
+and slams it to the ground, knocking it down. [Backward] chokes it and throws
+it to the ground.
+
+Against a healthy enemy, all the finisher's blows together deal
+125 hundredths of a round's damage. Against an
+enemy with less than 40% of its health, they
+deal 225 hundredths. A grab from behind
+deals the same against an enemy with 60% of its
+health or less. An enemy that a blow would kill dies when the finisher lets
+it go. After [Backward], such an enemy dies as it is thrown and flies limp.
+
+While a finisher plays, neither character can attack, change weapons or use
+anything, and Stamina does not refill. Knocking the grabber down breaks the
+grab. Pushing the two apart breaks it too, once they stand about 40% farther
+apart than the finisher placed them.
+
+Enemies with bare hands grab too. An enemy only grabs a character with less
+than 40% of its health, and never one who faces
+it with a ready blade.
 
 ### <a id="controls-moving"></a>Rolls, Getting Up and Stealth
 
@@ -2201,6 +2248,12 @@ For one round after a burst, inflicts -4 (Rapid Shot), -2 (Improved), or -1 (Mas
 
 <sub>Source: the feats' descriptions. Code: `sim::combat::specials::Special::exposure`.</sub>
 
+<a id="feats-specials-rapid-shot-min-cadence-ms"></a>**Rapid Shot Minimum Cadence** = **0.35 seconds** (`350 ms`) · `feats.specials.rapid_shot.min_cadence_ms`
+
+Each shot of a Rapid Shot burst counts at least 0.35 seconds of attack time when scaling damage and setting burst recovery. Repeating blasters fire faster than 0.35 seconds per shot, so this floor raises their Rapid Shot damage per bolt and burst recovery to match a blaster rifle.
+
+<sub>Source: ours (matching Blaster Rifle refire rate for heavy weapon Rapid Shot). Code: `sim::combat::specials::pull`.</sub>
+
 #### <a id="feats-specials-sniper-shot"></a>Sniper Shot
 
 Hold [Saber throw/kata/ranged feat] for
@@ -2248,6 +2301,12 @@ The owner asked on 2 November 2026 for Sniper Shot to be much more accurate. Wit
 Inflicts -5 Defense for one round after firing.
 
 <sub>Source: the feats' descriptions. Code: `sim::combat::specials::Special::exposure`.</sub>
+
+<a id="feats-specials-sniper-shot-min-cadence-ms"></a>**Sniper Shot Minimum Cadence** = **0.35 seconds** (`350 ms`) · `feats.specials.sniper_shot.min_cadence_ms`
+
+A steadied Sniper Shot counts at least 0.35 seconds of attack time when scaling damage. Repeating blasters fire faster than 0.35 seconds per shot, so this floor raises their Sniper Shot damage to match a blaster rifle.
+
+<sub>Source: ours (matching Blaster Rifle cadence floor for Sniper Shot). Code: `sim::combat::specials::pull`.</sub>
 
 ### <a id="feats-sneak-attack"></a>Sneak Attack
 
@@ -3095,7 +3154,7 @@ included. Each grenade also has its own secondary effect. A character who
 makes a successful Reflex save takes half damage.
 
 A roll of 20 on the save always succeeds, and a roll of 1 always fails. A
-stun, paralysis or entanglement lasts at most 3 seconds. After
+stun, paralysis or entanglement lasts at most 30 seconds. After
 it ends, the character is immune to these effects for
 1 second. Enemies sometimes throw grenades at targets
 between 4 and 12 meters away.
@@ -3223,11 +3282,11 @@ Deals 20 piercing damage.
 
 ### <a id="grenades-stun"></a>Concussion Grenade
 
-Deals no damage. Stuns targets on a failed Reflex save (DC 15) for up to 3 seconds.
+Deals no damage. Stuns targets on a failed Reflex save (DC 15) for up to 9 seconds.
 
 <a id="grenades-stun-hold-ms"></a>**Stun Duration** = **9 seconds** (`9000 ms`) · `grenades.stun.hold_ms`
 
-Stuns for 9 seconds (capped at 3 seconds).
+Stuns for 9 seconds (capped at 30 seconds).
 
 <sub>Source: the item's description. Code: `sim::combat::grenades::effect`.</sub>
 
@@ -3293,17 +3352,17 @@ Dexterity loss lasts 30 seconds.
 
 ### <a id="grenades-adhesive"></a>Adhesive Grenade
 
-Deals no damage. Entangles everyone in the blast for up to 3 seconds (no save).
+Deals no damage. Entangles everyone in the blast for up to 15 seconds (no save).
 
 <a id="grenades-adhesive-hold-ms"></a>**Entangle Duration** = **15 seconds** (`15000 ms`) · `grenades.adhesive.hold_ms`
 
-Entangles for 15 seconds (capped at 3 seconds).
+Entangles for 15 seconds (capped at 30 seconds).
 
 <sub>Source: the item's description. Code: `sim::combat::grenades::effect`.</sub>
 
 ### <a id="grenades-cryoban"></a>CryoBan Grenade
 
-Deals 20 cold damage and paralyzes for up to 3 seconds (Reflex save DC 15 for half damage and no paralysis).
+Deals 20 cold damage and paralyzes for up to 6 seconds (Reflex save DC 15 for half damage and no paralysis).
 
 <a id="grenades-cryoban-points"></a>**Damage** = **20 points** · `grenades.cryoban.points`
 
@@ -3313,7 +3372,7 @@ Deals 20 cold damage.
 
 <a id="grenades-cryoban-hold-ms"></a>**Paralysis Duration** = **6 seconds** (`6000 ms`) · `grenades.cryoban.hold_ms`
 
-Paralyzes for 6 seconds (capped at 3 seconds).
+Paralyzes for 6 seconds (capped at 30 seconds).
 
 <sub>Source: the item's description. Code: `sim::combat::grenades::effect`.</sub>
 
@@ -4826,13 +4885,13 @@ An air kick can strike only from 0.1 seconds after it starts until 0.25 seconds 
 
 <sub>Source: JA: knock-back. Code: `sim::combat::saber::kick::kick`.</sub>
 
-<a id="saber-moves-kicks-spin-ms"></a>**Spin Kick Timing** = **0.4 seconds / 1.2 seconds** (`400 / 1200 ms`) · `saber_moves.kicks.spin_ms`
+<a id="saber-moves-kicks-spin-ms"></a>**Spin Kick Timing** = **0.6 seconds / 1.4 seconds** (`600 / 1400 ms`) · `saber_moves.kicks.spin_ms`
 
-from **0.4 seconds** · to **1.2 seconds**
+from **0.6 seconds** · to **1.4 seconds**
 
-The spin kick strikes from 0.4 seconds to 1.2 seconds after it starts.
+The spin kick strikes from 0.6 seconds to 1.4 seconds after it starts.
 
-<sub>Source: JA: knock-back. Code: `sim::combat::saber::kick::kick`.</sub>
+<sub>Source: JA: knock-back (offset +200 ms to match leg sweep). Code: `sim::combat::saber::kick::kick`.</sub>
 
 <a id="saber-moves-kicks-spin-slice-ms"></a>**Spin Kick Rate** = **0.1 seconds** (`100 ms`) · `saber_moves.kicks.spin_slice_ms`
 
@@ -5453,17 +5512,18 @@ party, or during a friendly-fire duel. Any other character counts as in
 combat while targeting, engaging or chasing a foe, and for
 8 seconds after the character's last attack and after the
 last attack against the character.
-A Force Jump
-and a toggled power, such as Force Speed or Force Armor, do not stop
-regeneration. Force points stop regenerating while the character uses
-lightning or a grip power, makes a lightsaber special attack or has a
-thrown lightsaber in the air. A drain power does not stop regeneration in
-this way. Each drain strike pauses it instead, as described under Drain
-Life. Out of combat, the next point returns one full regeneration interval
-after a pause ends. A power that the character keeps going by keeping its
+Force points do not regenerate during a Force Jump, nor while a toggled
+power such as Force Speed, Force Armor, Force Immunity, Affect Mind,
+Fury or Force Sight is active. Force points stop regenerating while the
+character uses lightning or a grip power, makes a lightsaber special
+attack or has a thrown lightsaber in the air. A drain power does not stop
+regeneration in this way. Each drain strike pauses it instead, as described
+under Drain Life. Out of combat, the next point returns one full
+regeneration interval after a pause ends. A power that the character keeps going by keeping its
 key pressed costs its Force points once for the first
-0.5 seconds. After that, it costs the same amount again for
-every second it continues. A character without the Force has a Stamina bar
+0.5 seconds. After that, it costs the same amount again over
+every 2 seconds when the power's script runs, or
+every second when it does not. A character without the Force has a Stamina bar
 instead of Force points. Stamina always refills in
 15 seconds, in combat and out of it.
 
@@ -5521,20 +5581,28 @@ a weapon.
 ### <a id="force-channel"></a>Lightning and Drain
 
 One use of a lightning or drain power lasts 0.5 seconds. At
-ranks 1 and 2, the power strikes the first target in the Jedi's line of
-sight, up to 15 meters away. At rank 3, it strikes
-everyone in a cone in front of the Jedi. When the power's script runs, one
-use strikes once, runs the script once and costs the listed Force points
-once. A Jedi who keeps the key pressed uses the power again as soon as its
-delay is over.
+ranks 2 and 3, the Jedi can keep the power going by keeping its key
+pressed. At ranks 1 and 2, the power strikes the first target in the
+Jedi's line of sight, up to 15 meters away. At rank 3,
+it strikes everyone in a cone in front of the Jedi.
 
 Shock, Force Lightning, Force Storm, Drain Life, Death Field and Drain
 Force run the power's own script when it is available, and the script sets
-the damage. When the script does not run, the power strikes once every
-0.05 seconds while it is active. At ranks 2 and 3, the Jedi
-can then keep the power going by keeping its key pressed. It costs its
-Force points once for the first 0.5 seconds, and the same
-amount again for every second it continues.
+the damage. When the power's script runs, it strikes at once and then
+once every 2 seconds for as long as the key stays
+pressed. It costs its Force points once for the first
+0.5 seconds, and the same amount again over every
+2 seconds it continues. Each strike rolls the
+target's resistance, saving throw and damage once. The target's damage
+resistance and energy shield then reduce the damage once. What is left
+is dealt in equal parts, one every 0.25 seconds,
+over the next 2 seconds. The healing that Drain
+Life and Death Field give the Jedi, and the Force points that the drain
+powers take and give, are dealt out in the same way. The target receives
+every part of a strike even when the Jedi lets go of the key early. When
+the script does not run, the power strikes once every
+0.05 seconds while it is active, and costs its Force points
+again for every second it continues.
 
 <a id="force-channel-tick-ms"></a>**Strike Interval** = **0.05 seconds** (`50 ms`) · `force.channel.tick_ms`
 
@@ -5545,15 +5613,30 @@ When the power's script does not run, the power hits every 0.05 seconds while it
 <a id="force-channel-run-ms"></a>**Lightning and Drain Duration** = **0.5 seconds** (`500 ms`) · `force.channel.run_ms`
 
 One use of a lightning or drain power lasts 0.5 seconds, and
-the Jedi pays its Force points when it starts. When the power's script
-does not run, the Jedi can keep the power going by keeping the key
-pressed. The Jedi then pays the same amount again for each second the
-power continues.
+the Jedi pays its Force points when it starts. At ranks 2 and 3, the Jedi
+can keep the power going by keeping the key pressed, paying the same
+amount again over each 2 seconds when the power's
+script runs or each second when it does not.
 
 This time also applies to grip powers. If a target resists Choke, the grip
 ends after this time.
 
 <sub>Source: JA. Code: `sim::combat::force::channel_cost`.</sub>
+
+<a id="force-channel-impact-every-ms"></a>**Scripted Strike Interval** = **2 seconds** (`2000 ms`) · `force.channel.impact_every_ms`
+
+When the power's script runs, a held lightning or drain power strikes immediately and then once every 2 seconds while kept going.
+
+<sub>Source: ours (Force rebalance pacing with continuous JA channeling). Code: `sim::world::powers::Cast::run`.</sub>
+
+<a id="force-channel-stream-every-ms"></a>**Strike Part Interval** = **0.25 seconds** (`250 ms`) · `force.channel.stream_every_ms`
+
+When the power's script runs, the damage of each strike is dealt in equal
+parts, one every 0.25 seconds, over
+2 seconds. The healing and Force points of drain
+powers are dealt out in the same way.
+
+<sub>Source: ours (a continuous beam over KOTOR's rolls). Code: `sim::world::harm::hurt`.</sub>
 
 <a id="force-channel-delay-ms"></a>**Lightning and Drain Delay** = **3 seconds / 1.5 seconds** (`3000 / 1500 ms`) · `force.channel.delay_ms`
 
@@ -6114,17 +6197,17 @@ Heals you and every wounded party member within 6.5 meters
 Heal). Restores 50% of max Vitality if 1 character
 is healed, 33% if 2 are healed, or
 25% if 3 or more are healed. Each use costs
-2 times the Force points its description lists,
+1 times the Force points its description lists,
 before alignment and room adjustments. Costs no Force points if no one in
 range is wounded.
 
 When the power's script runs, the script sets the amount healed.
 
-<a id="force-heal-cost-times"></a>**Healing Cost Multiplier** = **×2** · `force.heal.cost_times`
+<a id="force-heal-cost-times"></a>**Healing Cost Multiplier** = **×1** · `force.heal.cost_times`
 
-Cure, Heal and Master Heal cost 2 times the Force points their descriptions list, before alignment and room adjustments.
+Cure, Heal and Master Heal cost 1 times the Force points their descriptions list, before alignment and room adjustments.
 
-<sub>Source: the owner's decision, 2026-11-30. Code: `sim::module::ModuleData::power_cost`.</sub>
+<sub>Source: KOTOR spells.2da (the owner's decision, 2026-12-05). Code: `sim::module::ModuleData::power_cost`.</sub>
 
 <a id="force-heal-reach"></a>**Heal Range** = **6.5 meters / 9.8 meters / 13 meters** (`256 / 384 / 512 units`) · `force.heal.reach`
 
@@ -7961,8 +8044,7 @@ keeps firing.
 Every few seconds, the creature checks that it can still see its target. If
 it cannot, it runs to a spot with a view of the target and waits a moment
 there before it fires again. It never backs away from an enemy with a melee
-weapon. In a cutscene, and in a fight between creatures outside the party,
-it stands its ground.
+weapon. In a cutscene, it stands its ground.
 
 #### <a id="ai-gunners-aim"></a>Accuracy
 
@@ -10060,15 +10142,15 @@ mines. A mine with a story script of its own, a disabled mine and a mine set
 on a lock cannot be shot. Neither original game lets a weapon set off a
 mine. KOTOR 2's droid powers set off a found mine in the same way.
 
-<a id="traps-shooting-radius-m"></a>**Mine Width for Bolts** = **0.75 m** · `traps.shooting.radius_m`
+<a id="traps-shooting-radius-m"></a>**Mine Width for Bolts** = **1.5 m** · `traps.shooting.radius_m`
 
-A bolt sets off a mine when it passes within 0.75 meters of the mine's center, measured along each floor axis.
+A bolt sets off a mine when it passes within 1.5 meters of the mine's center, measured along each floor axis.
 
-<sub>Source: ours (half the radius of a detected mine's dome, so aiming inside the mine's body sets it off reliably). Code: `sim::traps::shot_box`.</sub>
+<sub>Source: ours (radius of a detected mine's dome, so aiming inside the mine's body sets it off reliably). Code: `sim::traps::shot_box`.</sub>
 
-<a id="traps-shooting-height-m"></a>**Mine Height for Bolts** = **0.45 m** · `traps.shooting.height_m`
+<a id="traps-shooting-height-m"></a>**Mine Height for Bolts** = **0.9 m** · `traps.shooting.height_m`
 
-A bolt sets off a mine when it passes no higher than 0.45 meters above the mine.
+A bolt sets off a mine when it passes no higher than 0.9 meters above the mine.
 
 <sub>Source: ours. Code: `sim::traps::shot_box`.</sub>
 
@@ -10235,6 +10317,12 @@ A character can use a target up to 2.5 meters above or below it.
 
 <sub>Source: ours. Code: `sim::world::uses::may_use`.</sub>
 
+<a id="interaction-using-door-clear-fraction"></a>**Door Clear Fraction** = **0.75** · `interaction.using.door_clear_fraction`
+
+Fraction (0.75) of a door's opening animation that elapses before its closed collision and line of sight clear.
+
+<sub>Source: ours. Code: `sim::snapshot::ObjectState::blocking_opening`.</sub>
+
 ### <a id="interaction-bashing"></a>Bashing
 
 A locked door or container can be broken open by attacking it with a
@@ -10307,6 +10395,20 @@ Stamina.
 Each point by which the beast's Strength modifier is higher than the blocker's adds 1 Stamina to the block. A critical hit takes 2 times as much Stamina.
 
 <sub>Source: ours (the owner's call of 17 November 2026). Code: `sim::world::sabers::strike_block`.</sub>
+
+<a id="creatures-beasts-max-hit-distance-m"></a>**Maximum Beast Strike Distance** = **1.5 m** · `creatures.beasts.max_hit_distance_m`
+
+A beast's strike reaches at most 1.5 meters past its personal space.
+
+The appearance table gives large creatures such as rancors and terentateks an oversized hit distance. Capping the hit distance keeps those beasts from striking targets far beyond their claws.
+
+<sub>Source: ours (capping oversized appearance.2da hitdist values). Code: `sim::world::strikes::reach_with_rules`.</sub>
+
+<a id="creatures-beasts-front"></a>**Beast Strike Arc** = **0.5** · `creatures.beasts.front`
+
+A beast's strike hits only an opponent in front of the beast. The cosine of the angle between the beast's facing and the opponent must be at least 0.5.
+
+<sub>Source: ours. Code: `sim::world::strikes::strikes`.</sub>
 
 ### <a id="creatures-fists"></a>Fists
 
@@ -10810,6 +10912,67 @@ to the first step **×1.2** · to the second **×1.4** · to the third **×1.6**
 A Sith Lord or a Jedi Master multiplies the pull on party members by ×1.2 / ×1.4 / ×1.6 / ×1.8 / ×2, from the lowest class levels to the highest.
 
 <sub>Source: TSL's executable's steps. Code: `sim::script::influence::by_level`.</sub>
+
+### <a id="progression-mastery"></a>Alignment Mastery
+
+A Jedi or Sith class whose alignment reaches full Light Side
+(100) or full Dark Side
+(0) gains a class mastery bonus while at
+extreme alignment. In KOTOR 1 this bonus applies to the player character
+only. In KOTOR 2 it applies to both the player character and companions,
+and a base class's mastery stacks with its prestige class's mastery.
+
+Full Light Side grants +3 Strength
+for Guardians (and Weapon Masters or Marauders),
++3 Constitution for Sentinels (and
+Watchmen or Assassins), and +3
+Charisma (KOTOR 1) or Wisdom (KOTOR 2) for Consulars (and Jedi Masters or
+Sith Lords).
+
+Full Dark Side grants +1d8
+weapon damage on every armed attack (melee weapons, lightsabers, and
+blasters, excluding unarmed strikes) for Guardians, Weapon Masters, and
+Marauders. For Sentinels, Watchmen, and Assassins, full Dark Side grants
+poison immunity in KOTOR 1 or +3
+Dexterity in KOTOR 2. For Consulars, Jedi Masters, and Sith Lords, full
+Dark Side grants +50 maximum
+Force points.
+
+<a id="progression-mastery-light-min"></a>**Light Mastery Threshold** = **100** · `progression.mastery.light_min`
+
+Alignment must be at least 100 to gain Light Side mastery.
+
+<sub>Source: both games' alignment mastery threshold. Code: `sim::combat::sheet::Sheet::mastery_side_with_rules`.</sub>
+
+<a id="progression-mastery-dark-max"></a>**Dark Mastery Threshold** = **0** · `progression.mastery.dark_max`
+
+Alignment must be at most 0 to gain Dark Side mastery.
+
+<sub>Source: both games' alignment mastery threshold. Code: `sim::combat::sheet::Sheet::mastery_side_with_rules`.</sub>
+
+<a id="progression-mastery-ability-bonus"></a>**Mastery Ability Bonus** = **3** · `progression.mastery.ability_bonus`
+
+Class mastery ability bonuses grant +3 to the class's attribute per eligible class.
+
+<sub>Source: Both games' class mastery rules. Code: `sim::combat::sheet::Sheet::mastery_abilities_with_rules`.</sub>
+
+<a id="progression-mastery-guardian-dark-dice"></a>**Dark Guardian Damage Dice** = **1** · `progression.mastery.guardian_dark_dice`
+
+Dark Side Guardian, Weapon Master, or Marauder mastery adds 1d8 weapon damage per eligible class on every armed attack (excluding unarmed strikes).
+
+<sub>Source: Both games' class mastery rules. Code: `sim::combat::damage::weapon_roll_with_rules`.</sub>
+
+<a id="progression-mastery-guardian-dark-die"></a>**Dark Guardian Damage Die** = **8** · `progression.mastery.guardian_dark_die`
+
+Dark Side Guardian, Weapon Master, or Marauder mastery uses a d8 die.
+
+<sub>Source: Both games' class mastery rules. Code: `sim::combat::damage::weapon_roll_with_rules`.</sub>
+
+<a id="progression-mastery-consular-dark-fp"></a>**Dark Consular Force Bonus** = **50** · `progression.mastery.consular_dark_fp`
+
+Dark Side Consular, Jedi Master, or Sith Lord mastery adds +50 maximum Force points per eligible class.
+
+<sub>Source: Both games' class mastery rules. Code: `sim::combat::sheet::Sheet::force_points_with_rules`.</sub>
 
 ## <a id="world"></a>The World
 
@@ -12493,7 +12656,11 @@ with a voice shorter than 0.15 seconds, lasts as long as
 its text takes to read. A line with its own delay lasts for that delay
 instead. If such a line also has its wait flag set, it lasts at least as long
 as its voice. In an animated cutscene, a line with no wait flag and no delay
-lasts only as long as its animation.
+lasts only as long as its animation. On a computer screen, a line with no
+voice, no delay, no wait flag and no placed camera shows its replies after
+0.01 seconds, if at least one of its replies has words and
+no condition. Such a line stays on screen with its replies until the player
+picks one.
 
 <a id="dialogue-lines-read-tenths-ms-per-char"></a>**Reading Time** = **1125** · `dialogue.lines.read_tenths_ms_per_char`
 
@@ -12550,6 +12717,11 @@ sequence. The conversation's name decides where in the sequence it starts.
 Angle 1 is a close-up of the speaker. Angle 2 is a shot over the listener's
 shoulder. Angle 3 is a wide shot of both. A speaker turns its head toward the
 listener. It turns its body only as far as its head cannot turn.
+
+Only some characters can turn their heads: the player, the party and a few
+named characters. Their row in `appearance.2da` sets `headtrack` to 1. Every
+other character keeps its head still and turns its whole body to face the
+listener.
 
 <a id="dialogue-cameras-default-angles"></a>**Default Angles** = **1 / 3 / 1 / 3 / 2 / 2 / 1 / 3 / 1 / 2 / 1 / 2 / 1 / 3 / 2 / 3 / 1 / 1 / 1** · `dialogue.cameras.default_angles`
 
@@ -13152,6 +13324,14 @@ Every character loses 2 Stamina each time they start a plain swing. A player and
 
 <sub>Source: docs/SABER-RULES.md 1.2, and the owner's call of 13 November 2026. Code: `sim::combat::saber::duel::meter::started`.</sub>
 
+<a id="duel-costs-punch"></a>**Punch Cost** = **1 points / 1 points / 2 points** (`1 / 1 / 2 points`) · `duel.costs.punch`
+
+fast **1 points** · medium **1 points** · strong **2 points**
+
+Under the Advanced rules, each chained bare-handed punch uses 1 Stamina in the fast style, 1 in the medium style, and 2 in the strong style.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::strikes`.</sub>
+
 <a id="duel-costs-pair-knockaway"></a>**Two-Blade Knockaway** = **2 points** · `duel.costs.pair_knockaway`
 
 An NPC loses 2 Stamina when it starts a knockaway with a double-bladed lightsaber or with two lightsabers. A knockaway is a parry that knocks the attacker's blade aside.
@@ -13622,6 +13802,44 @@ A swing made by a tired character plays at a further ×0.85 of the speed its sty
 
 <sub>Source: docs/SABER-RULES.md 6.4 (attack fatigue). Code: `sim::combat::saber::duel::play_speed`.</sub>
 
+<a id="duel-speed-fists"></a>**Unarmed Style Speeds** = **125% / 100% / 80%** (`125 / 100 / 80%`) · `duel.speed.fists`
+
+fast **125%** · medium **100%** · strong **80%**
+
+A bare-handed character punches at 125% of the normal speed in the fast style (Flurry), 100% in the medium style (Critical Strike, or no style), and 80% in the strong style (Power Attack). The style's speed is the only speed a punch plays at. Flurry does not speed up punches a second time. A faster punch deals less damage, so a character deals the same damage over a round in every style.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::strikes`.</sub>
+
+### <a id="duel-fists"></a>Punch Chains
+
+A bare-handed character who keeps punching throws two quick punches and then a finisher, as in Knights of the Old Republic II. The finisher is a longer blow. It plays one of Knights of the Old Republic II's three finisher animations for the character's style, at the style's speed. It strikes when the fist reaches the target in that animation.
+
+<a id="duel-fists-chain"></a>**Punches Before a Finisher** = **2 punches** · `duel.fists.chain`
+
+After 2 punches in a row, a bare-handed character's next punch is a finisher.
+
+<sub>Source: Knights of the Old Republic II's unarmed attack chain (jab, cross, finisher). Code: `sim::world::strikes`.</sub>
+
+<a id="duel-fists-finisher-ms"></a>**Finisher Length** = **1.5 seconds** (`1467 ms`) · `duel.fists.finisher_ms`
+
+A finisher takes 1467 ms at the normal speed. It plays at the speed of the character's style, like the punches before it. A finisher in the fast style is over sooner, and one in the strong style takes longer. A longer finisher deals more damage, so a character deals the same damage over a round in every style.
+
+<sub>Source: the length of Knights of the Old Republic II's unarmed finisher animations (44 frames at 30 frames a second). Code: `sim::world::strikes`.</sub>
+
+<a id="duel-fists-finisher-hit-ms"></a>**Finisher Strike Times** = **0.5 seconds / 0.5 seconds / 1.2 seconds / 0.77 seconds / 0.93 seconds / 1.2 seconds / 0.87 seconds / 0.83 seconds / 0.83 seconds** (`500 / 500 / 1167 / 767 / 933 / 1167 / 867 / 833 / 833 ms`) · `duel.fists.finisher_hit_ms`
+
+fast 1 **0.5 seconds** · fast 2 **0.5 seconds** · fast 3 **1.2 seconds** · medium 1 **0.77 seconds** · medium 2 **0.93 seconds** · medium 3 **1.2 seconds** · strong 1 **0.87 seconds** · strong 2 **0.83 seconds** · strong 3 **0.83 seconds**
+
+Each finisher strikes when the fist reaches its target in its animation. At the normal speed, the fast style's three finishers strike 500 ms, 500 ms and 1167 ms into the finisher. The medium style's finishers strike 767 ms, 933 ms and 1167 ms in. The strong style's finishers strike 867 ms, 833 ms and 833 ms in. The style's speed changes these times in the same proportion as the finisher's length.
+
+<sub>Source: the Hit events of Knights of the Old Republic II's animations g10a1, g10a2 and c10a4 (fast), c10a1, c10a2 and c10a3 (medium), and f10a3b, f10a3a and f10a3c (strong), in the S_Male02 and S_Male01 supermodels. Code: `sim::world::strikes`.</sub>
+
+<a id="duel-fists-chain-reset-ms"></a>**Punch Chain Reset** = **1.8 seconds** (`1800 ms`) · `duel.fists.chain_reset_ms`
+
+A bare-handed character who does not punch for 1800 ms starts the punch chain again from the first punch.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::strikes`.</sub>
+
 ### <a id="duel-bolts"></a>Blaster Bolts
 
 Under the Advanced rules, a character deflects a blaster bolt only with a lit lightsaber and the Jedi Defense feat. A player must also hold down the block button. A character with no feat, or with a sword, a vibroblade or a staff, does not deflect bolts. The tier of the feat decides from which side a bolt can be deflected, and every deflected bolt takes Stamina from the character. A bolt that arrives from behind always hits, whatever the tier. The one exception to the feat rule is a bolt that touches the blade of a character who is not blocking. That bolt is knocked away wildly, as the Wild Deflection rule says.
@@ -13886,15 +14104,89 @@ A player absorbs a kick if they hold down the block button, are not running, fac
 
 <a id="duel-kicks-uses"></a>**Kick Stamina** = **40 points** · `duel.kicks.uses`
 
-A character who starts a kick loses 40 Stamina, whether or not the kick hits. This counts the four kicks, the three special kicks and the four air kicks. A bash with the hilt uses no Stamina. A kick that turns into another kick move is one kick and uses Stamina only once. A character with less than 40 Stamina cannot start a kick. The press of the kick key then does nothing, and no Stamina is lost.
+A character holding a weapon who starts a kick loses 40 Stamina, whether or not the kick hits. This counts the four kicks, the three special kicks and the four air kicks. A bash with the hilt uses no Stamina. A kick that turns into another kick move is one kick and uses Stamina only once. A character with less than 40 Stamina cannot start a weapon kick.
 
 <sub>Source: the owner's call of 15 November 2026. Code: `sim::combat::saber::duel::meter::kicked`.</sub>
+
+<a id="duel-kicks-bare-uses"></a>**Unarmed Kick Stamina** = **12 points** · `duel.kicks.bare_uses`
+
+Under the Advanced rules, a quick bare-handed kick or bare-handed air kick uses 12 Stamina.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::duel::meter::bare_kicked`.</sub>
+
+<a id="duel-kicks-special-uses"></a>**Unarmed Special Kick Stamina** = **18 points** · `duel.kicks.special_uses`
+
+Under the Advanced rules, a bare-handed spin kick or split kick uses 18 Stamina.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::duel::meter::bare_kicked`.</sub>
+
+<a id="duel-kicks-charge-max-uses"></a>**Charged Kick Extra Stamina** = **16 points** · `duel.kicks.charge_max_uses`
+
+Holding a bare-handed kick past the tap window drains up to 16 extra Stamina across a full charge.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::motion::weapon`.</sub>
+
+<a id="duel-kicks-charge-ms"></a>**Charged Kick Timing** = **0.2 seconds / 0.8 seconds** (`200 / 800 ms`) · `duel.kicks.charge_ms`
+
+tap threshold **0.2 seconds** · full charge **0.8 seconds**
+
+Releasing a bare-handed kick before 200 ms fires a quick kick. Holding up to 800 ms charges a heavy kick.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::motion::weapon`.</sub>
+
+<a id="duel-kicks-stagger-guard-ms"></a>**Kick Stagger Guard** = **2 seconds** (`2000 ms`) · `duel.kicks.stagger_guard_ms`
+
+A character staggered by a quick bare-handed kick cannot be staggered by another quick kick for 2000 ms, under both rule sets.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::sabers`.</sub>
 
 <a id="duel-kicks-split-speed-pct"></a>**Split Kick Speed** = **60%** · `duel.kicks.split_speed_pct`
 
 A character who kicks to one side while an enemy stands on each side does the split kick, which hits both. The split kick plays at 60% of the speed Jedi Academy plays it.
 
 <sub>Source: the owner's call of 18 November 2026, from a preview. Code: `sim::motion::clip_speed`.</sub>
+
+<a id="duel-kicks-split-lift"></a>**Split Kick Lift** = **4.2 meters per second** (`165 units/s`) · `duel.kicks.split_lift`
+
+Starting a split kick launches the kicker upward at 4.2 meters per second so the split happens in mid-air.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::motion::weapon`.</sub>
+
+<a id="duel-kicks-split-window-pct"></a>**Split Kick Hit Window** = **52% / 75%** (`52 / 75%`) · `duel.kicks.split_window_pct`
+
+from **52%** · to **75%**
+
+The split kick strikes from 52% to 75% of its animation, when both legs are stretched out.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::kick::kick`.</sub>
+
+<a id="duel-kicks-split-push"></a>**Split Kick Knockback** = **0.76 meters per second / 1.3 meters per second** (`30 / 50 units/s`) · `duel.kicks.split_push`
+
+least **0.76 meters per second** · most **1.3 meters per second**
+
+A split kick knocks each flanked target back at 0.76 meters per second to 1.3 meters per second.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::kick::kick`.</sub>
+
+<a id="duel-kicks-bare-air-above"></a>**Bare-Handed Air Kick Height** = **0.41 meters** (`16 units`) · `duel.kicks.bare_air_above`
+
+A bare-handed character in the air makes an air kick when more than 0.41 meters above the ground, reachable on a normal jump without Force Jump.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::motion::saber`.</sub>
+
+<a id="duel-kicks-bare-air-reach"></a>**Bare-Handed Air Kick Reach** = **0.81 meters** (`32 units`) · `duel.kicks.bare_air_reach`
+
+A bare-handed air kick reaches 0.81 meters ahead of the kicker so contact matches the extended foot.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::sabers`.</sub>
+
+<a id="duel-kicks-bare-kick-height"></a>**Bare-Handed Kick Height** = **×0 / ×-0.25** (`×0 / -0.25`) · `duel.kicks.bare_kick_height`
+
+split **×0** · air **×-0.25**
+
+A kick usually traces from the kicker's waist. A bare-handed split kick traces at 0 of the kicker's height above the origin, which is level with the hips while the kicker is in the air. A bare-handed air kick traces at -0.25 of that height, below the origin, where the kicking foot is.
+
+<sub>Source: unarmed combat overhaul (2026-12-06), measured against the clips' feet. Code: `sim::world::sabers`.</sub>
 
 <a id="duel-kicks-spin-window-ms"></a>**Spin Kick Window** = **0.3 seconds** (`300 ms`) · `duel.kicks.spin_window_ms`
 
@@ -13958,31 +14250,55 @@ A kick against an actively guarding NPC breaks its guard 60% of the time. An NPC
 
 ### <a id="duel-grab"></a>Grabs
 
-Under the Advanced rules, a character with no weapon in hand grabs the enemy in front with the alternate attack button. A grab that holds plays one of Jedi Academy's three grapple finishers on both characters. Each blow of a finisher deals one unarmed hit's damage, and the finisher ends with the victim on the ground. While a finisher plays, no other attack, Force power or script knocks either character down, pushes them or plays another animation on them. Other attacks still deal their damage.
+Under both rule sets, a character with no weapon in hand grabs the enemy in front of them with the Saber throw/kata/ranged feat button. An enemy who faces the grabber with a ready blade parries the grab. A blade is ready when it is a lit lightsaber or another melee weapon, and its holder is not tired, staggered or in the middle of a swing. A grab from behind is never parried. An enemy who does not parry makes a Fortitude save, and breaks free if the save succeeds. A grab that holds plays one of Jedi Academy's three grapple finishers on both characters. The finisher's blows deal at most the damage of a clinch or of a finisher, measured in parts of a round's damage. While a finisher plays, no other attack, Force power or script knocks either character down, pushes them or plays another animation on them, and Stamina does not refill.
 
-<a id="duel-grab-hurt-below-pct"></a>**Hurt Enough to Grab** = **40%** · `duel.grab.hurt_below_pct`
+<a id="duel-grab-hurt-below-pct"></a>**Hurt Enough for a Finisher** = **40%** · `duel.grab.hurt_below_pct`
 
-A grab is rolled as an attack: a d20 plus the grabber's melee attack bonus against the victim's Defense. A victim with less than 40% of its maximum health counts its Defense 10 lower. A victim with 40% or more counts it 5 higher. A natural 20 always holds, and a natural 1 always misses.
+A victim with less than 40% of its maximum health has an opening, and takes a -5 penalty on its Fortitude save against the grab. If the grab holds, its blows deal up to the full finisher damage, which is 225 hundredths of a round's damage. A bare-handed enemy only tries to grab a victim below this health, and never one in front of it with a ready blade.
 
-<sub>Source: the owner's call of 18 November 2026. Code: `sim::combat::grab::grab_roll`.</sub>
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::grapples`.</sub>
 
-<a id="duel-grab-hurt-defence"></a>**Hurt Victim's Defense** = **10 points** · `duel.grab.hurt_defence`
+<a id="duel-grab-miss-uses"></a>**Grab Attempt Stamina** = **12 points** · `duel.grab.miss_uses`
 
-A victim below 40% of its maximum health counts its Defense 10 lower against a grab.
+Under the Advanced rules, starting a bare-handed grab uses 12 Stamina, whether or not the grab holds.
 
-<sub>Source: the owner's call of 18 November 2026. Code: `sim::combat::grab::grab_roll`.</sub>
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::duel::meter::grabbed`.</sub>
 
-<a id="duel-grab-healthy-defence"></a>**Healthy Victim's Defense** = **5 points** · `duel.grab.healthy_defence`
+<a id="duel-grab-hold-uses"></a>**Grab Connect Stamina** = **13 points** · `duel.grab.hold_uses`
 
-A victim with 40% or more of its maximum health counts its Defense 5 higher against a grab.
+Under the Advanced rules, a bare-handed grab that holds uses 13 more Stamina (down to 0).
 
-<sub>Source: the owner's call of 18 November 2026. Code: `sim::combat::grab::grab_roll`.</sub>
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::saber::duel::meter::grab_held`.</sub>
 
-<a id="duel-grab-uses"></a>**Grab Stamina** = **40 points** · `duel.grab.uses`
+<a id="duel-grab-guard-ms"></a>**Grab Guard** = **5 seconds** (`5000 ms`) · `duel.grab.guard_ms`
 
-A character who starts a grab loses 40 Stamina, whether or not the grab holds. A character with less than 40 Stamina cannot grab.
+A character let go by a grapple finisher cannot be grabbed again for 5000 ms, under both rule sets.
 
-<sub>Source: ours, the same as a kick's, until the Stamina balance pass. Code: `sim::combat::saber::duel::meter::grabbed`.</sub>
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::grapples`.</sub>
+
+<a id="duel-grab-opening-penalty"></a>**Grab Opening Penalty** = **5 points** · `duel.grab.opening_penalty`
+
+A victim that is staggered, tired, below 40% health, or grabbed from behind takes -5 on its Fortitude save against the grab (non-stacking).
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::combat::grab::grab_resisted`.</sub>
+
+<a id="duel-grab-flank-below-pct"></a>**Grab Flank Threshold** = **60%** · `duel.grab.flank_below_pct`
+
+A grab from behind against a victim at or below 60% health uses the full finisher damage cap.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::grapples`.</sub>
+
+<a id="duel-grab-clinch-hundredths"></a>**Healthy Clinch Damage Cap** = **125 hundredths** · `duel.grab.clinch_hundredths`
+
+All blows of a grab against a healthy victim together deal 125 hundredths of one round's unarmed damage.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::grapples`.</sub>
+
+<a id="duel-grab-finisher-hundredths"></a>**Wounded Finisher Damage Cap** = **225 hundredths** · `duel.grab.finisher_hundredths`
+
+All blows of a grab against a wounded or flanked victim together deal 225 hundredths of one round's unarmed damage.
+
+<sub>Source: unarmed combat overhaul (2026-12-06). Code: `sim::world::grapples`.</sub>
 
 <a id="duel-grab-reach-left-ms"></a>**Grab Reach** = **0.2 seconds / 0.2 seconds** (`200 / 200 ms`) · `duel.grab.reach_left_ms`
 
@@ -14047,6 +14363,18 @@ The first and the third finisher throw the victim away from the grabber a little
 The first and the third finisher throw the victim back from the grabber at 140 units a second. The victim lands about 1.5 to 2 m away.
 
 <sub>Source: ours, lowered from Jedi Academy's 400 units a second (code/game/wp_saber.cpp:504) at the owner's request of 19 November 2026, so the victim lands about 1.5 to 2 m away rather than about 4 m. Code: `sim::world::grapples`.</sub>
+
+<a id="duel-grab-parry-push"></a>**Parried Grab Recoil** = **3.2 meters per second** (`125 units/s`) · `duel.grab.parry_push`
+
+A grabber whose grab is parried by a ready blade is pushed back at 125 units a second.
+
+<sub>Source: unarmed combat overhaul (2026-12-06), the same as the hardest kick's knockback. Code: `sim::world::grapples`.</sub>
+
+<a id="duel-grab-break-push"></a>**Broken Grab Shove** = **1.8 meters per second** (`70 units/s`) · `duel.grab.break_push`
+
+A victim without the Force who breaks free of a grab shoves the grabber back at 70 units a second. A victim with the Force pushes the grabber back and knocks them down instead.
+
+<sub>Source: unarmed combat overhaul (2026-12-06), half the finisher throw speed. Code: `sim::world::grapples`.</sub>
 
 <a id="duel-grab-let-go-ms"></a>**Foot Let Go** = **3.5 seconds** (`3500 ms`) · `duel.grab.let_go_ms`
 
@@ -14494,9 +14822,9 @@ A character that jumps, or that an area places or a script creates, finds a free
 
 <a id="scripts-jumps-party-m"></a>**Party Arrival Search** = **10 m** · `scripts.jumps.party_m`
 
-Companions arriving in an area stand within 10 meters of the arrival point. Their place does not need a straight walk back to that point. Each companion's place has room for its whole body, so a companion never arrives half inside a wall or a closed door.
+Companions arriving in an area stand within 10 meters of the arrival point. Each companion's place has room for its whole body, so a companion never arrives half inside a wall or a closed door. A companion is placed where a route leads back to the arrival point whenever such a place exists, so the party cannot leave a companion in a pocket it cannot get out of. The route may bend, and the place does not need a straight walk back.
 
-<sub>Source: ours [verify in K1's executable]. Code: `sim::install::stand_among`.</sub>
+<sub>Source: ours [verify in K1's executable]. Code: `sim::install::stand_among_reachable`.</sub>
 
 <a id="scripts-jumps-ring-m"></a>**Jump Search Step** = **1 m** · `scripts.jumps.ring_m`
 

@@ -28,6 +28,7 @@ pub mod events;
 pub mod fx;
 pub mod g2;
 pub mod grapple;
+pub mod loose;
 mod playback;
 pub mod rig;
 mod rules;
@@ -161,7 +162,6 @@ pub fn model(glm: &Glm, gla: &Gla, skin: &BTreeMap<String, String>) -> ModelIr {
             uv_scroll: None,
             dangly: None,
             referenced: false,
-            background: false,
             skin: Some(SkinIr {
                 joints: (1..=slots).collect(),
                 inverse_binds: vec![IDENTITY; slots],
