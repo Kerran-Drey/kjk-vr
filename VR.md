@@ -64,12 +64,12 @@ Choose one of three body modes:
 
 ### Settings
 Everything VR-specific (about 120 settings) can be set in the game:
-- **Options → Virtual Reality**, in the main menu and in the in-game menu;
+- **Options → Gameplay → Virtual Reality**, from the main menu and in play;
 - or by editing `vr.ini`. The game picks up changes while running.
 
 The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
-**Force gestures:** hold the left stick in and move your left hand forward, back, left, right, up or down to cast the power set for that way (Options → Virtual Reality → Force gestures). Your character casts the strongest of that power it knows. To cast a weaker one on purpose, write it in `vr.ini` with `exact` before its name, e.g. `gesture_forward = exact shock`.
+**Force gestures:** hold the left stick in and move your left hand forward, back, left, right, up or down to cast the power set for that way (Options → Gameplay → Virtual Reality → Force gestures). Your character casts the strongest of that power it knows. To cast a weaker one on purpose, write it in `vr.ini` with `exact` before its name, e.g. `gesture_forward = exact shock`.
 
 ### Co-op
 Two kjk VR players can play together with the game's own co-op (**Host** and **Join** in the main menu). Both need the same kjk VR release; kjk VR and regular kjk can't join each other.

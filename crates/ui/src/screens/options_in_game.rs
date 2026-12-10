@@ -25,9 +25,6 @@ use crate::vm::{BreakButton, ViewModel};
 const DESKTOP: &str = "BTN_QUITDESKTOP";
 /// The button to the Interface page, made from `BTN_SOUND` (`shape`).
 const INTERFACE: &str = crate::screens::options::INTERFACE_BUTTON;
-/// The VR fork's button to its options pages, under Sound (`shape`), only
-/// in a VR build (`ViewModel::vr`).
-const VR: &str = "BTN_VR";
 /// The box that asks before quitting, and what it quits to.
 const ASK: &str = "quit_confirm";
 const TO_MENU: &str = "menu";
@@ -56,11 +53,6 @@ impl Page for OptionsInGame {
             "BTN_QUIT" => text(strings::QUIT_TO_MENU),
             DESKTOP => text(strings::QUIT_TO_DESKTOP),
             INTERFACE => text(strings::INTERFACE),
-            VR if !vm.vr => ControlState {
-                hidden: true,
-                ..ControlState::default()
-            },
-            VR => text("Virtual Reality"),
             _ => ControlState::default(),
         }
     }
@@ -84,7 +76,6 @@ impl Page for OptionsInGame {
             "BTN_GRAPHICS" => out.push(Intent::Open("options_graphics")),
             "BTN_SOUND" => out.push(Intent::Open("options_sound")),
             INTERFACE => out.push(Intent::Open("options_interface")),
-            VR if vm.vr => out.push(Intent::Open("options_vr")),
             _ => {}
         }
     }
@@ -96,8 +87,6 @@ impl Page for OptionsInGame {
     /// `BTN_QUIT`'s copy one button's pitch below it (`copy_below`), and
     /// the Interface page's button under Sound, as on the main options
     /// page. The two quit buttons move down a pitch to make room for it.
-    /// The VR fork's button goes in under Interface, the quits moved down
-    /// a row again (`insert_below`; hidden outside a VR build).
     fn shape(&self, gui: &mut Gui) {
         crate::screens::copy_below(gui, "BTN_QUIT", DESKTOP);
         let (Some(sound), Some(graphics)) = (gui.find("BTN_SOUND"), gui.find("BTN_GRAPHICS"))
@@ -115,7 +104,6 @@ impl Page for OptionsInGame {
             }
         }
         crate::screens::copy_below(gui, "BTN_SOUND", INTERFACE);
-        crate::screens::insert_below(gui, INTERFACE, VR);
     }
 }
 

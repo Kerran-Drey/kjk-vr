@@ -635,13 +635,6 @@ enum Reshape {
     Under(&'static str, &'static str),
     /// A control drawn as another is.
     Like(&'static str, &'static str),
-    /// Copies of a button (`style`) stacked under the lowest of a column of
-    /// controls, whichever it is in the game's layout (the VR fork's).
-    StackLowest(
-        &'static str,
-        &'static [&'static str],
-        &'static [&'static str],
-    ),
     /// A copy of a control, one button's pitch below it (`copy_below`).
     Below(&'static str, &'static str),
 }
@@ -652,21 +645,9 @@ enum Reshape {
 /// to the sabers' page framed buttons, as Mouse Settings is, not check boxes.
 const RESHAPED: [(&str, Reshape); 6] = [
     ("options", Reshape::Below("BTN_SOUND", INTERFACE_BUTTON)),
-    (
-        "options",
-        Reshape::StackLowest(
-            "BTN_SOUND",
-            &[
-                "BTN_GAMEPLAY",
-                "BTN_FEEDBACK",
-                "BTN_GRAPHICS",
-                "BTN_SOUND",
-                INTERFACE_BUTTON,
-                "BTN_AUTOPAUSE",
-            ],
-            &["BTN_VR"],
-        ),
-    ),
+    // The VR fork's: KOTOR's unused level-up box on the gameplay page is
+    // its framed button to the Virtual Reality pages (`VR_BUTTON`).
+    ("options_gameplay", Reshape::Like(VR_BUTTON, "BTN_MOUSE")),
     (
         "options_camera",
         Reshape::Stack(
@@ -688,6 +669,16 @@ const RESHAPED: [(&str, Reshape); 6] = [
 /// under Sound, during play as well (`options_in_game`).
 pub const INTERFACE_BUTTON: &str = "BTN_INTERFACE";
 
+/// The VR fork's way to its pages: the gameplay page's level-up box, which
+/// kjk greys (KOTOR's automatic level-up), drawn as a framed button
+/// "Virtual Reality" in a VR build (`vm.vr`). From the main menu and in
+/// play alike, as the gameplay page is.
+const VR_BUTTON: &str = "CB_LEVELUP";
+
+/// The gameplay page's VR button's words and help.
+const VR_LABEL: &str = "Virtual Reality";
+const VR_HELP: &str = "Virtual Reality: the headset, the controllers, the body and hands, the panels, VR combat, Force gestures, and more.";
+
 /// The gap between a moved or added control and the one above it (pixels).
 const RESHAPE_GAP: i32 = 5;
 
@@ -705,8 +696,6 @@ const PAGES: [Spec; 10] = [
                 OpenAs("options_interface", strings::INTERFACE),
             ),
             ("BTN_AUTOPAUSE", Sandbox(strings::DEBUG)),
-            // The VR fork's pages, its button only in a VR build (`vm.vr`).
-            ("BTN_VR", OpenAs("options_vr", "Virtual Reality")),
             ("BTN_BACK", Back),
         ],
         first: "BTN_GAMEPLAY",
@@ -1293,6 +1282,12 @@ impl Page {
     /// first says that they need it, while it is not installed. The saber
     /// rules' row first says that they are chosen before a game starts,
     /// while a session runs.
+    /// Whether `tag` is the gameplay page's VR button (`VR_BUTTON`) in a VR
+    /// build: elsewhere the level-up box stays greyed.
+    fn vr_button(&self, tag: &str, vm: &ViewModel) -> bool {
+        vm.vr && tag == VR_BUTTON && self.spec.name == "options_gameplay"
+    }
+
     fn help(&self, vm: &ViewModel) -> ControlState {
         if let Some(line) = self.list().and_then(|(_, lines)| lines.get(self.row)) {
             // The hilts keep KOTOR's and JA's own: only Movie Duels' need it.
@@ -1309,6 +1304,12 @@ impl Page {
             return line.help.state_after(needs, vm);
         }
         let focus = self.focus.as_deref();
+        if self.vr_button(focus.unwrap_or(""), vm) {
+            return ControlState {
+                text: Some(strings::bytes(VR_HELP)),
+                ..ControlState::default()
+            };
+        }
         self.spec
             .help
             .iter()
@@ -1575,16 +1576,6 @@ impl Screen for Page {
                     crate::screens::move_under(gui, (tag, after), RESHAPE_GAP)
                 }
                 Reshape::Like(tag, like) => crate::screens::look_like(gui, (tag, like)),
-                Reshape::StackLowest(style, column, tags) => {
-                    let lowest = column
-                        .iter()
-                        .filter_map(|tag| gui.find(tag))
-                        .max_by_key(|control| control.extent.top + control.extent.height)
-                        .map(|control| control.tag.clone());
-                    if let Some(lowest) = lowest {
-                        crate::screens::stack_under(gui, (style, &lowest), tags, RESHAPE_GAP)
-                    }
-                }
                 Reshape::Below(from, tag) => crate::screens::copy_below(gui, from, tag),
             }
         }
@@ -1594,9 +1585,9 @@ impl Screen for Page {
         if control.tag == "LB_DESC" {
             return self.help(vm);
         }
-        if control.tag == "BTN_VR" && !vm.vr {
+        if self.vr_button(&control.tag, vm) {
             return ControlState {
-                hidden: true,
+                text: Some(strings::bytes(VR_LABEL)),
                 ..ControlState::default()
             };
         }
@@ -1647,7 +1638,8 @@ impl Screen for Page {
     }
 
     fn press(&mut self, tag: &str, vm: &ViewModel, out: &mut Vec<Intent>) {
-        if tag == "BTN_VR" && !vm.vr {
+        if self.vr_button(tag, vm) {
+            out.push(Intent::Open("options_vr"));
             return;
         }
         match self.role(tag) {
@@ -1785,6 +1777,37 @@ impl Screen for Page {
 #[cfg(test)]
 mod vr_tests {
     use super::*;
+
+    #[test]
+    fn the_gameplay_pages_level_up_box_opens_the_vr_pages_in_a_vr_build() {
+        let spec = PAGES
+            .iter()
+            .find(|spec| spec.name == "options_gameplay")
+            .expect("the gameplay page");
+        let mut page = Page {
+            spec,
+            focus: None,
+            row: 0,
+            part: 0,
+        };
+        let control = Control {
+            tag: VR_BUTTON.into(),
+            ..Control::default()
+        };
+        let mut vm = ViewModel::default();
+        // Not a VR build: KOTOR's level-up box, greyed, doing nothing.
+        assert!(page.state(&control, &vm).disabled);
+        let mut out = Vec::new();
+        page.press(VR_BUTTON, &vm, &mut out);
+        assert!(out.is_empty());
+        // A VR build: the framed button to the VR pages.
+        vm.vr = true;
+        let shown = page.state(&control, &vm);
+        assert!(!shown.disabled);
+        assert_eq!(shown.text, Some(strings::bytes(VR_LABEL)));
+        page.press(VR_BUTTON, &vm, &mut out);
+        assert!(matches!(out.as_slice(), [Intent::Open("options_vr")]));
+    }
 
     #[test]
     fn a_number_between_the_listed_ones_shows_as_written_and_steps_to_its_neighbours() {
