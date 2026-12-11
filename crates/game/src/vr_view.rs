@@ -115,6 +115,8 @@ impl Plugin for VrViewPlugin {
             .init_resource::<hands::OwnClash>()
             .init_resource::<crate::stealth_view::HeldAway>()
             .insert_resource(crate::minigame_view::HudSpread(1.0))
+            .init_resource::<crate::minigame_view::SwoopSeat>()
+            .init_resource::<crate::minigame_view::SeatAt>()
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -2483,6 +2485,7 @@ fn anchor_to_camera(
         Local<Option<Vec3>>,
         ResMut<ConsoleHold>,
     ),
+    seat: Option<Res<crate::minigame_view::SeatAt>>,
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
@@ -2514,7 +2517,10 @@ fn anchor_to_camera(
         || ui.is_some_and(|ui| {
             ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some()
         });
-    anchor.rotation = camera.rotation;
+    // A swoop ridden in first person (`swoop_seat`): on its seat, facing
+    // where it heads, level.
+    let seat = seat.and_then(|seat| seat.0);
+    anchor.rotation = seat.map_or(camera.rotation, |(_, facing)| facing);
     // A minigame's camera (a swoop's rig) is no character's eyes: the play
     // space rides and turns with it, as with a cutscene's.
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
@@ -2584,7 +2590,7 @@ fn anchor_to_camera(
             } else {
                 Vec3::ZERO
             };
-            camera.translation + forward
+            seat.map_or(camera.translation + forward, |(eyes, _)| eyes)
         }
     };
     // A console (a computer's conversation through the character's eyes)
@@ -2640,7 +2646,8 @@ const TURRET_FORWARD_M: f32 = 0.1;
 
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD
-/// `swoop_hud_spread` times as far from the middle; else as they are.
+/// `swoop_hud_spread` times as far from the middle, and a swoop ridden from
+/// its seat (`swoop_seat`, its HUD before you, small); else as they are.
 #[allow(clippy::type_complexity)]
 fn minigame_tuning(
     settings: Res<VrSettings>,
@@ -2651,6 +2658,7 @@ fn minigame_tuning(
     ),
     mut gain: ResMut<vr::LeftStickGain>,
     mut spread: ResMut<crate::minigame_view::HudSpread>,
+    mut seat: ResMut<crate::minigame_view::SwoopSeat>,
 ) {
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
     // The turret is the right stick's: the left stick's across turns it not.
@@ -2667,6 +2675,24 @@ fn minigame_tuning(
     }
     if spread.0 != hud {
         spread.0 = hud;
+    }
+    // A swoop race on the seat; the turret keeps its rig's view.
+    let asked = (minigame && !turret && settings.swoop_seat >= 0.5).then(|| {
+        crate::minigame_view::SeatAsked {
+            up: settings.swoop_seat_up,
+            forward: settings.swoop_seat_forward,
+            ahead: settings.swoop_hud_ahead,
+            down: settings.swoop_hud_down,
+            size: settings.swoop_hud_size,
+        }
+    });
+    if seat.0.is_some() != asked.is_some()
+        || seat.0.zip(asked).is_some_and(|(was, now)| {
+            (was.up, was.forward, was.ahead, was.down, was.size)
+                != (now.up, now.forward, now.ahead, now.down, now.size)
+        })
+    {
+        seat.0 = asked;
     }
 }
 

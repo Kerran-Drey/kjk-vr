@@ -62,6 +62,52 @@ use crate::viewer;
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct HudSpread(pub f32);
 
+/// The VR fork's first-person swoop (`swoop_seat`): where on the swoop the
+/// rider's eyes are, and where its HUD goes. `seat`: the eyes `up` over
+/// the swoop's place and `forward` along where it heads (metres). `hud`:
+/// the rig's HUD (the start lights, gear and timer, which stand round its
+/// camera hook) moved so the hook is `ahead` of the eyes and `down` under
+/// them, drawn `size` times as large. None: the game's chase view.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SwoopSeat(pub Option<SeatAsked>);
+
+/// What `SwoopSeat` asks for (metres; `size` a share).
+#[derive(Clone, Copy, Debug)]
+pub struct SeatAsked {
+    pub up: f32,
+    pub forward: f32,
+    pub ahead: f32,
+    pub down: f32,
+    pub size: f32,
+}
+
+/// Where the rider's eyes are on the player's swoop this frame (Bevy's
+/// space) and which way it heads, level (a turn whose −Z is it), while a
+/// swoop race has the view and `SwoopSeat` asks for it.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SeatAt(pub Option<(Vec3, Quat)>);
+
+/// The seat and the HUD's hook for `asked`, from the swoop's place `at`
+/// and the rig's camera hook `hook` (the scene root's space: the game's
+/// axes, +Z up): the eyes, the level way ahead, and the hook's new matrix.
+fn seat_and_hud(asked: SeatAsked, at: Vec3, hook: Mat4) -> Option<(Vec3, Vec3, Mat4)> {
+    // The camera looks down the hook's −Z (Bevy's camera axes).
+    let looks = hook.transform_vector3(Vec3::NEG_Z);
+    let ahead = Vec3::new(looks.x, looks.y, 0.0).try_normalize()?;
+    let up = Vec3::Z;
+    let eyes = at + up * asked.up + ahead * asked.forward;
+    let right = ahead.cross(up);
+    let size = asked.size.max(0.01);
+    let place = eyes + ahead * asked.ahead - up * asked.down;
+    let moved = Mat4::from_cols(
+        (right * size).extend(0.0),
+        (up * size).extend(0.0),
+        (-ahead * size).extend(0.0),
+        place.extend(1.0),
+    );
+    Some((eyes, ahead, moved))
+}
+
 /// Whether a model of the player's is its HUD (`mgf_hud01`, the swoop's
 /// gear and timer models): by its name.
 fn is_hud(model: &Spawned) -> bool {
@@ -784,6 +830,7 @@ pub(crate) fn draw(
         Option<Res<OwnSeat>>,
         Option<Res<HudSpread>>,
     ),
+    (seat_asked, seat_at): (Option<Res<SwoopSeat>>, Option<ResMut<SeatAt>>),
 ) {
     let view = &mut *view;
     let State::Drawn(drawn) = &mut view.state else {
@@ -1039,6 +1086,38 @@ pub(crate) fn draw(
         }
     }
     let takes = takes_view(current, Seat(seat));
+    // The VR fork's first-person swoop (`SwoopSeat`): the eyes on the
+    // swoop, the rig's HUD moved before them, small. The window's camera
+    // keeps the game's chase view (`hook`, as it was).
+    let seated = (seat_asked.as_deref().and_then(|seat| seat.0))
+        .filter(|_| takes && rules.kind == Kind::Swoop)
+        .zip(hook)
+        .and_then(|(asked, hook)| {
+            let (eyes, ahead, moved) = seat_and_hud(asked, player_at, hook)?;
+            let shift = moved * hook.inverse();
+            let huds = drawn
+                .things
+                .first()
+                .into_iter()
+                .flatten()
+                .filter(|model| is_hud(model) || has_camera_hook(model));
+            for model in huds.chain(&drawn.camera) {
+                if let Ok(mut transform) = transforms.get_mut(model.root) {
+                    let was = transform.to_matrix();
+                    *transform = Transform::from_matrix(shift * was);
+                }
+            }
+            let to_bevy = game_to_bevy();
+            let facing = Transform::default()
+                .looking_to(to_bevy * ahead, Vec3::Y)
+                .rotation;
+            Some((to_bevy * eyes, facing))
+        });
+    if let Some(mut seat_at) = seat_at
+        && seat_at.0 != seated
+    {
+        seat_at.0 = seated;
+    }
     for (entity, mut projection) in cameras.iter_mut() {
         let Projection::Perspective(perspective) = &mut *projection else {
             continue;
@@ -1506,5 +1585,40 @@ fn effects(
         for model in &mut ghost.models {
             drawing.effects(model, None, (ghost.ms, dt), facing);
         }
+    }
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::*;
+
+    #[test]
+    fn the_seat_stands_over_the_swoop_and_the_hud_before_it_small() {
+        // The rig's hook 3 m behind and 2 m over the swoop, looking along
+        // +Y and a little down (Bevy camera axes: −Z ahead, +Y up).
+        let looks = Vec3::new(0.0, 1.0, -0.2).normalize();
+        let hook = Mat4::from_cols(
+            Vec3::X.extend(0.0),
+            looks.cross(Vec3::X).normalize().extend(0.0),
+            (-looks).extend(0.0),
+            Vec3::new(10.0, 17.0, 2.0).extend(1.0),
+        );
+        let asked = SeatAsked {
+            up: 1.0,
+            forward: 0.2,
+            ahead: 0.5,
+            down: 0.3,
+            size: 0.4,
+        };
+        let (eyes, ahead, moved) =
+            seat_and_hud(asked, Vec3::new(10.0, 20.0, 0.0), hook).expect("a seat");
+        assert!(ahead.abs_diff_eq(Vec3::Y, 1e-5), "{ahead}");
+        assert!(eyes.abs_diff_eq(Vec3::new(10.0, 20.2, 1.0), 1e-5), "{eyes}");
+        let place = moved.w_axis.truncate();
+        assert!(place.abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5), "{place}");
+        // Level, facing ahead, 0.4 times as large.
+        let looking = moved.transform_vector3(Vec3::NEG_Z);
+        assert!(looking.abs_diff_eq(Vec3::Y * 0.4, 1e-5), "{looking}");
+        assert!((moved.transform_vector3(Vec3::Y).z - 0.4).abs() < 1e-5);
     }
 }
