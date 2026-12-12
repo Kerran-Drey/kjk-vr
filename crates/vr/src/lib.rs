@@ -27,6 +27,7 @@
 mod controls;
 mod laser;
 mod panel;
+pub mod profiles;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
@@ -51,14 +52,20 @@ pub fn with_xr<G: PluginGroup>(plugins: G, flat: bool) -> PluginGroupBuilder {
     let plugins = add_xr_plugins(plugins).set(OxrReferenceSpacePlugin {
         default_primary_ref_space: openxr::ReferenceSpaceType::LOCAL,
     });
+    // The controller profiles of extensions (`profiles`: HP Reverb G2's,
+    // Pico 4's), where the runtime has them (bevy_oxr asks only for those).
+    let mut exts = bevy_mod_openxr::init::OxrInitPlugin::default().exts;
+    exts.raw_mut().ext_hp_mixed_reality_controller = true;
+    exts.raw_mut().bd_controller_interaction = true;
     if !flat {
-        return plugins;
+        return plugins.set(bevy_mod_openxr::init::OxrInitPlugin { exts, ..default() });
     }
     // No graphics backend allowed: OpenXR's start fails before it makes an
     // instance, and the game renders to its window, as with no runtime.
     info!("vr: flat (KJK_FLAT): no headset session, the window only");
     plugins.set(bevy_mod_openxr::init::OxrInitPlugin {
         backends: Some(Vec::new()),
+        exts,
         ..default()
     })
 }

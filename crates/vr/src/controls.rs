@@ -14,16 +14,19 @@
 //! (the game's power wheel open, which takes the stick for its pointer
 //! through `VrSticks::right`).
 //!
-//! The bindings are suggested for Meta's Touch profile, which runtimes
-//! offer for every Quest controller.
+//! The bindings are suggested for every controller profile in
+//! `vr_controllers` (`profiles`): Touch, which runtimes offer for every
+//! Quest controller, Index, Vive, Windows Mixed Reality, HP Reverb G2,
+//! Pico 4 and the simple controller, each a file a player may edit.
 
+use crate::profiles;
 use bevy::input::gamepad::{
     GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
     RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
 };
 use bevy::prelude::*;
 use bevy_mod_openxr::{
-    action_binding::{OxrSendActionBindings, OxrSuggestActionBinding},
+    action_binding::OxrSendActionBindings,
     action_set_attaching::OxrAttachActionSet,
     action_set_syncing::{OxrActionSetSyncSet, OxrSyncActionSet},
     openxr_session_running,
@@ -32,8 +35,6 @@ use bevy_mod_openxr::{
 };
 use bevy_mod_xr::session::{XrSessionCreated, session_available};
 use bevy_mod_xr::spaces::XrSpaceLocationFlags;
-
-const TOUCH: &str = "/interaction_profiles/oculus/touch_controller";
 
 /// Oculus' USB vendor id, for the virtual pad (the game draws an Xbox
 /// pad's prompts for it, whose face buttons are lettered as Touch's).
@@ -235,32 +236,23 @@ impl VrControls {
     }
 }
 
-/// Touch's buttons and their bindings.
-const BUTTONS: [(Control, &str); 7] = [
-    (Control::A, "/user/hand/right/input/a/click"),
-    (Control::B, "/user/hand/right/input/b/click"),
-    (Control::X, "/user/hand/left/input/x/click"),
-    (Control::Y, "/user/hand/left/input/y/click"),
-    (Control::Menu, "/user/hand/left/input/menu/click"),
-    (
-        Control::LeftStickClick,
-        "/user/hand/left/input/thumbstick/click",
-    ),
-    (
-        Control::RightStickClick,
-        "/user/hand/right/input/thumbstick/click",
-    ),
+/// The controls read as buttons (`profiles` binds them).
+const BUTTONS: [Control; 7] = [
+    Control::A,
+    Control::B,
+    Control::X,
+    Control::Y,
+    Control::Menu,
+    Control::LeftStickClick,
+    Control::RightStickClick,
 ];
 
-/// Touch's analogue triggers and grips.
-const SQUEEZES: [(Control, &str); 4] = [
-    (Control::LeftTrigger, "/user/hand/left/input/trigger/value"),
-    (
-        Control::RightTrigger,
-        "/user/hand/right/input/trigger/value",
-    ),
-    (Control::LeftGrip, "/user/hand/left/input/squeeze/value"),
-    (Control::RightGrip, "/user/hand/right/input/squeeze/value"),
+/// The controls read as analogue squeezes (0 to 1).
+const SQUEEZES: [Control; 4] = [
+    Control::LeftTrigger,
+    Control::RightTrigger,
+    Control::LeftGrip,
+    Control::RightGrip,
 ];
 
 /// The pose and stick actions' names (each action's name, and its
@@ -275,10 +267,6 @@ const POSES: [&str; 4] = [
 const STICKS: [&str; 2] = ["walk", "turn"];
 /// The controllers' rumble, right then left.
 const HAPTICS: [&str; 2] = ["right_haptic", "left_haptic"];
-const HAPTIC_PATHS: [&str; 2] = [
-    "/user/hand/right/output/haptic",
-    "/user/hand/left/output/haptic",
-];
 
 /// Every action's name.
 #[cfg(test)]
@@ -286,7 +274,7 @@ fn action_names() -> Vec<&'static str> {
     let controls = BUTTONS
         .iter()
         .chain(&SQUEEZES)
-        .map(|(control, _)| control.name());
+        .map(|control| control.name());
     controls.chain(POSES).chain(STICKS).chain(HAPTICS).collect()
 }
 
@@ -414,6 +402,7 @@ impl Plugin for ControlsPlugin {
                     sync.before(OxrActionSetSyncSet),
                     read.after(OxrActionSetSyncSet).in_set(ReadControllers),
                     buzz.after(OxrActionSetSyncSet),
+                    log_profile.after(OxrActionSetSyncSet),
                 )
                     .run_if(openxr_session_running)
                     .run_if(resource_exists::<Actions>),
@@ -425,12 +414,12 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
     let made = (|| -> openxr::Result<Actions> {
         let set = instance.create_action_set("kjk", "kjk", 0)?;
         let mut buttons = Vec::new();
-        for (control, _) in BUTTONS {
+        for control in BUTTONS {
             let name = control.name();
             buttons.push((control, set.create_action(name, name, &[])?));
         }
         let mut squeezes = Vec::new();
-        for (control, _) in SQUEEZES {
+        for control in SQUEEZES {
             let name = control.name();
             squeezes.push((control, set.create_action(name, name, &[])?));
         }
@@ -480,40 +469,127 @@ fn connect_pad(
     commands.insert_resource(VirtualPad(pad));
 }
 
-fn suggest_bindings(
-    actions: Option<Res<Actions>>,
-    mut bindings: MessageWriter<OxrSuggestActionBinding>,
-) {
+/// Suggests every controller profile's bindings (`profiles`: the files
+/// in `vr_controllers`, else the game's own), straight to the runtime so
+/// that a file it refuses can give way to the game's own profile.
+fn suggest_bindings(actions: Option<Res<Actions>>, instance: Res<OxrInstance>) {
     let Some(actions) = actions else { return };
-    let mut bind = |action: openxr::sys::Action, path: &'static str| {
-        bindings.write(OxrSuggestActionBinding {
-            action,
-            interaction_profile: TOUCH.into(),
-            bindings: vec![path.into()],
-        });
-    };
-    bind(actions.aim.as_raw(), "/user/hand/right/input/aim/pose");
-    bind(actions.left_aim.as_raw(), "/user/hand/left/input/aim/pose");
-    bind(
-        actions.right_grip.as_raw(),
-        "/user/hand/right/input/grip/pose",
-    );
-    bind(
-        actions.left_grip.as_raw(),
-        "/user/hand/left/input/grip/pose",
-    );
-    bind(actions.walk.as_raw(), "/user/hand/left/input/thumbstick");
-    bind(actions.turn.as_raw(), "/user/hand/right/input/thumbstick");
-    for ((_, action), (_, path)) in actions.buttons.iter().zip(BUTTONS) {
-        bind(action.as_raw(), path);
+    let (profiles, notes) = profiles::load(std::path::Path::new(profiles::FOLDER));
+    for note in notes {
+        warn!("vr: controllers: {note}");
     }
-    for ((_, action), (_, path)) in actions.squeezes.iter().zip(SQUEEZES) {
-        bind(action.as_raw(), path);
-    }
-    for (action, path) in actions.haptics.iter().zip(HAPTIC_PATHS) {
-        bind(action.as_raw(), path);
+    for profile in profiles {
+        match suggest(&instance, &actions, &profile) {
+            Ok(count) => info!(
+                "vr: controllers: {} from {} ({count} bindings)",
+                profile.profile, profile.from
+            ),
+            Err(why) => {
+                warn!(
+                    "vr: controllers: {} from {} refused: {why}",
+                    profile.profile, profile.from
+                );
+                let Some(own) =
+                    profiles::default_for(&profile.profile).filter(|own| own.from != profile.from)
+                else {
+                    continue;
+                };
+                match suggest(&instance, &actions, &own) {
+                    Ok(count) => info!(
+                        "vr: controllers: {} from {} instead ({count} bindings)",
+                        own.profile, own.from
+                    ),
+                    Err(why) => warn!("vr: controllers: {} refused: {why}", own.profile),
+                }
+            }
+        }
     }
 }
+
+/// One profile's bindings suggested to the runtime: how many, or why not.
+fn suggest(
+    instance: &openxr::Instance,
+    actions: &Actions,
+    profile: &profiles::Profile,
+) -> Result<usize, String> {
+    let path = |input: &str| {
+        instance
+            .string_to_path(input)
+            .map_err(|error| format!("{input}: {error}"))
+    };
+    let mut bindings = Vec::new();
+    for (control, action) in &actions.buttons {
+        for input in profile.inputs(control.name()) {
+            bindings.push(openxr::Binding::new(action, path(input)?));
+        }
+    }
+    for (control, action) in &actions.squeezes {
+        for input in profile.inputs(control.name()) {
+            bindings.push(openxr::Binding::new(action, path(input)?));
+        }
+    }
+    for (slot, action) in [(STICKS[0], &actions.walk), (STICKS[1], &actions.turn)] {
+        for input in profile.inputs(slot) {
+            bindings.push(openxr::Binding::new(action, path(input)?));
+        }
+    }
+    for (slot, action) in [
+        (POSES[0], &actions.aim),
+        (POSES[1], &actions.left_aim),
+        (POSES[2], &actions.right_grip),
+        (POSES[3], &actions.left_grip),
+    ] {
+        for input in profile.inputs(slot) {
+            bindings.push(openxr::Binding::new(action, path(input)?));
+        }
+    }
+    for (slot, action) in HAPTICS.iter().zip(&actions.haptics) {
+        for input in profile.inputs(slot) {
+            bindings.push(openxr::Binding::new(action, path(input)?));
+        }
+    }
+    if bindings.is_empty() {
+        return Err("it binds nothing".into());
+    }
+    instance
+        .suggest_interaction_profile_bindings(path(&profile.profile)?, &bindings)
+        .map_err(|error| error.to_string())?;
+    Ok(bindings.len())
+}
+
+/// The profile the runtime uses for the player's controllers, logged when
+/// it changes (looked at every `PROFILE_LOOK_S`): what a report needs to
+/// tell which file plays.
+fn log_profile(
+    session: Res<OxrSession>,
+    instance: Res<OxrInstance>,
+    time: Res<Time>,
+    mut since: Local<f32>,
+    mut was: Local<Option<[String; 2]>>,
+) {
+    *since += time.delta_secs();
+    if *since < PROFILE_LOOK_S && was.is_some() {
+        return;
+    }
+    *since = 0.0;
+    let profile = |hand: &str| {
+        instance
+            .string_to_path(hand)
+            .and_then(|hand| session.current_interaction_profile(hand))
+            .ok()
+            .filter(|profile| *profile != openxr::Path::NULL)
+            .and_then(|profile| instance.path_to_string(profile).ok())
+            .unwrap_or_else(|| "none".to_string())
+    };
+    let now = [profile("/user/hand/left"), profile("/user/hand/right")];
+    if was.as_ref() != Some(&now) {
+        info!("vr: controllers in use: left {}, right {}", now[0], now[1]);
+        *was = Some(now);
+    }
+}
+
+/// How often `log_profile` looks (seconds).
+const PROFILE_LOOK_S: f32 = 2.0;
 
 /// Plays the rumbles asked for (`VrHaptics`) on their controllers.
 fn buzz(actions: Res<Actions>, session: Res<OxrSession>, mut asked: ResMut<VrHaptics>) {
@@ -727,6 +803,15 @@ mod tests {
     }
 
     #[test]
+    fn the_profiles_bind_every_action_by_its_name() {
+        let mut names = action_names();
+        names.sort_unstable();
+        let mut slots = crate::profiles::SLOTS.to_vec();
+        slots.sort_unstable();
+        assert_eq!(names, slots);
+    }
+
+    #[test]
     fn action_names_are_all_different() {
         let names = action_names();
         let mut unique = names.clone();
@@ -862,7 +947,7 @@ mod tests {
 
     #[test]
     fn every_action_name_is_a_valid_openxr_name() {
-        for (button, _) in BUTTONS.iter().chain(&SQUEEZES) {
+        for button in BUTTONS.iter().chain(&SQUEEZES) {
             let name = format!("{button:?}").to_lowercase();
             assert!(
                 name.chars()
