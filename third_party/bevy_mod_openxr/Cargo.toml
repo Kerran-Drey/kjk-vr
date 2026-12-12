@@ -1,0 +1,58 @@
+# bevy_mod_openxr 0.6.0 of bevy_oxr at e33b525 (pull request #212, its port
+# to Bevy 0.20), with its swapchain's wgpu textures also usable as sampled
+# textures (TEXTURE_BINDING): the VR fork's window shows the right eye's
+# picture (third_party/README.md).
+[package]
+name = "bevy_mod_openxr"
+description = "Community crate for OpenXR in Bevy"
+version = "0.6.0"
+edition = "2024"
+repository = "https://github.com/awtterpip/bevy_oxr"
+license = "MIT/Apache-2.0"
+
+[features]
+default = ["vulkan"]
+vulkan = ["dep:ash", "dep:android_system_properties"]
+d3d12 = ["wgpu/dx12", "wgpu-hal/dx12", "dep:winapi"]
+fb_passthrough = []
+reflect = ["dep:bevy_reflect"]
+window_support = ["dep:bevy_winit", "dep:bevy_window"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+bevy_android = { version = "0.20", default-features = false }
+jni = "0.22"
+android_system_properties = { version = "0.1.5", optional = true }
+
+[dependencies]
+bevy_ecs = { version = "0.20", default-features = false }
+bevy_extract = { version = "0.20", default-features = true }
+bevy_math = { version = "0.20", default-features = false }
+bevy_render = { version = "0.20", default-features = false }
+bevy_app = { version = "0.20", default-features = false }
+bevy_reflect = { version = "0.20", default-features = false, optional = true }
+bevy_log = { version = "0.20", default-features = false }
+bevy_transform = { version = "0.20", default-features = false }
+bevy_camera = { version = "0.20", default-features = false }
+bevy_derive = { version = "0.20", default-features = false }
+bevy_platform = { version = "0.20", default-features = false }
+bevy_winit = { version = "0.20", default-features = false, optional = true }
+bevy_window = { version = "0.20", default-features = false, optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+bevy_mod_xr = { git = "https://github.com/awtterpip/bevy_oxr", rev = "e33b525269a7bdb7016c7607d99839f94bac8ba7" }
+openxr = "0.22.0"
+thiserror = "2.0.3"
+wgpu = "30"
+wgpu-hal = "30"
+ash = { version = "0.38", optional = true }
+
+[target.'cfg(target_family = "unix")'.dependencies]
+wgpu = { version = "30", features = ["vulkan-portability"] }
+
+[target.'cfg(target_family = "windows")'.dependencies]
+openxr = { version = "0.22.0", features = ["mint", "static"] }
+winapi = { version = "0.3.9", optional = true }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"

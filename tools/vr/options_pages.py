@@ -248,6 +248,8 @@ PAGES = [
    ("#","Enhanced lighting"),
    tog("eye_effects","Effects"),
    tog("eye_msaa","Smooth edges"),
+   ("#","Window"),
+   named("window_mirror","Window",[(0,"Own view"),(1,"Right eye")]),
  ]),
 ]
 

@@ -116,6 +116,7 @@ pub struct VrSettings {
     pub bolt_debug: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
+    pub window_mirror: f32,
     pub eye_effects: f32,
     pub grenade_side: f32,
     pub blades_part_speed: f32,
@@ -254,6 +255,7 @@ impl Default for VrSettings {
             bolt_debug: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
+            window_mirror: 0.0,
             eye_effects: 0.0,
             grenade_side: 0.0,
             blades_part_speed: 0.0,
@@ -315,7 +317,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 133] = [
+const KEYS: [Key; 134] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -912,6 +914,13 @@ const KEYS: [Key; 133] = [
         field: |s| &mut s.eye_msaa,
     },
     Key {
+        name: "window_mirror",
+        about: "1: while a headset plays, the window shows the right eye's picture instead of drawing the world a third time (faster); 0: the window draws its own view, as without a headset.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.window_mirror,
+    },
+    Key {
         name: "eye_effects",
         about: "Under Enhanced lighting: 1 gives the headset the window's ambient occlusion, contact shadows, reflections, volumetrics and traced light in place of its anti-aliasing (MSAA), as on the window (costly at the headset's size); 0 leaves them out (eye_msaa then decides the anti-aliasing).",
         default: 1.0,
@@ -1296,7 +1305,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
     ),
     (
         "Headset graphics (Enhanced lighting)",
-        &["eye_effects", "eye_msaa"],
+        &["eye_effects", "eye_msaa", "window_mirror"],
     ),
     (
         "Menu panel and HUD",

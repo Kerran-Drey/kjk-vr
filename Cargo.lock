@@ -1277,7 +1277,6 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_mod_openxr"
 version = "0.6.0"
-source = "git+https://github.com/awtterpip/bevy_oxr?rev=e33b525269a7bdb7016c7607d99839f94bac8ba7#e33b525269a7bdb7016c7607d99839f94bac8ba7"
 dependencies = [
  "android_system_properties",
  "ash",

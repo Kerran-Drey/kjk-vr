@@ -94,6 +94,7 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<Theatre>()
             .init_resource::<PanelOver>()
+            .add_systems(PostUpdate, window_mirror)
             .add_systems(
                 Update,
                 (
@@ -2643,6 +2644,67 @@ const CONSOLE_EYE_BEFORE_S: f32 = 0.2;
 
 /// How far forward of the turret rig's camera the eyes stand (metres).
 const TURRET_FORWARD_M: f32 = 0.1;
+
+/// The window camera's few pixels while the window mirrors the headset
+/// (`vr::Mirroring`): its frame is drawn over, so it draws next to none.
+const MIRRORED_WIDTH: f32 = 160.0;
+
+/// The window mirrors the headset's right eye (`window_mirror`) while a
+/// headset session runs: the game's window camera then draws only a few
+/// pixels in the corner (`MIRRORED_WIDTH`), its schedule still running for
+/// what every view reads; back to the whole window when it stops.
+fn window_mirror(
+    settings: Res<VrSettings>,
+    mut wanted: ResMut<vr::WindowMirror>,
+    mirroring: Res<vr::Mirroring>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<(&mut Camera, &RenderTarget), SceneCamera>,
+) {
+    let want = settings.window_mirror >= 0.5;
+    if wanted.0 != want {
+        wanted.0 = want;
+    }
+    let small = windows
+        .single()
+        .ok()
+        .and_then(|window| mirrored_viewport(window.physical_size()));
+    for (mut camera, target) in &mut cameras {
+        if !matches!(
+            target,
+            RenderTarget::Window(bevy::window::WindowRef::Primary)
+        ) {
+            continue;
+        }
+        let now = camera.viewport.as_ref().map(|v| (v.physical_position, v.physical_size));
+        let ours = small.as_ref().map(|v| (v.physical_position, v.physical_size));
+        if mirroring.0 {
+            if now != ours {
+                camera.viewport = small.clone();
+            }
+        } else if now.is_some()
+            && now.map(|(at, _)| at) == Some(UVec2::ZERO)
+            && now.is_some_and(|(_, size)| size.x == MIRRORED_WIDTH as u32)
+        {
+            camera.viewport = None;
+        }
+    }
+}
+
+/// The window camera's viewport while mirrored: `MIRRORED_WIDTH` wide in
+/// the corner, the window's shape.
+fn mirrored_viewport(window: UVec2) -> Option<bevy::camera::Viewport> {
+    if window.x == 0 || window.y == 0 {
+        return None;
+    }
+    let width = (MIRRORED_WIDTH as u32).min(window.x);
+    let height = ((width as f32 * window.y as f32 / window.x as f32).round() as u32)
+        .clamp(1, window.y);
+    Some(bevy::camera::Viewport {
+        physical_position: UVec2::ZERO,
+        physical_size: UVec2::new(width, height),
+        ..default()
+    })
+}
 
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD

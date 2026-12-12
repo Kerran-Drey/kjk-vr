@@ -208,10 +208,12 @@ const VR_SCENES: [Line; 13] = [
     vr_row("HUD size", "vr.swoop_hud_size", &[("0.05", "0.05 x"), ("0.1", "0.10 x"), ("0.15", "0.15 x"), ("0.2", "0.20 x"), ("0.25", "0.25 x"), ("0.3", "0.30 x"), ("0.35", "0.35 x"), ("0.4", "0.40 x"), ("0.45", "0.45 x"), ("0.5", "0.50 x"), ("0.55", "0.55 x"), ("0.6", "0.60 x"), ("0.65", "0.65 x"), ("0.7", "0.70 x"), ("0.75", "0.75 x"), ("0.8", "0.80 x"), ("0.85", "0.85 x"), ("0.9", "0.90 x"), ("0.95", "0.95 x"), ("1", "1.00 x"), ("1.05", "1.05 x"), ("1.1", "1.10 x"), ("1.15", "1.15 x"), ("1.2", "1.20 x"), ("1.25", "1.25 x"), ("1.3", "1.30 x"), ("1.35", "1.35 x"), ("1.4", "1.40 x"), ("1.45", "1.45 x"), ("1.5", "1.50 x")]),
 ];
 
-const VR_IMAGE: [Line; 3] = [
+const VR_IMAGE: [Line; 5] = [
     section("Enhanced lighting"),
     vr_row("Effects", "vr.eye_effects", &[("0", "Off"), ("1", "On")]),
     vr_row("Smooth edges", "vr.eye_msaa", &[("0", "Off"), ("1", "On")]),
+    section("Window"),
+    vr_row("Window", "vr.window_mirror", &[("0", "Own view"), ("1", "Right eye")]),
 ];
 
 /// The VR fork's pages: its main page and its subpages.

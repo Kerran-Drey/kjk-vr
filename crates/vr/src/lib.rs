@@ -26,6 +26,7 @@
 
 mod controls;
 mod laser;
+mod mirror;
 mod panel;
 
 use bevy::app::PluginGroupBuilder;
@@ -40,6 +41,7 @@ pub use controls::{
     VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;
+pub use mirror::{Mirroring, WindowMirror};
 pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
@@ -185,6 +187,7 @@ impl Plugin for VrPlugin {
                 controls::ControlsPlugin,
                 panel::PanelPlugin,
                 laser::LaserPlugin,
+                mirror::MirrorPlugin,
             ))
             .add_systems(
                 PreUpdate,
