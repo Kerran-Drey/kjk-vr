@@ -43,14 +43,14 @@ in any release.**
 
 ## Installing and starting
 
-1. Download and unzip the [kjk launcher]([url](https://kjkengine.com/)). Run it once.
-2. Download and unpack the kjk vr zip into a folder of its own, for example `C:\Games\kjk-vr`.
-3. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-4. Run `kjk.exe`. The first start asks for the location of your game installs.
-5. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
-6. To switch from third person into first person VR mode, long-press the menu button.
+1. Download and unpack the kjk vr zip into a folder of its own, for example `C:\Games\kjk-vr`.
+2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
+3. Run `kjk.exe`. The first start asks for the location of your game installs.
+4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
+5. To switch from third person into first person VR mode, long-press the menu button.
 
-kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start. If you have issues with your game not launching, try first to download the regular [kjk launcher]([url](https://kjkengine.com/)) and run it once.
+
 
 ## KJK VR Features
 
@@ -125,6 +125,13 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 | Swoop race | left stick across steers; right trigger, A, right stick up |
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
 | Menus | point with the right controller, A button chooses |
+
+## Headset Support & Adjusting your controls
+- As of 0.25.-vr.2, Valve Index, HTC Vive wands, Windows Mixed Reality, HP Reverb G2 and Pico 4 controllers now have their own built-in control layouts. As I do not own any of these headsets, these layouts have not been tested on the actual hardware yet, and I'll have to rely on reports from players with those headsets to make sure they work well.
+- The game writes a vr_controllers folder next to vr.ini, with one file per controller type. Each file sets which physical input plays each of the game's buttons, and ends with a list of every input that controller has.
+- Four spare buttons (extra_1 to extra_4) let you put an otherwise unused input, such as a trackpad press or a thumbstick touch, to work.
+- vr_controllers/scheme.ini sets what each control does in play: attack, the power wheel, the action bar's slots, feats, use, jump, the menu and more. Any button, trigger, grip or stick direction can be bound, optionally with a grip held, as a hold, press, tap, long press or double tap.
+- Lines that can't be read or don't fit the controller are skipped (kjk.log says why), and the rest of the file still applies. Changes take effect the next time you start the game. Delete a file to get the default back.
 
 ## Coop
 - kjk VR supports the kjk coop function, for both VR-to-VR and VR-to-Flat
