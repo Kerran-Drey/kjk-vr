@@ -13,6 +13,8 @@
 
 use std::path::Path;
 
+use crate::components::{self, Kind};
+
 /// The profiles' folder, beside vr.ini.
 pub const FOLDER: &str = "vr_controllers";
 
@@ -36,7 +38,7 @@ pub const DEFAULTS: [(&str, &str); 7] = [
 
 /// Every name a profile binds: the controls (`Control::name`), then the
 /// sticks', poses' and rumbles' actions (`controls`' action names).
-pub const SLOTS: [&str; 19] = [
+pub const SLOTS: [&str; 23] = [
     "a",
     "b",
     "x",
@@ -44,6 +46,10 @@ pub const SLOTS: [&str; 19] = [
     "menu",
     "left_stick_click",
     "right_stick_click",
+    "extra_1",
+    "extra_2",
+    "extra_3",
+    "extra_4",
     "left_trigger",
     "right_trigger",
     "left_grip",
@@ -143,6 +149,93 @@ pub fn defaults() -> Vec<Profile> {
         .collect()
 }
 
+/// What kind of input a slot takes (`SLOTS`): a button the runtime
+/// thresholds from an analogue input too; a squeeze takes a button as 0
+/// or 1.
+fn fits(slot: &str, kind: Kind) -> bool {
+    match slot {
+        "walk" | "turn" => kind == Kind::Stick,
+        "right_haptic" | "left_haptic" => kind == Kind::Rumble,
+        pose if pose.ends_with("_pose") => kind == Kind::Pose,
+        _ => matches!(kind, Kind::Button | Kind::Analogue),
+    }
+}
+
+/// `profile` with each binding the profile's inputs cannot take left out
+/// (`components`: no such input on that hand, or not of the slot's kind),
+/// and why each was. A profile kjk does not know goes as it is.
+pub fn checked(mut profile: Profile) -> (Profile, Vec<String>) {
+    let Some((_, inputs)) = components::PROFILES
+        .iter()
+        .find(|(name, _)| *name == profile.profile)
+    else {
+        return (
+            profile.clone(),
+            vec![format!(
+                "{} is no profile kjk knows: its bindings go to the runtime unchecked",
+                profile.profile
+            )],
+        );
+    };
+    let mut notes = Vec::new();
+    for (slot, bound) in &mut profile.bindings {
+        bound.retain(|input| {
+            let (hand, left) = if let Some(rest) = input.strip_prefix("/user/hand/left") {
+                (rest, true)
+            } else if let Some(rest) = input.strip_prefix("/user/hand/right") {
+                (rest, false)
+            } else {
+                notes.push(format!("{slot} = {input}: not a hand's input; left out"));
+                return false;
+            };
+            // An input's own path, or its identifier (`/input/trigger`,
+            // the runtime choosing the component).
+            let on_hand = |(_, _, on_left, on_right): &&components::Component| {
+                if left { *on_left } else { *on_right }
+            };
+            let exact: Vec<Kind> = inputs
+                .iter()
+                .filter(on_hand)
+                .filter(|(path, _, _, _)| *path == hand)
+                .map(|(_, kind, _, _)| *kind)
+                .collect();
+            let found = if exact.is_empty() {
+                inputs
+                    .iter()
+                    .filter(on_hand)
+                    .filter(|(path, _, _, _)| {
+                        path.strip_prefix(hand).is_some_and(|c| c.starts_with('/'))
+                    })
+                    .map(|(_, kind, _, _)| *kind)
+                    .collect()
+            } else {
+                exact
+            };
+            if found.is_empty() {
+                notes.push(format!(
+                    "{slot} = {input}: this controller has no such input (see the list at the end of its file); left out"
+                ));
+                return false;
+            }
+            if !found.iter().any(|kind| fits(slot, *kind)) {
+                notes.push(format!(
+                    "{slot} = {input}: a {} input does not fit {slot}; left out",
+                    match found[0] {
+                        Kind::Button => "button",
+                        Kind::Analogue => "analogue",
+                        Kind::Stick => "stick",
+                        Kind::Pose => "pose",
+                        Kind::Rumble => "rumble",
+                    }
+                ));
+                return false;
+            }
+            true
+        });
+    }
+    (profile, notes)
+}
+
 /// The game's own profile for `profile`, if it has one.
 pub fn default_for(profile: &str) -> Option<Profile> {
     defaults().into_iter().find(|own| own.profile == profile)
@@ -188,6 +281,8 @@ pub fn load(folder: &Path) -> (Vec<Profile>, Vec<String>) {
             .and_then(|text| parse(&text, &from));
         match read {
             Ok(profile) => {
+                let (profile, dropped) = checked(profile);
+                notes.extend(dropped.into_iter().map(|why| format!("{from}: {why}")));
                 if let Some(was) = profiles.iter().find(|was| was.profile == profile.profile) {
                     notes.push(format!(
                         "{from}: {} is in {} already; this one is left out",
@@ -245,6 +340,58 @@ mod tests {
         let names: std::collections::HashSet<_> = own.iter().map(|p| p.profile.clone()).collect();
         assert_eq!(names.len(), own.len(), "one file a profile");
         assert!(names.contains("/interaction_profiles/oculus/touch_controller"));
+    }
+
+    #[test]
+    fn every_default_profile_fits_its_controllers_inputs() {
+        for own in defaults() {
+            let (kept, notes) = checked(own.clone());
+            assert!(notes.is_empty(), "{}: {notes:?}", own.from);
+            assert_eq!(kept, own);
+        }
+    }
+
+    #[test]
+    fn a_binding_that_does_not_fit_is_left_out_the_rest_kept() {
+        let text = "profile = /interaction_profiles/valve/index_controller\n\
+            a = /user/hand/right/input/a/click, /user/hand/right/input/x/click\n\
+            extra_1 = /user/hand/left/input/trackpad/touch\n\
+            extra_2 = /user/hand/left/input/thumbstick\n\
+            walk = /user/hand/left/input/trackpad\n\
+            turn = /user/hand/right/input/a/click\n\
+            left_trigger = /user/hand/left/input/trigger\n";
+        let (kept, notes) = checked(parse(text, "mine").unwrap());
+        assert_eq!(kept.inputs("a"), ["/user/hand/right/input/a/click"]);
+        assert_eq!(
+            kept.inputs("extra_1"),
+            ["/user/hand/left/input/trackpad/touch"]
+        );
+        assert!(kept.inputs("extra_2").is_empty());
+        assert_eq!(kept.inputs("walk"), ["/user/hand/left/input/trackpad"]);
+        assert!(kept.inputs("turn").is_empty());
+        assert_eq!(
+            kept.inputs("left_trigger"),
+            ["/user/hand/left/input/trigger"]
+        );
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert!(notes[0].contains("no such input"));
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("a stick input does not fit extra_2"))
+        );
+        // The left hand's X on Touch, the right hand's not.
+        let touch = "profile = /interaction_profiles/oculus/touch_controller\n\
+            x = /user/hand/left/input/x/click, /user/hand/right/input/x/click\n";
+        let (kept, notes) = checked(parse(touch, "mine").unwrap());
+        assert_eq!(kept.inputs("x"), ["/user/hand/left/input/x/click"]);
+        assert_eq!(notes.len(), 1);
+        // A profile kjk does not know goes unchecked.
+        let other =
+            "profile = /interaction_profiles/someone/else\nmenu = /user/hand/left/input/q\n";
+        let (kept, notes) = checked(parse(other, "mine").unwrap());
+        assert_eq!(kept.inputs("menu").len(), 1);
+        assert_eq!(notes.len(), 1);
     }
 
     #[test]

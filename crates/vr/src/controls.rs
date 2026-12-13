@@ -158,10 +158,14 @@ pub enum Control {
     LeftStickDown,
     RightStickLeft,
     RightStickRight,
+    Extra1,
+    Extra2,
+    Extra3,
+    Extra4,
 }
 
 impl Control {
-    pub const COUNT: usize = 19;
+    pub const COUNT: usize = 23;
     pub const ALL: [Control; Control::COUNT] = [
         Control::A,
         Control::B,
@@ -182,6 +186,10 @@ impl Control {
         Control::LeftStickDown,
         Control::RightStickLeft,
         Control::RightStickRight,
+        Control::Extra1,
+        Control::Extra2,
+        Control::Extra3,
+        Control::Extra4,
     ];
 
     /// Its name in the settings.
@@ -206,6 +214,10 @@ impl Control {
             Control::LeftStickDown => "left_stick_down",
             Control::RightStickLeft => "right_stick_left",
             Control::RightStickRight => "right_stick_right",
+            Control::Extra1 => "extra_1",
+            Control::Extra2 => "extra_2",
+            Control::Extra3 => "extra_3",
+            Control::Extra4 => "extra_4",
         }
     }
 
@@ -266,7 +278,7 @@ impl VrControls {
 }
 
 /// The controls read as buttons (`profiles` binds them).
-const BUTTONS: [Control; 7] = [
+const BUTTONS: [Control; 11] = [
     Control::A,
     Control::B,
     Control::X,
@@ -274,6 +286,10 @@ const BUTTONS: [Control; 7] = [
     Control::Menu,
     Control::LeftStickClick,
     Control::RightStickClick,
+    Control::Extra1,
+    Control::Extra2,
+    Control::Extra3,
+    Control::Extra4,
 ];
 
 /// The controls read as analogue squeezes (0 to 1).

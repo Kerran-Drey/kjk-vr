@@ -215,6 +215,10 @@ fn short(control: Control) -> &'static str {
         Control::LeftStickDown => "LS down",
         Control::RightStickLeft => "RS left",
         Control::RightStickRight => "RS right",
+        Control::Extra1 => "E1",
+        Control::Extra2 => "E2",
+        Control::Extra3 => "E3",
+        Control::Extra4 => "E4",
     }
 }
 

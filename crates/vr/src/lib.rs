@@ -24,6 +24,7 @@
 //! Asked to play `flat`, it goes that way at once without opening a
 //! session: a second game on the PC whose headset the first one has.
 
+pub mod components;
 mod controls;
 mod laser;
 mod panel;
