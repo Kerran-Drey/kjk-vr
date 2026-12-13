@@ -849,13 +849,20 @@ pub(super) fn file_checks() -> sim::probe::Checks {
     checks
 }
 
-/// Fresh default settings play by the Advanced combat rules, with no Movie
-/// Duels to look for.
+/// Fresh default settings play by the Advanced combat rules (Jedi
+/// Academy's in the VR fork: `SABER_RULES_DEFAULT`), with no Movie Duels to
+/// look for.
 fn advanced_without_mod() -> Result<String, String> {
     let settings = Settings::defaults();
     let rules = settings.saber_rules();
+    let wanted = if cfg!(feature = "vr") {
+        SaberRules::Ja
+    } else {
+        SaberRules::DuelAdvanced
+    };
     check(
-        rules == SaberRules::DuelAdvanced && settings.value(SABER_RULES) == Some("advanced"),
+        rules == wanted
+            && settings.value(SABER_RULES) == Some(crate::settings::SABER_RULES_DEFAULT),
         format!(
             "default game.saber_rules = {:?}, played as {}",
             settings.value(SABER_RULES),

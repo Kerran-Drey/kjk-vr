@@ -97,9 +97,8 @@ impl Plugin for VrViewPlugin {
             .add_systems(PostUpdate, window_mirror)
             .add_systems(
                 Last,
-                log_timings.run_if(|| {
-                    std::env::var("KJK_GPU_TIMES").is_ok_and(|value| value == "1")
-                }),
+                log_timings
+                    .run_if(|| std::env::var("KJK_GPU_TIMES").is_ok_and(|value| value == "1")),
             )
             .add_systems(
                 Update,

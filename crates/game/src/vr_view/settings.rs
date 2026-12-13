@@ -341,7 +341,7 @@ const KEYS: [Key; 137] = [
     Key {
         name: "pointer_steady",
         about: "How steady the menu pointer is held against your hand's tremble: 0 follows the controller exactly; 1 the steadiest (a quick move still follows at once).",
-        default: 0.7,
+        default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.pointer_steady,
     },
@@ -901,21 +901,21 @@ const KEYS: [Key; 137] = [
     Key {
         name: "swoop_hud_down",
         about: "Sitting on the swoop: how far under your eyes its HUD stands (metres).",
-        default: 0.25,
+        default: 0.3,
         range: (-1.0, 1.5),
         field: |s| &mut s.swoop_hud_down,
     },
     Key {
         name: "swoop_hud_size",
         about: "Sitting on the swoop: how large its HUD is, times the game's.",
-        default: 0.25,
+        default: 0.1,
         range: (0.05, 1.5),
         field: |s| &mut s.swoop_hud_size,
     },
     Key {
         name: "swoop_seat_hud_spread",
         about: "Sitting on the swoop: how far apart its HUD's start lights and gear are, times the game's (swoop_hud_spread is the chase camera's).",
-        default: 0.6,
+        default: 0.1,
         range: (0.1, 3.0),
         field: |s| &mut s.swoop_seat_hud_spread,
     },

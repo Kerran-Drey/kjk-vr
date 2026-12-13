@@ -171,7 +171,7 @@ impl Default for VrTuning {
             snap_degrees: SNAP_DEGREES,
             smooth_degrees: SMOOTH_DEGREES,
             world_scale: 1.0,
-            pointer_steady: 0.7,
+            pointer_steady: 1.0,
         }
     }
 }

@@ -1261,7 +1261,7 @@ const DEFAULTS: [(&str, &str); 67] = [
     (COLLISION, "limited"),
     (DAMAGE_PARTY, ui::screens::options::DAMAGE_NORMAL),
     (DAMAGE_ENEMIES, ui::screens::options::DAMAGE_NORMAL),
-    (SABER_RULES, "advanced"),
+    (SABER_RULES, SABER_RULES_DEFAULT),
     (STANCE_SETS, "true"),
     (DUEL_BARS, "false"),
     (DUEL_WARNING, "false"),
@@ -1307,6 +1307,15 @@ const DAMAGE_ENEMIES: &str = ui::screens::options::DAMAGE_ENEMIES;
 
 /// The keys of the duel options (`DuelOptions`).
 const SABER_RULES: &str = "game.saber_rules";
+
+/// The saber rules a fresh install plays by: Jedi Academy's in the VR
+/// fork (the tracked blade's own fight reads best under them), the
+/// Advanced rules otherwise.
+pub(crate) const SABER_RULES_DEFAULT: &str = if cfg!(feature = "vr") {
+    "ja"
+} else {
+    "advanced"
+};
 const DUEL_BARS: &str = "game.duel_bars";
 const DUEL_WARNING: &str = "game.duel_warning";
 const DUEL_SLOW_MOTION: &str = "game.duel_slow_motion";
@@ -2217,13 +2226,14 @@ impl Settings {
     }
 
     /// The saber rules a session played here plays by: those held for the
-    /// run (`--saber-rules`), else the setting's: Advanced when unset or not
-    /// a name.
+    /// run (`--saber-rules`), else the setting's: `SABER_RULES_DEFAULT`'s
+    /// when unset or not a name.
     pub fn saber_rules(&self) -> SaberRules {
         self.held_rules.unwrap_or_else(|| {
             self.values
                 .get(SABER_RULES)
                 .and_then(|name| SaberRules::named(name))
+                .or_else(|| SaberRules::named(SABER_RULES_DEFAULT))
                 .unwrap_or(SaberRules::DuelAdvanced)
         })
     }
@@ -3415,3 +3425,18 @@ fn lighting_choice_probe() -> Result<String, String> {
 #[cfg(feature = "probes")]
 #[path = "settings_probes.rs"]
 mod probes;
+
+#[cfg(test)]
+mod default_rules_tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_install_plays_by_ja_rules_in_the_vr_fork_and_advanced_otherwise() {
+        let wanted = if cfg!(feature = "vr") {
+            SaberRules::Ja
+        } else {
+            SaberRules::DuelAdvanced
+        };
+        assert_eq!(Settings::defaults().saber_rules(), wanted);
+    }
+}
