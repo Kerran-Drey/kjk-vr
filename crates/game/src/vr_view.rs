@@ -340,7 +340,7 @@ fn play_scheme(
         Local<scheme::Scheme>,
         Local<swings::Swing>,
         Local<bool>,
-        ResMut<vr::LeftStickAcross>,
+        ResMut<vr::SticksTaken>,
     ),
     (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
     (mut flash, mut trigger, two_handed): (
@@ -374,8 +374,8 @@ fn play_scheme(
         kinds,
     };
     let out = scheme.step(&controls, &context, dt);
-    if across.0 != out.left_stick_taken {
-        across.0 = out.left_stick_taken;
+    if *across != out.sticks_taken {
+        *across = out.sticks_taken;
     }
     trigger.0 = out.held.contains(&crate::settings::Action::Attack);
     for action in &out.held {

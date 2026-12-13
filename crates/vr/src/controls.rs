@@ -67,11 +67,16 @@ impl Default for LeftStickGain {
     }
 }
 
-/// While true, the left stick's across does not move the character: the
-/// control scheme has it (a grip held over `left_stick_left` or
-/// `left_stick_right`, as the target's actions are chosen).
-#[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct LeftStickAcross(pub bool);
+/// The sticks' ways the control scheme has this frame (a grip held over
+/// `left_stick_left`, as the target's actions are chosen): the left
+/// stick's across and along do not move the character then, the right
+/// stick's across does not turn.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SticksTaken {
+    pub left_across: bool,
+    pub left_along: bool,
+    pub right_across: bool,
+}
 
 /// How far across the right stick must be pushed to turn smoothly.
 const SMOOTH_DEAD: f32 = 0.2;
@@ -149,10 +154,14 @@ pub enum Control {
     RightStickDown,
     LeftStickLeft,
     LeftStickRight,
+    LeftStickUp,
+    LeftStickDown,
+    RightStickLeft,
+    RightStickRight,
 }
 
 impl Control {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 19;
     pub const ALL: [Control; Control::COUNT] = [
         Control::A,
         Control::B,
@@ -169,6 +178,10 @@ impl Control {
         Control::RightStickDown,
         Control::LeftStickLeft,
         Control::LeftStickRight,
+        Control::LeftStickUp,
+        Control::LeftStickDown,
+        Control::RightStickLeft,
+        Control::RightStickRight,
     ];
 
     /// Its name in the settings.
@@ -189,6 +202,10 @@ impl Control {
             Control::RightStickDown => "right_stick_down",
             Control::LeftStickLeft => "left_stick_left",
             Control::LeftStickRight => "left_stick_right",
+            Control::LeftStickUp => "left_stick_up",
+            Control::LeftStickDown => "left_stick_down",
+            Control::RightStickLeft => "right_stick_left",
+            Control::RightStickRight => "right_stick_right",
         }
     }
 
@@ -223,8 +240,8 @@ impl Default for VrBindings {
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct VrControls {
     pub values: [f32; Control::COUNT],
-    held: u16,
-    pressed: u16,
+    held: u32,
+    pressed: u32,
 }
 
 impl VrControls {
@@ -393,7 +410,7 @@ impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrSticks>()
             .init_resource::<LeftStickGain>()
-            .init_resource::<LeftStickAcross>()
+            .init_resource::<SticksTaken>()
             .init_resource::<PointerClaim>()
             .init_resource::<VrTriggers>()
             .init_resource::<VrBindings>()
@@ -698,7 +715,7 @@ fn read(
         Res<VrBindings>,
         Res<PadHeld>,
         Res<LeftStickGain>,
-        Res<LeftStickAcross>,
+        Res<SticksTaken>,
     ),
     mut controls: ResMut<VrControls>,
     mut triggers: ResMut<VrTriggers>,
@@ -718,7 +735,7 @@ fn read(
     };
     sticks.left = stick(&actions.walk);
     sticks.right = rested(stick(&actions.turn));
-    snap.read(sticks.right.x, hold.0);
+    snap.read(sticks.right.x, hold.0 || across.right_across);
 
     let mut values = [0.0; Control::COUNT];
     for (control, action) in &actions.buttons {
@@ -739,12 +756,31 @@ fn read(
     let [up, down] = stick_buttons(sticks.right.y, was, hold.0);
     values[Control::RightStickUp.index()] = if up { 1.0 } else { 0.0 };
     values[Control::RightStickDown.index()] = if down { 1.0 } else { 0.0 };
-    // The left stick pushed left and right, as buttons (the control
-    // scheme's to use; it still walks, but while `LeftStickAcross` is taken).
-    let was = [Control::LeftStickRight, Control::LeftStickLeft].map(|c| controls.held(c));
-    let [right, left] = stick_buttons(sticks.left.x, was, false);
-    values[Control::LeftStickRight.index()] = if right { 1.0 } else { 0.0 };
-    values[Control::LeftStickLeft.index()] = if left { 1.0 } else { 0.0 };
+    // The sticks' other ways, as buttons (the control scheme's to use; the
+    // left stick still walks and the right one turns, but not while
+    // `SticksTaken` says the scheme has them).
+    for ((more, less), along, holds) in [
+        (
+            (Control::LeftStickRight, Control::LeftStickLeft),
+            sticks.left.x,
+            false,
+        ),
+        (
+            (Control::LeftStickUp, Control::LeftStickDown),
+            sticks.left.y,
+            false,
+        ),
+        (
+            (Control::RightStickRight, Control::RightStickLeft),
+            sticks.right.x,
+            hold.0,
+        ),
+    ] {
+        let was = [more, less].map(|c| controls.held(c));
+        let [on_more, on_less] = stick_buttons(along, was, holds);
+        values[more.index()] = if on_more { 1.0 } else { 0.0 };
+        values[less.index()] = if on_less { 1.0 } else { 0.0 };
+    }
     controls.read(values);
     triggers.left = values[Control::LeftTrigger.index()];
     triggers.right = values[Control::RightTrigger.index()];
@@ -770,13 +806,20 @@ fn read(
     for (i, (axis, value)) in [
         (
             GamepadAxis::LeftStickX,
-            if across.0 {
+            if across.left_across {
                 0.0
             } else {
                 (sticks.left.x * gain.0).clamp(-1.0, 1.0)
             },
         ),
-        (GamepadAxis::LeftStickY, sticks.left.y),
+        (
+            GamepadAxis::LeftStickY,
+            if across.left_along {
+                0.0
+            } else {
+                sticks.left.y
+            },
+        ),
     ]
     .into_iter()
     .enumerate()

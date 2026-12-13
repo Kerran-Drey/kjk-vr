@@ -36,8 +36,8 @@ use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::{XrCamera, XrProjection};
 pub use controls::{
-    Control, LeftAim, LeftGrip, LeftStickAcross, LeftStickGain, PadHeld, PointerClaim, Pulse,
-    ReadControllers, RightAim, RightGrip, SnapHold, Tracked, VirtualPad, VrBindings, VrControls,
+    Control, LeftAim, LeftGrip, LeftStickGain, PadHeld, PointerClaim, Pulse, ReadControllers,
+    RightAim, RightGrip, SnapHold, SticksTaken, Tracked, VirtualPad, VrBindings, VrControls,
     VrHaptics, VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;

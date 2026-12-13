@@ -211,6 +211,10 @@ fn short(control: Control) -> &'static str {
         Control::RightStickDown => "RS down",
         Control::LeftStickLeft => "LS left",
         Control::LeftStickRight => "LS right",
+        Control::LeftStickUp => "LS up",
+        Control::LeftStickDown => "LS down",
+        Control::RightStickLeft => "RS left",
+        Control::RightStickRight => "RS right",
     }
 }
 
@@ -359,9 +363,10 @@ pub(super) struct Out {
     pub stepped: bool,
     /// A grip is held (the bar and the minimap show).
     pub layer: bool,
-    /// A grip held plays a binding on the left stick's left or right: it
-    /// does not walk across (`vr::LeftStickAcross`).
-    pub left_stick_taken: bool,
+    /// The sticks' ways a binding plays on now (with the grips as they
+    /// are): the left stick does not walk that way, the right stick does
+    /// not turn (`vr::SticksTaken`).
+    pub sticks_taken: vr::SticksTaken,
 }
 
 /// The controls a held wheel keeps to itself: the wheel's own bindings
@@ -466,9 +471,18 @@ impl Scheme {
             }
         };
         let grips: [Grip; Control::COUNT] = std::array::from_fn(|n| grip_of(Control::ALL[n]));
-        out.left_stick_taken = [Control::LeftStickLeft, Control::LeftStickRight]
-            .into_iter()
-            .any(|control| grips[control.index()] != Grip::None);
+        let taken = |ways: [Control; 2]| {
+            ways.into_iter().any(|control| {
+                map.iter().any(|binding| {
+                    binding.control == control && binding.grip == grips[control.index()]
+                })
+            })
+        };
+        out.sticks_taken = vr::SticksTaken {
+            left_across: taken([Control::LeftStickLeft, Control::LeftStickRight]),
+            left_along: taken([Control::LeftStickUp, Control::LeftStickDown]),
+            right_across: taken([Control::RightStickLeft, Control::RightStickRight]),
+        };
         let plays = |binding: &Binding| binding.grip == grips[binding.control.index()];
         let wheeling = map.iter().any(|binding| {
             binding.does == Does::Act(Action::Wheel)
@@ -887,7 +901,8 @@ mod tests {
             scheme.step(&controls, &context(), 0.05)
         };
         let out = step(&[Control::LeftGrip]);
-        assert!(out.left_stick_taken, "the stick walks not across");
+        assert!(out.sticks_taken.left_across, "the stick walks not across");
+        assert!(!out.sticks_taken.left_along && !out.sticks_taken.right_across);
         let out = step(&[Control::LeftGrip, Control::LeftStickRight]);
         assert_eq!(out.cycle, 1);
         assert_eq!(
@@ -899,7 +914,7 @@ mod tests {
         assert_eq!(step(&[Control::LeftGrip, Control::LeftStickLeft]).cycle, -1);
         // Without the grip the stick only walks; X still uses the target.
         let out = step(&[Control::LeftStickRight]);
-        assert!(!out.left_stick_taken && out.cycle == 0);
+        assert!(!out.sticks_taken.left_across && out.cycle == 0);
         assert!(step(&[Control::X]).pressed.contains(&Action::Use));
         // The right grip no longer cycles on the right stick: it jumps.
         let out = step(&[Control::RightGrip, Control::RightStickUp]);
@@ -943,6 +958,40 @@ mod tests {
         assert!(pressed_any(&frames, Action::Use));
         let frames = run(&mut scheme, &context(), &[&[], &[Control::X]]);
         assert!(!pressed_any(&frames, Action::Use));
+    }
+
+    #[test]
+    fn the_right_grip_and_the_right_stick_across_can_choose_the_targets_action() {
+        let text = "next_action = right_grip+right_stick_right press\nprevious_action = right_grip+right_stick_left press\n";
+        let (map, notes) = Map::over_default(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        let mut scheme = Scheme::new(map);
+        let mut controls = VrControls::default();
+        let mut step = |held: &[Control]| {
+            let mut values = [0.0; Control::COUNT];
+            for control in held {
+                values[control.index()] = 1.0;
+            }
+            controls.read(values);
+            scheme.step(&controls, &context(), 0.05)
+        };
+        let out = step(&[Control::RightGrip]);
+        assert!(out.sticks_taken.right_across, "no turning meanwhile");
+        assert!(!out.sticks_taken.left_across, "the left stick walks again");
+        assert_eq!(
+            step(&[Control::RightGrip, Control::RightStickRight]).cycle,
+            1
+        );
+        step(&[Control::RightGrip]);
+        assert_eq!(
+            step(&[Control::RightGrip, Control::RightStickLeft]).cycle,
+            -1
+        );
+        // The left grip and stick no longer do.
+        step(&[]);
+        assert_eq!(step(&[Control::LeftGrip, Control::LeftStickRight]).cycle, 0);
+        // Without the grip the right stick turns.
+        assert!(!step(&[Control::RightStickRight]).sticks_taken.right_across);
     }
 
     #[test]
