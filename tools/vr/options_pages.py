@@ -243,6 +243,8 @@ PAGES = [
    m("swoop_hud_ahead","HUD distance",0.1,3.0,0.05),
    m("swoop_hud_down","HUD down",-1.0,1.5,0.05),
    x("swoop_hud_size","HUD size",0.05,1.5,0.05),
+   x("swoop_seat_hud_spread","Seat HUD spread",0.1,3.0,0.05),
+   deg("swoop_hud_tilt","HUD tilt",-60,80,5),
  ]),
  ("options_vr_image","VR_IMAGE","VR: Headset image",[
    ("#","Enhanced lighting"),

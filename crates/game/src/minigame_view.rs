@@ -67,7 +67,8 @@ pub struct HudSpread(pub f32);
 /// the swoop's place and `forward` along where it heads (metres). `hud`:
 /// the rig's HUD (the start lights, gear and timer, which stand round its
 /// camera hook) moved so the hook is `ahead` of the eyes and `down` under
-/// them, drawn `size` times as large. None: the game's chase view.
+/// them, drawn `size` times as large, its top leaned `tilt_degrees` away
+/// from the rider. None: the game's chase view.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct SwoopSeat(pub Option<SeatAsked>);
 
@@ -79,6 +80,7 @@ pub struct SeatAsked {
     pub ahead: f32,
     pub down: f32,
     pub size: f32,
+    pub tilt_degrees: f32,
 }
 
 /// Where the rider's eyes are on the player's swoop this frame (Bevy's
@@ -99,10 +101,15 @@ fn seat_and_hud(asked: SeatAsked, at: Vec3, hook: Mat4) -> Option<(Vec3, Vec3, M
     let right = ahead.cross(up);
     let size = asked.size.max(0.01);
     let place = eyes + ahead * asked.ahead - up * asked.down;
+    // Leaned back: its up turned toward ahead, its face (+Z, toward the
+    // rider) toward up, about its across.
+    let (sin, cos) = asked.tilt_degrees.to_radians().sin_cos();
+    let leaned_up = up * cos + ahead * sin;
+    let leaned_back = -ahead * cos + up * sin;
     let moved = Mat4::from_cols(
         (right * size).extend(0.0),
-        (up * size).extend(0.0),
-        (-ahead * size).extend(0.0),
+        (leaned_up * size).extend(0.0),
+        (leaned_back * size).extend(0.0),
         place.extend(1.0),
     );
     Some((eyes, ahead, moved))
@@ -1609,6 +1616,7 @@ mod seat_tests {
             ahead: 0.5,
             down: 0.3,
             size: 0.4,
+            tilt_degrees: 0.0,
         };
         let (eyes, ahead, moved) =
             seat_and_hud(asked, Vec3::new(10.0, 20.0, 0.0), hook).expect("a seat");
@@ -1620,5 +1628,16 @@ mod seat_tests {
         let looking = moved.transform_vector3(Vec3::NEG_Z);
         assert!(looking.abs_diff_eq(Vec3::Y * 0.4, 1e-5), "{looking}");
         assert!((moved.transform_vector3(Vec3::Y).z - 0.4).abs() < 1e-5);
+        // Leaned 30°: its top goes away from the rider, its face up.
+        let leaned = SeatAsked {
+            tilt_degrees: 30.0,
+            ..asked
+        };
+        let (_, _, moved) = seat_and_hud(leaned, Vec3::new(10.0, 20.0, 0.0), hook).unwrap();
+        let top = moved.transform_vector3(Vec3::Y) / 0.4;
+        assert!(top.abs_diff_eq(Vec3::new(0.0, 0.5, 0.75_f32.sqrt()), 1e-5), "{top}");
+        let face = moved.transform_vector3(Vec3::Z) / 0.4;
+        assert!(face.y < 0.0 && face.z > 0.0, "{face}");
+        assert!(moved.w_axis.truncate().abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5));
     }
 }

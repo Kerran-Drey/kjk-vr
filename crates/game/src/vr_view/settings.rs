@@ -104,6 +104,8 @@ pub struct VrSettings {
     pub swoop_hud_ahead: f32,
     pub swoop_hud_down: f32,
     pub swoop_hud_size: f32,
+    pub swoop_seat_hud_spread: f32,
+    pub swoop_hud_tilt: f32,
     pub own_idle: f32,
     pub bolt_blocking: f32,
     pub bolt_any: f32,
@@ -243,6 +245,8 @@ impl Default for VrSettings {
             swoop_hud_ahead: 0.0,
             swoop_hud_down: 0.0,
             swoop_hud_size: 0.0,
+            swoop_seat_hud_spread: 0.0,
+            swoop_hud_tilt: 0.0,
             own_idle: 0.0,
             bolt_blocking: 0.0,
             bolt_any: 0.0,
@@ -317,7 +321,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 134] = [
+const KEYS: [Key; 136] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -874,7 +878,7 @@ const KEYS: [Key; 134] = [
     Key {
         name: "swoop_seat_forward",
         about: "Sitting on the swoop: how far forward along the swoop your eyes are (metres; less than 0 is back).",
-        default: 0.0,
+        default: 0.3,
         range: (-2.0, 2.0),
         field: |s| &mut s.swoop_seat_forward,
     },
@@ -898,6 +902,20 @@ const KEYS: [Key; 134] = [
         default: 0.25,
         range: (0.05, 1.5),
         field: |s| &mut s.swoop_hud_size,
+    },
+    Key {
+        name: "swoop_seat_hud_spread",
+        about: "Sitting on the swoop: how far apart its HUD's start lights and gear are, times the game's (swoop_hud_spread is the chase camera's).",
+        default: 0.6,
+        range: (0.1, 3.0),
+        field: |s| &mut s.swoop_seat_hud_spread,
+    },
+    Key {
+        name: "swoop_hud_tilt",
+        about: "Sitting on the swoop: how far its HUD's top leans away from you (degrees).",
+        default: 20.0,
+        range: (-60.0, 80.0),
+        field: |s| &mut s.swoop_hud_tilt,
     },
     Key {
         name: "own_idle",
@@ -1301,6 +1319,8 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "swoop_hud_ahead",
             "swoop_hud_down",
             "swoop_hud_size",
+            "swoop_seat_hud_spread",
+            "swoop_hud_tilt",
         ],
     ),
     (

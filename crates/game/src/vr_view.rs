@@ -2520,7 +2520,10 @@ fn anchor_to_camera(
         });
     // A swoop ridden in first person (`swoop_seat`): on its seat, facing
     // where it heads, level.
-    let seat = seat.and_then(|seat| seat.0);
+    // Only in a minigame: a seat left from a race is no place for the eyes.
+    let seat = seat
+        .and_then(|seat| seat.0)
+        .filter(|_| in_minigame(presented.as_deref(), own.as_deref()));
     anchor.rotation = seat.map_or(camera.rotation, |(_, facing)| facing);
     // A minigame's camera (a swoop's rig) is no character's eyes: the play
     // space rides and turns with it, as with a cutscene's.
@@ -2720,13 +2723,19 @@ fn minigame_tuning(
     ),
     mut gain: ResMut<vr::LeftStickGain>,
     mut spread: ResMut<crate::minigame_view::HudSpread>,
-    mut seat: ResMut<crate::minigame_view::SwoopSeat>,
+    (mut seat, mut seat_at): (
+        ResMut<crate::minigame_view::SwoopSeat>,
+        ResMut<crate::minigame_view::SeatAt>,
+    ),
 ) {
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
     // The turret is the right stick's: the left stick's across turns it not.
     let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
+    let seated = minigame && !turret && settings.swoop_seat >= 0.5;
     let (steer, hud) = if turret {
         (0.0, settings.swoop_hud_spread)
+    } else if seated {
+        (settings.swoop_steer, settings.swoop_seat_hud_spread)
     } else if minigame {
         (settings.swoop_steer, settings.swoop_hud_spread)
     } else {
@@ -2739,22 +2748,27 @@ fn minigame_tuning(
         spread.0 = hud;
     }
     // A swoop race on the seat; the turret keeps its rig's view.
-    let asked = (minigame && !turret && settings.swoop_seat >= 0.5).then(|| {
-        crate::minigame_view::SeatAsked {
-            up: settings.swoop_seat_up,
-            forward: settings.swoop_seat_forward,
-            ahead: settings.swoop_hud_ahead,
-            down: settings.swoop_hud_down,
-            size: settings.swoop_hud_size,
-        }
+    let asked = seated.then(|| crate::minigame_view::SeatAsked {
+        up: settings.swoop_seat_up,
+        forward: settings.swoop_seat_forward,
+        ahead: settings.swoop_hud_ahead,
+        down: settings.swoop_hud_down,
+        size: settings.swoop_hud_size,
+        tilt_degrees: settings.swoop_hud_tilt,
     });
     if seat.0.is_some() != asked.is_some()
         || seat.0.zip(asked).is_some_and(|(was, now)| {
-            (was.up, was.forward, was.ahead, was.down, was.size)
-                != (now.up, now.forward, now.ahead, now.down, now.size)
+            (was.up, was.forward, was.ahead, was.down, was.size, was.tilt_degrees)
+                != (now.up, now.forward, now.ahead, now.down, now.size, now.tilt_degrees)
         })
     {
         seat.0 = asked;
+    }
+    // Out of the race the seat is gone: else the eyes stayed where the
+    // swoop was last, in third person (the minigame's view no longer
+    // runs to say so).
+    if !seated && seat_at.0.is_some() {
+        seat_at.0 = None;
     }
 }
 
