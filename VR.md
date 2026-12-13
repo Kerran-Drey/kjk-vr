@@ -95,7 +95,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Force power | left trigger: the action bar's left slot |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
-| Choose an action on a target | right grip + right stick up / down |
+| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right; X uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |
@@ -122,6 +122,8 @@ The game binds its controls (the buttons named above as on Touch) for each kind 
 To change a binding, edit the file: each line is `control = input`, the input an OpenXR path of that profile; leave it empty to unbind, list several a comma apart. A file for another OpenXR profile can be added beside them. Restart the game for changes to apply. A file that cannot be read or that the runtime refuses is left out, the game's own profile used instead, and `kjk.log` says why. Delete a file to get the game's newest version back.
 
 On SteamVR you can also rebind in SteamVR's own controller binding settings.
+
+**The control scheme** is a file of its own in the same folder, `scheme.ini`, for every controller: which control does what in play (attack, the power wheel, the action bar's slots, feats, use, jump, the menu, the party…). Each line is `action = binding`, a binding being a control, optionally with a grip held first (`left_grip+x`), and a gesture: `hold`, `press`, `tap`, `long` or `double`. For example `jump = a press` makes A jump, `stealth = left_grip+y long` puts stealth on a long press of Y with the left grip held. The file explains every action, control and gesture; an action you leave out keeps the game's default, and kjk.log says which lines it could not read. Menus, conversations and the minigames keep their own buttons.
 
 Controllers without buttons the game uses lose those controls by default: Vive wands and Windows Mixed Reality controllers have no Y (Vive wands no stick clicks either), and Vive wands walk and turn by touching their trackpads.
 

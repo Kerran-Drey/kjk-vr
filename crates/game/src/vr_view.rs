@@ -320,7 +320,6 @@ fn into_actions(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play_scheme(
     controls: Res<vr::VrControls>,
-    sticks: Res<vr::VrSticks>,
     claim: Res<vr::PointerClaim>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     settings: Res<VrSettings>,
@@ -337,7 +336,12 @@ fn play_scheme(
     ),
     mut actions: ResMut<Actions>,
     mut shown: ResMut<crate::pad::ShownAs>,
-    (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
+    (mut scheme, mut swing, mut loaded, mut across): (
+        Local<scheme::Scheme>,
+        Local<swings::Swing>,
+        Local<bool>,
+        ResMut<vr::LeftStickAcross>,
+    ),
     (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
     (mut flash, mut trigger, two_handed): (
         ResMut<HudFlash>,
@@ -361,12 +365,18 @@ fn play_scheme(
             )
         })
         .unwrap_or([None; sim::combat::bar::SLOTS]);
+    if !*loaded {
+        *loaded = true;
+        *scheme = scheme::Scheme::new(load_scheme());
+    }
     let context = scheme::Context {
         pointing: claim.0,
-        stick: sticks.right,
         kinds,
     };
     let out = scheme.step(&controls, &context, dt);
+    if across.0 != out.left_stick_taken {
+        across.0 = out.left_stick_taken;
+    }
     trigger.0 = out.held.contains(&crate::settings::Action::Attack);
     for action in &out.held {
         actions.set_held(*action, true);
@@ -414,7 +424,7 @@ fn play_scheme(
     if pad_held.0 != wanted {
         pad_held.0 = wanted.to_vec();
     }
-    let labels = scheme::slot_labels(scheme.slots);
+    let labels = scheme::slot_labels(scheme.slots, &scheme.map);
     if shown.0 != labels.0 {
         *shown = labels;
     }
@@ -2685,6 +2695,43 @@ const LOCK_VIEW_S: f32 = 0.3;
 /// How slowly the view follows the head in a lock (s): its lean, not the
 /// lock's back and forth.
 const LOCK_HEAD_S: f32 = 1.2;
+
+/// The control scheme (`scheme::Map`): the game's own with the player's
+/// `vr_controllers/scheme.ini` over it, the file written from the game's
+/// own where it is missing.
+fn load_scheme() -> scheme::Map {
+    let path = std::path::Path::new(vr::profiles::FOLDER).join(vr::profiles::SCHEME_FILE);
+    if !path.exists() {
+        let written = std::fs::create_dir_all(vr::profiles::FOLDER)
+            .and_then(|()| std::fs::write(&path, scheme::DEFAULT_SCHEME));
+        if let Err(error) = written {
+            warn!(
+                "vr: control scheme: {} could not be written: {error}",
+                path.display()
+            );
+        }
+    }
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            warn!(
+                "vr: control scheme: {} unread ({error}); the game's own",
+                path.display()
+            );
+            return scheme::Map::default();
+        }
+    };
+    let (map, notes) = scheme::Map::over_default(&text);
+    for note in notes {
+        warn!("vr: control scheme: {}: {note}", path.display());
+    }
+    info!(
+        "vr: control scheme from {} ({} bindings)",
+        path.display(),
+        map.0.len()
+    );
+    map
+}
 
 /// Whether a minigame (a swoop race, the Hawk's turret) has the view now
 /// (`minigame_view::takes_view`).

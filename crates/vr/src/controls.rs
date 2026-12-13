@@ -67,6 +67,12 @@ impl Default for LeftStickGain {
     }
 }
 
+/// While true, the left stick's across does not move the character: the
+/// control scheme has it (a grip held over `left_stick_left` or
+/// `left_stick_right`, as the target's actions are chosen).
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct LeftStickAcross(pub bool);
+
 /// How far across the right stick must be pushed to turn smoothly.
 const SMOOTH_DEAD: f32 = 0.2;
 
@@ -141,10 +147,12 @@ pub enum Control {
     RightGrip,
     RightStickUp,
     RightStickDown,
+    LeftStickLeft,
+    LeftStickRight,
 }
 
 impl Control {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 15;
     pub const ALL: [Control; Control::COUNT] = [
         Control::A,
         Control::B,
@@ -159,6 +167,8 @@ impl Control {
         Control::RightGrip,
         Control::RightStickUp,
         Control::RightStickDown,
+        Control::LeftStickLeft,
+        Control::LeftStickRight,
     ];
 
     /// Its name in the settings.
@@ -177,6 +187,8 @@ impl Control {
             Control::RightGrip => "right_grip",
             Control::RightStickUp => "right_stick_up",
             Control::RightStickDown => "right_stick_down",
+            Control::LeftStickLeft => "left_stick_left",
+            Control::LeftStickRight => "left_stick_right",
         }
     }
 
@@ -381,6 +393,7 @@ impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrSticks>()
             .init_resource::<LeftStickGain>()
+            .init_resource::<LeftStickAcross>()
             .init_resource::<PointerClaim>()
             .init_resource::<VrTriggers>()
             .init_resource::<VrBindings>()
@@ -681,7 +694,12 @@ fn read(
     pad: Option<Res<VirtualPad>>,
     hold: Res<SnapHold>,
     claim: Res<PointerClaim>,
-    (bindings, held, gain): (Res<VrBindings>, Res<PadHeld>, Res<LeftStickGain>),
+    (bindings, held, gain, across): (
+        Res<VrBindings>,
+        Res<PadHeld>,
+        Res<LeftStickGain>,
+        Res<LeftStickAcross>,
+    ),
     mut controls: ResMut<VrControls>,
     mut triggers: ResMut<VrTriggers>,
     mut sticks: ResMut<VrSticks>,
@@ -721,6 +739,12 @@ fn read(
     let [up, down] = stick_buttons(sticks.right.y, was, hold.0);
     values[Control::RightStickUp.index()] = if up { 1.0 } else { 0.0 };
     values[Control::RightStickDown.index()] = if down { 1.0 } else { 0.0 };
+    // The left stick pushed left and right, as buttons (the control
+    // scheme's to use; it still walks, but while `LeftStickAcross` is taken).
+    let was = [Control::LeftStickRight, Control::LeftStickLeft].map(|c| controls.held(c));
+    let [right, left] = stick_buttons(sticks.left.x, was, false);
+    values[Control::LeftStickRight.index()] = if right { 1.0 } else { 0.0 };
+    values[Control::LeftStickLeft.index()] = if left { 1.0 } else { 0.0 };
     controls.read(values);
     triggers.left = values[Control::LeftTrigger.index()];
     triggers.right = values[Control::RightTrigger.index()];
@@ -746,7 +770,11 @@ fn read(
     for (i, (axis, value)) in [
         (
             GamepadAxis::LeftStickX,
-            (sticks.left.x * gain.0).clamp(-1.0, 1.0),
+            if across.0 {
+                0.0
+            } else {
+                (sticks.left.x * gain.0).clamp(-1.0, 1.0)
+            },
         ),
         (GamepadAxis::LeftStickY, sticks.left.y),
     ]

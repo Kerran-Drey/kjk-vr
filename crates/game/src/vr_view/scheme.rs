@@ -1,14 +1,21 @@
-//! The VR control scheme (`vr-plan.md`): the Touch controllers press the
-//! game's own actions (`pad::Actions`), as its keys do, rather than playing
-//! pad buttons. The left stick still moves (the virtual pad's), the head
-//! looks, the right stick snap-turns.
+//! The VR control scheme (`vr-plan.md`): the controllers press the game's
+//! own actions (`pad::Actions`), as its keys do, rather than playing pad
+//! buttons. The left stick still moves (the virtual pad's), the head looks,
+//! the right stick snap-turns.
+//!
+//! Which control does what is a table (`Map`): the game's own
+//! (`scheme.ini`) with what the player's `vr_controllers/scheme.ini` says
+//! over it, line by line. Each action is bound to controls, each with a
+//! grip held or none, and a gesture: held (`hold`), at once (`press`), a
+//! tap on release, a long press, a double tap (a single tap then waits
+//! `DOUBLE_S`). A grip held over a control plays the control's bindings
+//! with that grip and not its others (`Scheme::step`). By default:
 //!
 //! - **Both grips are layers.** A grip held shows the action bar and the
-//!   minimap (`Out::layer`). Right grip + right trigger, or left grip +
-//!   left trigger, holds the power wheel open. Right grip + right stick
-//!   up and down choose the target's action (across it still turns).
-//!   Right grip + Y switches the weapon sets. The right and left hand's
-//!   weapon keys have no button.
+//!   minimap (`Out::layer`). A grip with its trigger holds the power wheel
+//!   open. Left grip + left stick left and right choose the target's
+//!   action (the stick does not walk across then); X uses it. Right grip +
+//!   Y switches the weapon sets.
 //! - **Two active action-bar slots, one per hand** (`Scheme::slots`): the
 //!   left one holds only Force powers, the right one items, mines and
 //!   stealth (feats have their own button, B). The left trigger casts the
@@ -16,22 +23,17 @@
 //!   hand: `hands`, `sim::Command::left_hand`); left grip + X steps it. A
 //!   tap of A uses the right slot; right grip + A steps it. The HUD's bar
 //!   shows the two by their buttons ("LT", "A"; `pad::ShownAs`).
-//! - **B is the feat attack**, at once: held as long as B is (R: a Power
-//!   Blast charges and a Sniper Shot steadies until let go; the saber
-//!   throw with a lightsaber). Right grip + B picks the next one (T).
-//! - **Taps on release** where a button does more: the menu button (long:
-//!   first person, F1), Y (a tap the weapon sets, a double tap solo mode, a
-//!   long press stealth; a single tap waits `DOUBLE_S` for a second), the
-//!   right stick click (tap: holster, long: saber style), A (a double tap
-//!   within `DOUBLE_S` switches the party leader, so a single tap waits that
-//!   long to use the slot).
-//! - X uses the target. Right trigger attacks. Right stick up jumps, held
-//!   down crouches. The left stick click does nothing. A menu tap opens the
-//!   menu (the pad's Start, `Out::menu`); in a menu the button is the pad's
-//!   Start at once.
+//! - **B is the feat attack**, at once: held as long as B is. Right grip +
+//!   B picks the next one.
+//! - The menu button: a tap the menu, a long press first person. Y: a tap
+//!   the weapon sets, a double tap solo mode, a long press stealth. The
+//!   right stick click: a tap holsters, a long press the saber style. A
+//!   double tap of A switches the party leader. The right trigger attacks;
+//!   the right stick up jumps, held down crouches.
 //!
 //! While a menu or a conversation has the pointer nothing of this plays:
-//! A selects, B goes back, the right trigger clicks (`vr_view::layered`).
+//! A selects, B goes back, the right trigger clicks (`vr_view::layered`);
+//! a control held then plays nothing until let go.
 
 use bevy::prelude::*;
 use sim::combat::bar::{Content, SLOTS};
@@ -41,7 +43,7 @@ use crate::settings::{Action, BAR};
 
 /// How long a press lasts before it is a long press (seconds).
 pub(super) const LONG_S: f32 = 0.5;
-/// How soon a second tap of A must follow the first to be a double tap
+/// How soon a second tap must follow the first to be a double tap
 /// (seconds).
 pub(super) const DOUBLE_S: f32 = 0.35;
 /// How long a tap holds its action (seconds), so that a sim tick sees it.
@@ -49,9 +51,9 @@ pub(super) const PULSE_S: f32 = 0.12;
 /// A trigger is pulled past this far, and let go within the second.
 const TRIGGER_ON: f32 = 0.6;
 const TRIGGER_OFF: f32 = 0.4;
-/// The right stick flicked past this far, back within the second.
-const FLICK_ON: f32 = 0.7;
-const FLICK_OFF: f32 = 0.3;
+
+/// The game's own scheme, and the file it writes for the player.
+pub(super) const DEFAULT_SCHEME: &str = include_str!("scheme.ini");
 
 /// What an action-bar slot holds, for the hands: a Force power (the left
 /// hand's), a feat attack (B's, never an active slot) or anything else (the
@@ -73,12 +75,230 @@ impl SlotKind {
     }
 }
 
+/// What a binding does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Does {
+    /// One of the game's actions.
+    Act(Action),
+    /// The left active slot used (held: cast as long as it is).
+    LeftSlot,
+    RightSlot,
+    StepLeftSlot,
+    StepRightSlot,
+    /// The feat attack (held as long as it is).
+    FeatAttack,
+    NextFeat,
+    /// The game's menu (the pad's Start a moment).
+    Menu,
+    NextAction,
+    PreviousAction,
+}
+
+/// Every action's name in the scheme's file.
+const NAMES: [(&str, Does); 22] = [
+    ("attack", Does::Act(Action::Attack)),
+    ("wheel", Does::Act(Action::Wheel)),
+    ("left_slot", Does::LeftSlot),
+    ("step_left_slot", Does::StepLeftSlot),
+    ("right_slot", Does::RightSlot),
+    ("step_right_slot", Does::StepRightSlot),
+    ("feat_attack", Does::FeatAttack),
+    ("next_feat", Does::NextFeat),
+    ("use", Does::Act(Action::Use)),
+    ("next_action", Does::NextAction),
+    ("previous_action", Does::PreviousAction),
+    ("jump", Does::Act(Action::Jump)),
+    ("crouch", Does::Act(Action::Crouch)),
+    ("menu", Does::Menu),
+    ("first_person", Does::Act(Action::View)),
+    ("leader", Does::Act(Action::Leader)),
+    ("switch_weapons", Does::Act(Action::SwitchWeapons)),
+    ("solo", Does::Act(Action::Solo)),
+    ("stealth", Does::Act(Action::Stealth)),
+    ("holster", Does::Act(Action::Holster)),
+    ("saber_style", Does::Act(Action::SaberStyle)),
+    ("right_hand", Does::Act(Action::RightHand)),
+];
+
+/// How a binding's control plays it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Gesture {
+    Hold,
+    Press,
+    Tap,
+    Long,
+    Double,
+}
+
+/// A grip held over a binding's control, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grip {
+    None,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Binding {
+    pub does: Does,
+    pub grip: Grip,
+    pub control: Control,
+    pub gesture: Gesture,
+}
+
+/// Which control does what: every binding.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Map(pub Vec<Binding>);
+
+impl Default for Map {
+    fn default() -> Self {
+        Map::read(DEFAULT_SCHEME).0
+    }
+}
+
+impl Map {
+    /// The game's own scheme with `text`'s lines over it, action by
+    /// action; what in `text` was left out, to log.
+    pub(super) fn over_default(text: &str) -> (Map, Vec<String>) {
+        let mut map = Map::default();
+        let (lines, notes) = parse(text);
+        for (does, bindings) in lines {
+            map.0.retain(|binding| binding.does != does);
+            map.0.extend(bindings);
+        }
+        (map, notes)
+    }
+
+    /// `text` read alone.
+    fn read(text: &str) -> (Map, Vec<String>) {
+        let (lines, notes) = parse(text);
+        (
+            Map(lines
+                .into_iter()
+                .flat_map(|(_, bindings)| bindings)
+                .collect()),
+            notes,
+        )
+    }
+
+    /// The first binding of `does`'s label on the HUD ("LT", "LG+X").
+    fn label(&self, does: Does) -> Option<String> {
+        let binding = self.0.iter().find(|binding| binding.does == does)?;
+        let grip = match binding.grip {
+            Grip::None => "",
+            Grip::Left => "LG+",
+            Grip::Right => "RG+",
+        };
+        Some(format!("{grip}{}", short(binding.control)))
+    }
+}
+
+/// A control's short name on the HUD.
+fn short(control: Control) -> &'static str {
+    match control {
+        Control::A => "A",
+        Control::B => "B",
+        Control::X => "X",
+        Control::Y => "Y",
+        Control::Menu => "Menu",
+        Control::LeftStickClick => "LS",
+        Control::RightStickClick => "RS",
+        Control::LeftTrigger => "LT",
+        Control::RightTrigger => "RT",
+        Control::LeftGrip => "LG",
+        Control::RightGrip => "RG",
+        Control::RightStickUp => "RS up",
+        Control::RightStickDown => "RS down",
+        Control::LeftStickLeft => "LS left",
+        Control::LeftStickRight => "LS right",
+    }
+}
+
+/// A scheme file's lines: each action and its bindings (none: unbound),
+/// and what could not be read.
+fn parse(text: &str) -> (Vec<(Does, Vec<Binding>)>, Vec<String>) {
+    let mut lines = Vec::new();
+    let mut notes = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let at = n + 1;
+        let Some((name, value)) = line.split_once('=') else {
+            notes.push(format!("line {at}: no `=` in \"{line}\""));
+            continue;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let Some(does) = NAMES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, does)| *does)
+        else {
+            let known: Vec<&str> = NAMES.iter().map(|(known, _)| *known).collect();
+            notes.push(format!(
+                "line {at}: \"{name}\" is no action (they are: {})",
+                known.join(", ")
+            ));
+            continue;
+        };
+        let read: Result<Vec<Binding>, String> = value
+            .split(',')
+            .map(str::trim)
+            .filter(|binding| !binding.is_empty())
+            .map(|binding| binding_of(does, binding))
+            .collect();
+        match read {
+            Ok(bindings) => lines.push((does, bindings)),
+            Err(why) => notes.push(format!("line {at} ({name}) is left out: {why}")),
+        }
+    }
+    (lines, notes)
+}
+
+/// One binding's words: `[left_grip+|right_grip+]control gesture`.
+fn binding_of(does: Does, words: &str) -> Result<Binding, String> {
+    let mut parts = words.split_whitespace();
+    let (Some(control), Some(gesture), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(format!("\"{words}\" is not `control gesture`"));
+    };
+    let (grip, control) = match control.to_ascii_lowercase() {
+        c if c.starts_with("left_grip+") => (Grip::Left, c["left_grip+".len()..].to_string()),
+        c if c.starts_with("right_grip+") => (Grip::Right, c["right_grip+".len()..].to_string()),
+        c => (Grip::None, c),
+    };
+    let control = Control::ALL
+        .iter()
+        .find(|known| known.name() == control)
+        .copied()
+        .ok_or_else(|| format!("\"{control}\" is no control"))?;
+    let gesture = match gesture.to_ascii_lowercase().as_str() {
+        "hold" => Gesture::Hold,
+        "press" => Gesture::Press,
+        "tap" => Gesture::Tap,
+        "long" => Gesture::Long,
+        "double" => Gesture::Double,
+        other => {
+            return Err(format!(
+                "\"{other}\" is no gesture (hold, press, tap, long, double)"
+            ));
+        }
+    };
+    Ok(Binding {
+        does,
+        grip,
+        control,
+        gesture,
+    })
+}
+
 /// A button with a tap and a long press.
 #[derive(Debug, Default, Clone, Copy)]
 struct Press {
     down_s: f32,
     long: bool,
-    /// Taken by a chord: neither its tap nor its long press plays.
+    /// Taken (held while the pointer was up): neither its tap nor its long
+    /// press plays.
     spent: bool,
     was: bool,
 }
@@ -116,25 +336,11 @@ impl Press {
     }
 }
 
-/// The buttons with taps on release, in `Scheme::presses`.
-const A: usize = 0;
-const MENU: usize = 1;
-const Y: usize = 2;
-const RIGHT_CLICK: usize = 3;
-const PRESSES: [Control; 4] = [
-    Control::A,
-    Control::Menu,
-    Control::Y,
-    Control::RightStickClick,
-];
-
 /// What the scheme knows of the game this frame.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Context {
     /// A menu or a conversation has the pointer.
     pub pointing: bool,
-    /// The right stick (x right, y up).
-    pub stick: Vec2,
     /// What each action-bar slot holds.
     pub kinds: [Option<SlotKind>; SLOTS],
 }
@@ -153,33 +359,53 @@ pub(super) struct Out {
     pub stepped: bool,
     /// A grip is held (the bar and the minimap show).
     pub layer: bool,
+    /// A grip held plays a binding on the left stick's left or right: it
+    /// does not walk across (`vr::LeftStickAcross`).
+    pub left_stick_taken: bool,
 }
+
+/// The controls a held wheel keeps to itself: the wheel's own bindings
+/// play on them, nothing else.
+const WHEEL_KEEPS: [Control; 4] = [
+    Control::LeftTrigger,
+    Control::RightTrigger,
+    Control::RightStickUp,
+    Control::RightStickDown,
+];
 
 /// The scheme's state between frames.
 #[derive(Debug, Default)]
 pub(super) struct Scheme {
-    presses: [Press; PRESSES.len()],
+    pub map: Map,
+    /// The triggers past `TRIGGER_ON` (and not yet back under
+    /// `TRIGGER_OFF`).
     triggers: [bool; 2],
-    /// The right stick flicked up, down under the right grip.
-    flicks: [bool; 2],
+    /// Each control down last frame (`Control::index`).
+    was: [bool; Control::COUNT],
+    /// Held while the pointer was up: nothing until let go.
+    blocked: [bool; Control::COUNT],
+    presses: [Press; Control::COUNT],
+    /// The grip held when each control was pressed.
+    pressed_with: [Option<Grip>; Control::COUNT],
+    /// A first tap waiting for a second: the time left, the grip.
+    waits: [Option<(f32, Grip)>; Control::COUNT],
+    /// Each binding playing as held (`Map`'s order).
+    holding: Vec<bool>,
     /// The active slots: the left hand's (a Force power) and the right's.
     pub slots: [Option<usize>; 2],
-    /// A first tap of A waiting for a second: the time left to wait.
-    a_waits: Option<f32>,
-    /// A first tap of Y waiting for a second (solo mode).
-    y_waits: Option<f32>,
-    /// The left trigger casting the left slot (held since it was pulled
-    /// without the left grip).
-    casting: bool,
-    /// B holding the feat attack (held since it was pressed without the
-    /// right grip).
-    feating: bool,
     /// Taps holding their action a moment: each with its time left and
     /// whether it was pressed yet.
     pulses: Vec<(Action, f32, bool)>,
 }
 
 impl Scheme {
+    pub(super) fn new(map: Map) -> Scheme {
+        Scheme {
+            map,
+            ..Scheme::default()
+        }
+    }
+
     pub(super) fn step(&mut self, controls: &VrControls, context: &Context, dt: f32) -> Out {
         let mut out = Out::default();
         // The active slots kept on what they are for.
@@ -191,176 +417,177 @@ impl Scheme {
                 self.slots[side] = next_slot(&context.kinds, None, kind);
             }
         }
-        if context.pointing {
-            // Nothing plays; what is held now plays nothing when let go.
-            for (press, control) in self.presses.iter_mut().zip(PRESSES) {
-                let held = controls.held(control);
-                press.was = held;
-                press.spent |= held;
-            }
-            self.triggers = [false; 2];
-            self.flicks = [false; 2];
-            self.a_waits = None;
-            self.y_waits = None;
-            self.casting = false;
-            self.feating = false;
-            self.pulses.clear();
-            return out;
-        }
-        let held = |control| controls.held(control);
-        let pressed = |control| controls.pressed(control);
-        let value = |control: Control| controls.values[control.index()];
-        let (left_grip, right_grip) = (held(Control::LeftGrip), held(Control::RightGrip));
-        out.layer = left_grip || right_grip;
         for (n, control) in [Control::LeftTrigger, Control::RightTrigger]
             .into_iter()
             .enumerate()
         {
-            let pull = value(control);
+            let pull = controls.values[control.index()];
             self.triggers[n] = pull > TRIGGER_ON || (self.triggers[n] && pull > TRIGGER_OFF);
         }
-        let [left_trigger, right_trigger] = self.triggers;
-        let mut taps = Vec::new();
-
-        // The triggers: with their grip the wheel; the right one attacks,
-        // the left one casts the Force slot while pulled.
-        let wheeling = (right_trigger && right_grip) || (left_trigger && left_grip);
-        if wheeling {
-            out.held.push(Action::Wheel);
-        } else if right_trigger {
-            out.held.push(Action::Attack);
-        }
-        if left_trigger && !self.casting && !left_grip && !wheeling {
-            if let Some(slot) = self.slots[0] {
-                self.casting = true;
-                // Held at least a moment, so a quick pull casts too.
-                taps.push(BAR[slot]);
+        let down: [bool; Control::COUNT] = std::array::from_fn(|n| match Control::ALL[n] {
+            Control::LeftTrigger => self.triggers[0],
+            Control::RightTrigger => self.triggers[1],
+            control => controls.held(control),
+        });
+        self.holding.resize(self.map.0.len(), false);
+        if context.pointing {
+            // Nothing plays; what is held now plays nothing until let go.
+            for (n, &held) in down.iter().enumerate() {
+                self.blocked[n] |= held;
+                self.presses[n].was = held;
+                self.presses[n].spent |= held;
             }
+            self.was = down;
+            self.waits = [None; Control::COUNT];
+            self.holding.iter_mut().for_each(|on| *on = false);
+            self.pulses.clear();
+            return out;
         }
-        self.casting &= left_trigger && !wheeling;
-        if self.casting
-            && let Some(slot) = self.slots[0]
-        {
-            out.held.push(BAR[slot]);
+        for (blocked, &held) in self.blocked.iter_mut().zip(&down) {
+            *blocked &= held;
         }
-
-        // The right grip's layer on the right stick, up and down (the
-        // wheel's pointer while the wheel is open); across it still turns.
-        let layer = right_grip && !wheeling;
-        let stick = context.stick;
-        let ways = [stick.y, -stick.y];
-        let mut flicked = [false; 2];
-        for (n, along) in ways.into_iter().enumerate() {
-            let on = layer && (along > FLICK_ON || (self.flicks[n] && along > FLICK_OFF));
-            flicked[n] = on && !self.flicks[n];
-            self.flicks[n] = on;
-        }
-        if flicked[0] {
-            out.cycle -= 1;
-        }
-        if flicked[1] {
-            out.cycle += 1;
-        }
-
-        // X uses the target at once; with the left grip the Force slot
-        // steps on instead.
-        if pressed(Control::X) {
-            if left_grip {
-                self.slots[0] = next_slot(&context.kinds, self.slots[0], SlotKind::Force);
-                out.stepped = true;
+        let on: [bool; Control::COUNT] = std::array::from_fn(|n| down[n] && !self.blocked[n]);
+        let is_on = |control: Control| on[control.index()];
+        let (left_grip, right_grip) = (is_on(Control::LeftGrip), is_on(Control::RightGrip));
+        out.layer = left_grip || right_grip;
+        // Each control's grip now: one held that it has bindings for.
+        let map = &self.map.0;
+        let grip_of = |control: Control| {
+            let bound = |grip| {
+                map.iter()
+                    .any(|binding| binding.control == control && binding.grip == grip)
+            };
+            if left_grip && bound(Grip::Left) {
+                Grip::Left
+            } else if right_grip && bound(Grip::Right) {
+                Grip::Right
             } else {
-                taps.push(Action::Use);
+                Grip::None
+            }
+        };
+        let grips: [Grip; Control::COUNT] = std::array::from_fn(|n| grip_of(Control::ALL[n]));
+        out.left_stick_taken = [Control::LeftStickLeft, Control::LeftStickRight]
+            .into_iter()
+            .any(|control| grips[control.index()] != Grip::None);
+        let plays = |binding: &Binding| binding.grip == grips[binding.control.index()];
+        let wheeling = map.iter().any(|binding| {
+            binding.does == Does::Act(Action::Wheel)
+                && binding.gesture == Gesture::Hold
+                && plays(binding)
+                && on[binding.control.index()]
+        });
+        let kept = |binding: &Binding| {
+            wheeling
+                && binding.does != Does::Act(Action::Wheel)
+                && WHEEL_KEEPS.contains(&binding.control)
+        };
+        let mut fired: Vec<Does> = Vec::new();
+        let mut held: Vec<Does> = Vec::new();
+
+        // Held, and at once.
+        for (n, binding) in map.iter().enumerate() {
+            let index = binding.control.index();
+            let live = plays(binding) && !kept(binding);
+            match binding.gesture {
+                Gesture::Hold => {
+                    let now = live && on[index];
+                    if now && !self.holding[n] {
+                        fired.push(binding.does);
+                    }
+                    if now {
+                        held.push(binding.does);
+                    }
+                    self.holding[n] = now;
+                }
+                Gesture::Press if live && on[index] && !self.was[index] => {
+                    fired.push(binding.does);
+                }
+                _ => {}
             }
         }
 
-        // The taps on release.
-        let edges: Vec<Edge> = (self.presses.iter_mut())
-            .zip(PRESSES)
-            .map(|(press, control)| press.step(held(control), dt))
-            .collect();
-        // The menu button: a tap the game's menu, a long press the
-        // first-person key.
-        match edges[MENU] {
-            Edge::Tap => out.menu = true,
-            Edge::Long => taps.push(Action::View),
-            Edge::Nothing => {}
-        }
-        // Right grip + A steps the right slot; A does nothing else then.
-        if pressed(Control::A) && right_grip {
-            self.slots[1] = next_slot(&context.kinds, self.slots[1], SlotKind::Other);
-            self.presses[A].spent = true;
-            out.stepped = true;
-        }
-        // B: the feat attack (R) at once, held as long as B is (a Power
-        // Blast charges, a Sniper Shot steadies, and leaves when let go);
-        // right grip + B the next feat attack (T).
-        if pressed(Control::B) {
-            if right_grip {
-                out.pressed.push(Action::NextFeat);
-                out.stepped = true;
-            } else {
-                self.feating = true;
-                taps.push(Action::DuelAltAttack);
+        // Taps on release, long presses and double taps.
+        for (index, control) in Control::ALL.into_iter().enumerate() {
+            if on[index] && !self.was[index] {
+                self.pressed_with[index] = Some(grips[index]);
             }
-        }
-        self.feating &= held(Control::B);
-        if self.feating {
-            out.held.push(Action::DuelAltAttack);
-        }
-        // A: a tap waits for a second one; two switch the leader, one uses
-        // the right slot.
-        if let Some(left) = &mut self.a_waits {
-            *left -= dt;
-            if *left <= 0.0 {
-                self.a_waits = None;
-                taps.extend(self.slots[1].map(|at| BAR[at]));
-            }
-        }
-        if edges[A] == Edge::Tap && !self.presses[A].spent {
-            if self.a_waits.take().is_some() {
-                taps.push(Action::Leader);
-            } else {
-                self.a_waits = Some(DOUBLE_S);
-            }
-        }
-        // Right grip + Y: the weapon sets switch; Y does nothing else then.
-        if pressed(Control::Y) && right_grip {
-            out.pressed.push(Action::SwitchWeapons);
-            self.presses[Y].spent = true;
-        }
-        // Y: a tap switches the weapon sets (once the wait for a second is
-        // over), a double tap solo mode, a long press stealth.
-        if let Some(left) = &mut self.y_waits {
-            *left -= dt;
-            if *left <= 0.0 {
-                self.y_waits = None;
-                taps.push(Action::SwitchWeapons);
-            }
-        }
-        match edges[Y] {
-            Edge::Tap if !self.presses[Y].spent => {
-                if self.y_waits.take().is_some() {
-                    taps.push(Action::Solo);
-                } else {
-                    self.y_waits = Some(DOUBLE_S);
+            let edge = self.presses[index].step(on[index], dt);
+            let grip = self.pressed_with[index].unwrap_or(Grip::None);
+            let of = |gesture: Gesture, grip: Grip| {
+                map.iter()
+                    .filter(move |binding| {
+                        binding.control == control
+                            && binding.grip == grip
+                            && binding.gesture == gesture
+                    })
+                    .map(|binding| binding.does)
+            };
+            if let Some((left, waited_grip)) = &mut self.waits[index] {
+                *left -= dt;
+                if *left <= 0.0 {
+                    let waited_grip = *waited_grip;
+                    self.waits[index] = None;
+                    fired.extend(of(Gesture::Tap, waited_grip));
                 }
             }
-            Edge::Long => taps.push(Action::Stealth),
-            _ => {}
-        }
-        match edges[RIGHT_CLICK] {
-            Edge::Tap => taps.push(Action::Holster),
-            Edge::Long => taps.push(Action::SaberStyle),
-            Edge::Nothing => {}
-        }
-
-        // The right stick up and down.
-        if !right_grip {
-            if held(Control::RightStickUp) {
-                out.held.push(Action::Jump);
+            match edge {
+                Edge::Long => fired.extend(of(Gesture::Long, grip)),
+                Edge::Tap => {
+                    if of(Gesture::Double, grip).next().is_some() {
+                        match self.waits[index].take() {
+                            Some((_, waited)) if waited == grip => {
+                                fired.extend(of(Gesture::Double, grip));
+                            }
+                            _ => self.waits[index] = Some((DOUBLE_S, grip)),
+                        }
+                    } else {
+                        fired.extend(of(Gesture::Tap, grip));
+                    }
+                }
+                Edge::Nothing => {}
             }
-            if held(Control::RightStickDown) {
-                out.held.push(Action::Crouch);
+        }
+        self.was = on;
+
+        let mut taps = Vec::new();
+        for does in fired {
+            match does {
+                Does::Act(action) => taps.push(action),
+                Does::LeftSlot => taps.extend(self.slots[0].map(|at| BAR[at])),
+                Does::RightSlot => taps.extend(self.slots[1].map(|at| BAR[at])),
+                Does::StepLeftSlot => {
+                    self.slots[0] = next_slot(&context.kinds, self.slots[0], SlotKind::Force);
+                    out.stepped = true;
+                }
+                Does::StepRightSlot => {
+                    self.slots[1] = next_slot(&context.kinds, self.slots[1], SlotKind::Other);
+                    out.stepped = true;
+                }
+                Does::FeatAttack => taps.push(Action::DuelAltAttack),
+                Does::NextFeat => {
+                    out.pressed.push(Action::NextFeat);
+                    out.stepped = true;
+                }
+                Does::Menu => out.menu = true,
+                Does::NextAction => out.cycle += 1,
+                Does::PreviousAction => out.cycle -= 1,
+            }
+        }
+        for does in held {
+            match does {
+                // A held action: held, its first frame pressed (`taps`).
+                Does::Act(action) => {
+                    if !out.held.contains(&action) {
+                        out.held.push(action);
+                    }
+                    // Plain holds (the attack, the wheel, a jump) press
+                    // nothing of their own.
+                    taps.retain(|tapped| *tapped != action);
+                }
+                Does::LeftSlot => out.held.extend(self.slots[0].map(|at| BAR[at])),
+                Does::RightSlot => out.held.extend(self.slots[1].map(|at| BAR[at])),
+                Does::FeatAttack => out.held.push(Action::DuelAltAttack),
+                _ => {}
             }
         }
 
@@ -393,21 +620,24 @@ fn next_slot(
         .find(|&at| kinds[at] == Some(kind))
 }
 
-/// The HUD's bar labels for the active slots: the left one "LT", the right
-/// one "A", the others none; the feat slot "R" (its attack), no chord.
-pub(super) fn slot_labels(slots: [Option<usize>; 2]) -> crate::pad::ShownAs {
+/// The HUD's bar labels for the active slots, by the controls that use
+/// them (`Map::label`: "LT", "A" by default), the others none; the feat
+/// slot "R" (its attack), no chord.
+pub(super) fn slot_labels(slots: [Option<usize>; 2], map: &Map) -> crate::pad::ShownAs {
     let label = |words: &str| ui::vm::KeyLabel {
         words: words.as_bytes().to_vec(),
         badge: None,
     };
+    let left = map.label(Does::LeftSlot);
+    let right = map.label(Does::RightSlot);
     crate::pad::ShownAs(
         BAR.iter()
             .enumerate()
             .map(|(at, action)| {
                 let shown = if slots[0] == Some(at) {
-                    Some(label("LT"))
+                    left.as_deref().map(label)
                 } else if slots[1] == Some(at) {
-                    Some(label("A"))
+                    right.as_deref().map(label)
                 } else {
                     None
                 };
@@ -456,7 +686,6 @@ mod tests {
         kinds[6] = Some(SlotKind::Other);
         Context {
             pointing: false,
-            stick: Vec2::ZERO,
             kinds,
         }
     }
@@ -646,30 +875,88 @@ mod tests {
     }
 
     #[test]
-    fn the_right_grip_cycles_actions_on_the_stick_but_not_while_the_wheel_is_open() {
+    fn the_left_grip_chooses_the_targets_action_on_the_left_stick_across() {
         let mut scheme = Scheme::default();
-        let mut up = context();
-        up.stick = Vec2::new(0.0, 0.9);
         let mut controls = VrControls::default();
-        let mut values = [0.0; Control::COUNT];
-        values[Control::RightGrip.index()] = 1.0;
-        controls.read(values);
-        let out = scheme.step(&controls, &up, 0.05);
-        assert_eq!(out.cycle, -1);
-        assert!(!out.held.contains(&Action::Jump));
-        assert_eq!(scheme.step(&controls, &up, 0.05).cycle, 0, "once");
-        let mut pick = context();
-        pick.stick = Vec2::new(0.9, 0.0);
-        values[Control::RightTrigger.index()] = 1.0;
-        controls.read(values);
-        let out = scheme.step(&controls, &pick, 0.05);
+        let mut step = |held: &[Control]| {
+            let mut values = [0.0; Control::COUNT];
+            for control in held {
+                values[control.index()] = 1.0;
+            }
+            controls.read(values);
+            scheme.step(&controls, &context(), 0.05)
+        };
+        let out = step(&[Control::LeftGrip]);
+        assert!(out.left_stick_taken, "the stick walks not across");
+        let out = step(&[Control::LeftGrip, Control::LeftStickRight]);
+        assert_eq!(out.cycle, 1);
+        assert_eq!(
+            step(&[Control::LeftGrip, Control::LeftStickRight]).cycle,
+            0,
+            "once"
+        );
+        step(&[Control::LeftGrip]);
+        assert_eq!(step(&[Control::LeftGrip, Control::LeftStickLeft]).cycle, -1);
+        // Without the grip the stick only walks; X still uses the target.
+        let out = step(&[Control::LeftStickRight]);
+        assert!(!out.left_stick_taken && out.cycle == 0);
+        assert!(step(&[Control::X]).pressed.contains(&Action::Use));
+        // The right grip no longer cycles on the right stick: it jumps.
+        let out = step(&[Control::RightGrip, Control::RightStickUp]);
+        assert_eq!(out.cycle, 0);
+        assert!(out.held.contains(&Action::Jump));
+        // Nor while the wheel is open (it has the right stick).
+        let out = step(&[
+            Control::RightGrip,
+            Control::RightTrigger,
+            Control::RightStickUp,
+        ]);
         assert!(out.held.contains(&Action::Wheel));
-        assert!(!out.pressed.contains(&Action::RightHand), "{out:?}");
-        // Across under the right grip: nothing (it turns).
-        values[Control::RightTrigger.index()] = 0.0;
-        controls.read(values);
-        let out = scheme.step(&controls, &pick, 0.05);
-        assert!(out.pressed.is_empty() && out.cycle == 0, "{out:?}");
+        assert!(!out.held.contains(&Action::Jump), "{out:?}");
+    }
+
+    #[test]
+    fn a_scheme_file_rebinds_an_action_and_says_what_it_cannot_read() {
+        let text =
+            "use = a press\njump = left_grip+b hold\nleader =\nfly = a tap\ncrouch = q hold\n";
+        let (map, notes) = Map::over_default(text);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("\"fly\" is no action"));
+        assert!(notes[1].contains("\"q\" is no control"));
+        let of = |does| -> Vec<&Binding> { map.0.iter().filter(|b| b.does == does).collect() };
+        let using = of(Does::Act(Action::Use));
+        assert_eq!(using.len(), 1);
+        assert_eq!(
+            (using[0].control, using[0].gesture),
+            (Control::A, Gesture::Press)
+        );
+        assert_eq!(of(Does::Act(Action::Jump))[0].grip, Grip::Left);
+        assert!(of(Does::Act(Action::Leader)).is_empty(), "unbound");
+        // Crouch's line was not read: the default stays.
+        assert_eq!(
+            of(Does::Act(Action::Crouch))[0].control,
+            Control::RightStickDown
+        );
+        // And it plays: A uses the target at once, X no longer does.
+        let mut scheme = Scheme::new(map);
+        let frames = run(&mut scheme, &context(), &[&[Control::A]]);
+        assert!(pressed_any(&frames, Action::Use));
+        let frames = run(&mut scheme, &context(), &[&[], &[Control::X]]);
+        assert!(!pressed_any(&frames, Action::Use));
+    }
+
+    #[test]
+    fn the_game_writes_a_scheme_that_reads_whole() {
+        let (map, notes) = Map::read(DEFAULT_SCHEME);
+        assert!(notes.is_empty(), "{notes:?}");
+        // Every action but the right hand's weapon key is bound.
+        for (name, does) in NAMES {
+            assert_eq!(
+                map.0.iter().any(|binding| binding.does == does),
+                name != "right_hand",
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -786,7 +1073,7 @@ mod tests {
             Some(6),
             "skips feats"
         );
-        let labels = slot_labels([Some(3), Some(1)]);
+        let labels = slot_labels([Some(3), Some(1)], &Map::default());
         assert_eq!(labels.0[&BAR[3]].as_ref().unwrap().words, b"LT");
         assert_eq!(labels.0[&BAR[1]].as_ref().unwrap().words, b"A");
         assert_eq!(labels.0[&BAR[0]], None);

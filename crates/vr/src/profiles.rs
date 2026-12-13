@@ -16,6 +16,10 @@ use std::path::Path;
 /// The profiles' folder, beside vr.ini.
 pub const FOLDER: &str = "vr_controllers";
 
+/// The control scheme's file in the folder (the game reads it, not a
+/// controller profile).
+pub const SCHEME_FILE: &str = "scheme.ini";
+
 /// The game's own profiles: their file names and texts.
 pub const DEFAULTS: [(&str, &str); 7] = [
     ("touch.ini", include_str!("../controllers/touch.ini")),
@@ -168,6 +172,9 @@ pub fn load(folder: &Path) -> (Vec<Profile>, Vec<String>) {
                 .filter(|path| {
                     path.extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+                        && !path
+                            .file_name()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(SCHEME_FILE))
                 })
                 .collect()
         })
