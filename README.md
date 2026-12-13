@@ -85,10 +85,10 @@ Choose one of three body modes:
 
 ### Settings
 Everything VR-specific (about 120 settings) can be set in the game:
-- **Options → Virtual Reality**, in the main menu and in the in-game menu;
+- **Options → Gameplay → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting is explained in a description box. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting is explained in a description box. **Default** puts a page back to its defaults.
 
 ## Controls (Meta Touch)
 
@@ -126,15 +126,26 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Foes and locks, Menu 
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
 | Menus | point with the right controller, A button chooses |
 
-## Known issues (alpha)
+## Coop
+- kjk VR supports the kjk coop function, for both VR-to-VR and VR-to-Flat
+- To host: choose Host on the main menu, then start a new game or load a save. Your friends need your IP address, and port 29170 (UDP) must be open on your router, unless you are on the same network.
+- To join: choose Join on the main menu, type the host's IP address, then your name.
+- IMPORTANT: All players must use the same version of kjk vr
 
-- Crash in combat if a gamepad is connected: If your PC is connected to a gamepad or virtual gamepad, the game will CTD in combat. This will be fixed in the next update, in the meantime try to disconnect your gamepad or launch via Virtual Desktop.
-- Limited advanced graphics support: No raytraced shadows in the headset (the flat window has them).
+## Known issues & limitations (alpha)
+
+- Crash in combat if a gamepad is connected: If your PC is connected to a gamepad or virtual gamepad, the game can CTD in combat.[Fixed as of 0.25.-vr.1, please report if it still occurs]
+- Limited advanced graphics support: No raytraced shadows in the headset.
 - When loading a save, your player body may be turned in the wrong direction initially. You can reset this quickly by switching to third party camera and back.
 - In hands-only and weapons-only modes the hands' lighting may flicker.
-- A few of KOTOR 2's terminals move your character onto their spot when used. Your view stays put while the console is open, then catches up when it closes.
 - Some story moments are untested in VR: disguises and suits, the Handmaiden's sparring, the Leviathan's space suits, Malachor's Remote, party splits.
-- Windows only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
+- PC only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
+- Limited controller support: Controls are based on Quest controllers, no alternative controller profiles are provided yet.
+
+## FAQ
+*Can I use mods with this?*
+Most KOTOR and TSL mods (especially those that only change elements such as models or textures) are compatible, install them to your KOTOR/TSL local folders as usual. Visit the kjk Discord's modding section to learn about playtested mods.
+
 
 ## Credits
 
