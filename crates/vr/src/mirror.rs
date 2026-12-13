@@ -19,16 +19,15 @@ use bevy::prelude::*;
 use bevy::render::camera::{CameraRenderGraph, ExtractedCamera};
 use bevy::render::render_resource::binding_types::{sampler, texture_2d};
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-    CachedRenderPipelineId, ColorTargetState, ColorWrites, FilterMode, FragmentState, LoadOp,
-    Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    StoreOp, TextureFormat, TextureSampleType,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId,
+    ColorTargetState, ColorWrites, FilterMode, FragmentState, LoadOp, Operations, PipelineCache,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::ManualTextureViews;
 use bevy::render::view::ViewTarget;
-use bevy::render::{RenderApp, RenderStartup};
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::Shader;
 use bevy_mod_openxr::{openxr_session_running, render::XR_TEXTURE_INDEX, resources::OxrFrameState};
 
@@ -82,8 +81,11 @@ impl Plugin for MirrorPlugin {
         });
         render_app
             .add_schedule(schedule)
-            .add_systems(RenderStartup, init)
-            .add_systems(MirrorEye, draw);
+            .add_systems(MirrorEye, draw)
+            .add_systems(
+                Render,
+                report_camera.in_set(RenderSystems::PrepareBindGroups),
+            );
     }
 }
 
@@ -120,6 +122,9 @@ fn mirror_camera(
                 },
                 CameraRenderGraph::new(MirrorEye),
                 RenderTarget::default(),
+                // Bevy sizes only a camera with a projection, and draws
+                // only a sized one: without it the window stayed black.
+                Projection::Orthographic(OrthographicProjection::default_2d()),
                 Msaa::Off,
                 bevy::camera::visibility::RenderLayers::none(),
                 MirrorCamera,
@@ -129,35 +134,70 @@ fn mirror_camera(
     }
 }
 
-#[derive(Resource)]
 struct MirrorPipeline {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     fullscreen: FullscreenShader,
 }
 
-fn init(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Res<FullscreenShader>) {
-    let layout = BindGroupLayoutDescriptor::new(
-        "vr_mirror",
-        &BindGroupLayoutEntries::sequential(
-            ShaderStages::FRAGMENT,
-            (
-                texture_2d(TextureSampleType::Float { filterable: true }),
-                sampler(SamplerBindingType::Filtering),
+impl MirrorPipeline {
+    fn new(device: &RenderDevice, fullscreen: &FullscreenShader) -> Self {
+        let layout = BindGroupLayoutDescriptor::new(
+            "vr_mirror",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                ),
             ),
-        ),
-    );
-    let sampler = device.create_sampler(&SamplerDescriptor {
-        label: Some("vr_mirror"),
-        mag_filter: FilterMode::Linear,
-        min_filter: FilterMode::Linear,
-        ..default()
-    });
-    commands.insert_resource(MirrorPipeline {
-        layout,
-        sampler,
-        fullscreen: fullscreen.clone(),
-    });
+        );
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("vr_mirror"),
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..default()
+        });
+        Self {
+            layout,
+            sampler,
+            fullscreen: fullscreen.clone(),
+        }
+    }
+}
+
+/// What the mirror's draw had this frame, logged when it changes: what a
+/// black window's log needs to say why.
+#[derive(Debug, Clone, PartialEq)]
+struct Drew {
+    eye: bool,
+    frame_drawn: Option<bool>,
+    format: Option<TextureFormat>,
+    pipeline: String,
+    window: UVec2,
+    drawn: bool,
+}
+
+/// Whether our camera reached the render world with a target to draw on
+/// (logged when it changes).
+fn report_camera(
+    cameras: Query<(&ExtractedCamera, Has<ViewTarget>)>,
+    mut was: Local<Option<(usize, bool)>>,
+) {
+    let ours = MirrorEye.intern();
+    let found: Vec<bool> = cameras
+        .iter()
+        .filter(|(camera, _)| camera.schedule == ours)
+        .map(|(_, target)| target)
+        .collect();
+    let now = (found.len(), found.iter().all(|target| *target));
+    if *was != Some(now) {
+        info!(
+            "vr: mirror camera in the render world: {} (a target to draw on: {})",
+            now.0, now.1
+        );
+        *was = Some(now);
+    }
 }
 
 /// Where in a target of `target` pixels a picture of `picture` pixels
@@ -173,62 +213,84 @@ fn fitted(picture: UVec2, target: UVec2) -> Option<(Vec2, Vec2)> {
     Some(((target - size) * 0.5, size))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw(
     view: ViewQuery<(&ViewTarget, &ExtractedCamera)>,
     views: Res<ManualTextureViews>,
     frame: Option<Res<OxrFrameState>>,
-    pipeline: Option<Res<MirrorPipeline>>,
+    fullscreen: Option<Res<FullscreenShader>>,
     cache: Res<PipelineCache>,
-    mut made: Local<Option<(TextureFormat, CachedRenderPipelineId)>>,
+    (mut pipeline, mut made, mut was): (
+        Local<Option<MirrorPipeline>>,
+        Local<Option<(TextureFormat, CachedRenderPipelineId)>>,
+        Local<Option<Drew>>,
+    ),
     mut ctx: RenderContext,
 ) {
     let (target, camera) = view.into_inner();
+    // Made on the first frame it can be: no start-up order to depend on.
+    if pipeline.is_none()
+        && let Some(fullscreen) = fullscreen.as_deref()
+    {
+        *pipeline = Some(MirrorPipeline::new(ctx.render_device(), fullscreen));
+    }
+    let frame_drawn = frame.as_deref().map(|frame| frame.should_render);
     let Some(out) = target.out_texture_color_attachment(Some(Color::BLACK.into())) else {
         return;
     };
     let format = target.out_texture_view_format();
     // The eye only while this frame draws it (else its image is the
     // runtime's again).
-    let eye = frame
-        .filter(|frame| frame.should_render)
-        .and_then(|_| views.get(&ManualTextureViewHandle(XR_TEXTURE_INDEX + EYE)));
-    let ready = pipeline.as_deref().zip(format).and_then(|(pipeline, format)| {
-        let id = match *made {
-            Some((was, id)) if was == format => id,
-            _ => {
-                let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
-                    label: Some("vr_mirror".into()),
-                    layout: vec![pipeline.layout.clone()],
-                    vertex: pipeline.fullscreen.to_vertex_state(),
-                    fragment: Some(FragmentState {
-                        shader: SHADER,
-                        entry_point: Some("fragment".into()),
-                        targets: vec![Some(ColorTargetState {
-                            format,
-                            blend: None,
-                            write_mask: ColorWrites::ALL,
-                        })],
+    let eye = (frame_drawn == Some(true))
+        .then(|| views.get(&ManualTextureViewHandle(XR_TEXTURE_INDEX + EYE)))
+        .flatten();
+    let ready = pipeline
+        .as_ref()
+        .zip(format)
+        .and_then(|(pipeline, format)| {
+            let id = match *made {
+                Some((was, id)) if was == format => id,
+                _ => {
+                    let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+                        label: Some("vr_mirror".into()),
+                        layout: vec![pipeline.layout.clone()],
+                        vertex: pipeline.fullscreen.to_vertex_state(),
+                        fragment: Some(FragmentState {
+                            shader: SHADER,
+                            entry_point: Some("fragment".into()),
+                            targets: vec![Some(ColorTargetState {
+                                format,
+                                blend: None,
+                                write_mask: ColorWrites::ALL,
+                            })],
+                            ..default()
+                        }),
                         ..default()
-                    }),
-                    ..default()
-                });
-                *made = Some((format, id));
-                id
-            }
-        };
-        Some((pipeline, cache.get_render_pipeline(id)?))
-    });
-    let device = ctx.render_device().clone();
-    {
-        let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-            label: Some("vr_mirror"),
-            color_attachments: &[Some(out)],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+                    });
+                    *made = Some((format, id));
+                    id
+                }
+            };
+            Some((pipeline, cache.get_render_pipeline(id)?))
         });
+    let pipeline_state = match (&*pipeline, *made) {
+        (None, _) => "not made (no fullscreen shader yet)".to_string(),
+        (Some(_), None) => "not queued (no window format)".to_string(),
+        (Some(_), Some((_, id))) => format!("{:?}", cache.get_render_pipeline_state(id)),
+    };
+    let device = ctx.render_device().clone();
+    let mut drawn = false;
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("vr_mirror"),
+                color_attachments: &[Some(out)],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
         let size = camera.physical_target_size.unwrap_or(UVec2::ZERO);
         if let (Some(eye), Some((pipeline, render)), Some((corner, fit))) =
             (eye, ready, eye.and_then(|eye| fitted(eye.size, size)))
@@ -242,27 +304,41 @@ fn draw(
             pass.set_pipeline(render);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);
+            drawn = true;
         }
+    }
+    let now = Drew {
+        eye: eye.is_some(),
+        frame_drawn,
+        format,
+        pipeline: pipeline_state,
+        window: camera.physical_target_size.unwrap_or(UVec2::ZERO),
+        drawn,
+    };
+    if was.as_ref() != Some(&now) {
+        info!("vr: mirror drew {now:?}");
+        *was = Some(now);
     }
     // The eye's image back in the layout of a drawn colour target, as
     // OpenXR expects it released: a pass on it that keeps it as it is.
     if let Some(eye) = eye {
-        ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-            label: Some("vr_mirror_give_back"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &eye.texture_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
+        ctx.command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("vr_mirror_give_back"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &eye.texture_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
     }
 }
 

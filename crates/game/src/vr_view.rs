@@ -2678,8 +2678,13 @@ fn window_mirror(
         ) {
             continue;
         }
-        let now = camera.viewport.as_ref().map(|v| (v.physical_position, v.physical_size));
-        let ours = small.as_ref().map(|v| (v.physical_position, v.physical_size));
+        let now = camera
+            .viewport
+            .as_ref()
+            .map(|v| (v.physical_position, v.physical_size));
+        let ours = small
+            .as_ref()
+            .map(|v| (v.physical_position, v.physical_size));
         if mirroring.0 {
             if now != ours {
                 camera.viewport = small.clone();
@@ -2700,8 +2705,8 @@ fn mirrored_viewport(window: UVec2) -> Option<bevy::camera::Viewport> {
         return None;
     }
     let width = (MIRRORED_WIDTH as u32).min(window.x);
-    let height = ((width as f32 * window.y as f32 / window.x as f32).round() as u32)
-        .clamp(1, window.y);
+    let height =
+        ((width as f32 * window.y as f32 / window.x as f32).round() as u32).clamp(1, window.y);
     Some(bevy::camera::Viewport {
         physical_position: UVec2::ZERO,
         physical_size: UVec2::new(width, height),
@@ -2721,7 +2726,10 @@ fn minigame_tuning(
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    mut gain: ResMut<vr::LeftStickGain>,
+    (mut gain, open): (
+        ResMut<vr::LeftStickGain>,
+        Option<Res<crate::ui_view::UiOpen>>,
+    ),
     mut spread: ResMut<crate::minigame_view::HudSpread>,
     (mut seat, mut seat_at): (
         ResMut<crate::minigame_view::SwoopSeat>,
@@ -2732,8 +2740,15 @@ fn minigame_tuning(
     // The turret is the right stick's: the left stick's across turns it not.
     let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
     let seated = minigame && !turret && settings.swoop_seat >= 0.5;
+    // A menu over a race reads the stick as it is: steering's gain made a
+    // resting stick's drift move the first row of the page it opened.
+    let menu = open.is_some_and(|open| open.0);
     let (steer, hud) = if turret {
-        (0.0, settings.swoop_hud_spread)
+        (if menu { 1.0 } else { 0.0 }, settings.swoop_hud_spread)
+    } else if seated && menu {
+        (1.0, settings.swoop_seat_hud_spread)
+    } else if menu && minigame {
+        (1.0, settings.swoop_hud_spread)
     } else if seated {
         (settings.swoop_steer, settings.swoop_seat_hud_spread)
     } else if minigame {
@@ -2756,12 +2771,7 @@ fn minigame_tuning(
         size: settings.swoop_hud_size,
         tilt_degrees: settings.swoop_hud_tilt,
     });
-    if seat.0.is_some() != asked.is_some()
-        || seat.0.zip(asked).is_some_and(|(was, now)| {
-            (was.up, was.forward, was.ahead, was.down, was.size, was.tilt_degrees)
-                != (now.up, now.forward, now.ahead, now.down, now.size, now.tilt_degrees)
-        })
-    {
+    if seat.0 != asked {
         seat.0 = asked;
     }
     // Out of the race the seat is gone: else the eyes stayed where the

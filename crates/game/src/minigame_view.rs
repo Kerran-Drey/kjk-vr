@@ -73,7 +73,7 @@ pub struct HudSpread(pub f32);
 pub struct SwoopSeat(pub Option<SeatAsked>);
 
 /// What `SwoopSeat` asks for (metres; `size` a share).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatAsked {
     pub up: f32,
     pub forward: f32,
@@ -1623,7 +1623,10 @@ mod seat_tests {
         assert!(ahead.abs_diff_eq(Vec3::Y, 1e-5), "{ahead}");
         assert!(eyes.abs_diff_eq(Vec3::new(10.0, 20.2, 1.0), 1e-5), "{eyes}");
         let place = moved.w_axis.truncate();
-        assert!(place.abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5), "{place}");
+        assert!(
+            place.abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5),
+            "{place}"
+        );
         // Level, facing ahead, 0.4 times as large.
         let looking = moved.transform_vector3(Vec3::NEG_Z);
         assert!(looking.abs_diff_eq(Vec3::Y * 0.4, 1e-5), "{looking}");
@@ -1635,9 +1638,17 @@ mod seat_tests {
         };
         let (_, _, moved) = seat_and_hud(leaned, Vec3::new(10.0, 20.0, 0.0), hook).unwrap();
         let top = moved.transform_vector3(Vec3::Y) / 0.4;
-        assert!(top.abs_diff_eq(Vec3::new(0.0, 0.5, 0.75_f32.sqrt()), 1e-5), "{top}");
+        assert!(
+            top.abs_diff_eq(Vec3::new(0.0, 0.5, 0.75_f32.sqrt()), 1e-5),
+            "{top}"
+        );
         let face = moved.transform_vector3(Vec3::Z) / 0.4;
         assert!(face.y < 0.0 && face.z > 0.0, "{face}");
-        assert!(moved.w_axis.truncate().abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5));
+        assert!(
+            moved
+                .w_axis
+                .truncate()
+                .abs_diff_eq(Vec3::new(10.0, 20.7, 0.7), 1e-5)
+        );
     }
 }
