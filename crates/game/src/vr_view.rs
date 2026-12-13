@@ -94,6 +94,13 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<Theatre>()
             .init_resource::<PanelOver>()
+            .add_systems(PostUpdate, window_mirror)
+            .add_systems(
+                Last,
+                log_timings.run_if(|| {
+                    std::env::var("KJK_GPU_TIMES").is_ok_and(|value| value == "1")
+                }),
+            )
             .add_systems(
                 Update,
                 (
@@ -116,6 +123,8 @@ impl Plugin for VrViewPlugin {
             .init_resource::<hands::OwnClash>()
             .init_resource::<crate::stealth_view::HeldAway>()
             .insert_resource(crate::minigame_view::HudSpread(1.0))
+            .init_resource::<crate::minigame_view::SwoopSeat>()
+            .init_resource::<crate::minigame_view::SeatAt>()
             .add_systems(
                 PreUpdate,
                 force_gestures
@@ -321,7 +330,6 @@ fn into_actions(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play_scheme(
     controls: Res<vr::VrControls>,
-    sticks: Res<vr::VrSticks>,
     claim: Res<vr::PointerClaim>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     settings: Res<VrSettings>,
@@ -338,7 +346,12 @@ fn play_scheme(
     ),
     mut actions: ResMut<Actions>,
     mut shown: ResMut<crate::pad::ShownAs>,
-    (mut scheme, mut swing): (Local<scheme::Scheme>, Local<swings::Swing>),
+    (mut scheme, mut swing, mut loaded, mut across): (
+        Local<scheme::Scheme>,
+        Local<swings::Swing>,
+        Local<bool>,
+        ResMut<vr::SticksTaken>,
+    ),
     (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
     (mut flash, mut trigger, two_handed): (
         ResMut<HudFlash>,
@@ -362,12 +375,18 @@ fn play_scheme(
             )
         })
         .unwrap_or([None; sim::combat::bar::SLOTS]);
+    if !*loaded {
+        *loaded = true;
+        *scheme = scheme::Scheme::new(load_scheme());
+    }
     let context = scheme::Context {
         pointing: claim.0,
-        stick: sticks.right,
         kinds,
     };
     let out = scheme.step(&controls, &context, dt);
+    if *across != out.sticks_taken {
+        *across = out.sticks_taken;
+    }
     trigger.0 = out.held.contains(&crate::settings::Action::Attack);
     for action in &out.held {
         actions.set_held(*action, true);
@@ -415,7 +434,7 @@ fn play_scheme(
     if pad_held.0 != wanted {
         pad_held.0 = wanted.to_vec();
     }
-    let labels = scheme::slot_labels(scheme.slots);
+    let labels = scheme::slot_labels(scheme.slots, &scheme.map);
     if shown.0 != labels.0 {
         *shown = labels;
     }
@@ -2569,6 +2588,7 @@ fn anchor_to_camera(
         Local<Option<Vec3>>,
         ResMut<ConsoleHold>,
     ),
+    seat: Option<Res<crate::minigame_view::SeatAt>>,
 ) {
     let Ok(camera) = cameras.single() else {
         anchor.present = false;
@@ -2600,7 +2620,13 @@ fn anchor_to_camera(
         || ui.is_some_and(|ui| {
             ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some()
         });
-    anchor.rotation = camera.rotation;
+    // A swoop ridden in first person (`swoop_seat`): on its seat, facing
+    // where it heads, level.
+    // Only in a minigame: a seat left from a race is no place for the eyes.
+    let seat = seat
+        .and_then(|seat| seat.0)
+        .filter(|_| in_minigame(presented.as_deref(), own.as_deref()));
+    anchor.rotation = seat.map_or(camera.rotation, |(_, facing)| facing);
     // A minigame's camera (a swoop's rig) is no character's eyes: the play
     // space rides and turns with it, as with a cutscene's.
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
@@ -2670,7 +2696,7 @@ fn anchor_to_camera(
             } else {
                 Vec3::ZERO
             };
-            camera.translation + forward
+            seat.map_or(camera.translation + forward, |(eyes, _)| eyes)
         }
     };
     // A console (a computer's conversation through the character's eyes)
@@ -2724,9 +2750,165 @@ const CONSOLE_EYE_BEFORE_S: f32 = 0.2;
 /// How far forward of the turret rig's camera the eyes stand (metres).
 const TURRET_FORWARD_M: f32 = 0.1;
 
+/// Seconds between two timing lines in kjk.log (`log_timings`).
+const TIMINGS_EVERY_S: f32 = 10.0;
+
+/// Passes named in a timing line, the costliest first.
+const TIMINGS_PASSES: usize = 8;
+
+/// What `log_timings` adds up between two lines: the frames and their
+/// seconds, and each pass's GPU ms (summed over every view) per frame.
+#[derive(Default)]
+struct Timings {
+    seconds: f32,
+    frames: u32,
+    passes: std::collections::HashMap<String, (Option<std::time::Instant>, f64, u32)>,
+}
+
+/// With `KJK_GPU_TIMES=1`, every `TIMINGS_EVERY_S` a line in kjk.log: the
+/// frame time, the GPU's milliseconds a frame (Bevy's render diagnostics,
+/// each pass summed over every view: both eyes and the window) and the
+/// costliest passes, and whether the window mirrors the headset, to
+/// compare the window's cost (`window_mirror` on and off).
+fn log_timings(
+    store: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
+    time: Res<Time<Real>>,
+    mirroring: Option<Res<vr::Mirroring>>,
+    mut timings: Local<Timings>,
+) {
+    timings.seconds += time.delta_secs();
+    timings.frames += 1;
+    if let Some(store) = store {
+        for diagnostic in store.iter() {
+            let path = diagnostic.path().as_str();
+            let Some(pass) = path
+                .strip_prefix("render/")
+                .and_then(|inner| inner.strip_suffix("/elapsed_gpu"))
+            else {
+                continue;
+            };
+            let Some(newest) = diagnostic.measurements().map(|m| m.time).max() else {
+                continue;
+            };
+            let entry = timings
+                .passes
+                .entry(pass.to_string())
+                .or_insert((None, 0.0, 0));
+            if entry.0 == Some(newest) {
+                continue;
+            }
+            entry.0 = Some(newest);
+            entry.1 += diagnostic
+                .measurements()
+                .filter(|m| m.time == newest)
+                .map(|m| m.value)
+                .sum::<f64>();
+            entry.2 += 1;
+        }
+    }
+    if timings.seconds < TIMINGS_EVERY_S {
+        return;
+    }
+    let frame_ms = timings.seconds * 1000.0 / timings.frames.max(1) as f32;
+    let mut passes: Vec<(String, f64)> = timings
+        .passes
+        .iter()
+        .filter(|(_, (_, _, n))| *n > 0)
+        .map(|(pass, (_, sum, n))| (pass.clone(), sum / f64::from(*n)))
+        .collect();
+    // The top-level passes add up to the frame; their inner ones are in them.
+    let total: f64 = passes
+        .iter()
+        .filter(|(pass, _)| !pass.contains('/'))
+        .map(|(_, ms)| ms)
+        .sum();
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let most: Vec<String> = passes
+        .iter()
+        .filter(|(pass, _)| !pass.contains('/'))
+        .take(TIMINGS_PASSES)
+        .map(|(pass, ms)| format!("{pass} {ms:.2}"))
+        .collect();
+    info!(
+        "vr: timings over {:.0} s: frame {frame_ms:.2} ms ({:.0} fps); GPU {total:.2} ms a frame; window mirrors the eye: {}; costliest (ms): {}",
+        timings.seconds,
+        1000.0 / frame_ms.max(0.001),
+        mirroring.is_some_and(|m| m.0),
+        most.join(", ")
+    );
+    *timings = Timings::default();
+}
+
+/// The window camera's few pixels while the window mirrors the headset
+/// (`vr::Mirroring`): its frame is drawn over, so it draws next to none.
+const MIRRORED_WIDTH: f32 = 160.0;
+
+/// The window mirrors the headset's right eye (`window_mirror`) while a
+/// headset session runs: the game's window camera then draws only a few
+/// pixels in the corner (`MIRRORED_WIDTH`), its schedule still running for
+/// what every view reads; back to the whole window when it stops.
+fn window_mirror(
+    settings: Res<VrSettings>,
+    mut wanted: ResMut<vr::WindowMirror>,
+    mirroring: Res<vr::Mirroring>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<(&mut Camera, &RenderTarget), SceneCamera>,
+) {
+    let want = settings.window_mirror >= 0.5;
+    if wanted.0 != want {
+        wanted.0 = want;
+    }
+    let small = windows
+        .single()
+        .ok()
+        .and_then(|window| mirrored_viewport(window.physical_size()));
+    for (mut camera, target) in &mut cameras {
+        if !matches!(
+            target,
+            RenderTarget::Window(bevy::window::WindowRef::Primary)
+        ) {
+            continue;
+        }
+        let now = camera
+            .viewport
+            .as_ref()
+            .map(|v| (v.physical_position, v.physical_size));
+        let ours = small
+            .as_ref()
+            .map(|v| (v.physical_position, v.physical_size));
+        if mirroring.0 {
+            if now != ours {
+                camera.viewport = small.clone();
+            }
+        } else if now.is_some()
+            && now.map(|(at, _)| at) == Some(UVec2::ZERO)
+            && now.is_some_and(|(_, size)| size.x == MIRRORED_WIDTH as u32)
+        {
+            camera.viewport = None;
+        }
+    }
+}
+
+/// The window camera's viewport while mirrored: `MIRRORED_WIDTH` wide in
+/// the corner, the window's shape.
+fn mirrored_viewport(window: UVec2) -> Option<bevy::camera::Viewport> {
+    if window.x == 0 || window.y == 0 {
+        return None;
+    }
+    let width = (MIRRORED_WIDTH as u32).min(window.x);
+    let height =
+        ((width as f32 * window.y as f32 / window.x as f32).round() as u32).clamp(1, window.y);
+    Some(bevy::camera::Viewport {
+        physical_position: UVec2::ZERO,
+        physical_size: UVec2::new(width, height),
+        ..default()
+    })
+}
+
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD
-/// `swoop_hud_spread` times as far from the middle; else as they are.
+/// `swoop_hud_spread` times as far from the middle, and a swoop ridden from
+/// its seat (`swoop_seat`, its HUD before you, small); else as they are.
 #[allow(clippy::type_complexity)]
 fn minigame_tuning(
     settings: Res<VrSettings>,
@@ -2735,14 +2917,31 @@ fn minigame_tuning(
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    mut gain: ResMut<vr::LeftStickGain>,
+    (mut gain, open): (
+        ResMut<vr::LeftStickGain>,
+        Option<Res<crate::ui_view::UiOpen>>,
+    ),
     mut spread: ResMut<crate::minigame_view::HudSpread>,
+    (mut seat, mut seat_at): (
+        ResMut<crate::minigame_view::SwoopSeat>,
+        ResMut<crate::minigame_view::SeatAt>,
+    ),
 ) {
     let minigame = in_minigame(presented.as_deref(), own.as_deref());
     // The turret is the right stick's: the left stick's across turns it not.
     let turret = in_turret(presented.as_deref(), own.as_deref(), swap.as_deref());
+    let seated = minigame && !turret && settings.swoop_seat >= 0.5;
+    // A menu over a race reads the stick as it is: steering's gain made a
+    // resting stick's drift move the first row of the page it opened.
+    let menu = open.is_some_and(|open| open.0);
     let (steer, hud) = if turret {
-        (0.0, settings.swoop_hud_spread)
+        (if menu { 1.0 } else { 0.0 }, settings.swoop_hud_spread)
+    } else if seated && menu {
+        (1.0, settings.swoop_seat_hud_spread)
+    } else if menu && minigame {
+        (1.0, settings.swoop_hud_spread)
+    } else if seated {
+        (settings.swoop_steer, settings.swoop_seat_hud_spread)
     } else if minigame {
         (settings.swoop_steer, settings.swoop_hud_spread)
     } else {
@@ -2753,6 +2952,24 @@ fn minigame_tuning(
     }
     if spread.0 != hud {
         spread.0 = hud;
+    }
+    // A swoop race on the seat; the turret keeps its rig's view.
+    let asked = seated.then(|| crate::minigame_view::SeatAsked {
+        up: settings.swoop_seat_up,
+        forward: settings.swoop_seat_forward,
+        ahead: settings.swoop_hud_ahead,
+        down: settings.swoop_hud_down,
+        size: settings.swoop_hud_size,
+        tilt_degrees: settings.swoop_hud_tilt,
+    });
+    if seat.0 != asked {
+        seat.0 = asked;
+    }
+    // Out of the race the seat is gone: else the eyes stayed where the
+    // swoop was last, in third person (the minigame's view no longer
+    // runs to say so).
+    if !seated && seat_at.0.is_some() {
+        seat_at.0 = None;
     }
 }
 
@@ -2771,6 +2988,43 @@ const LOCK_VIEW_S: f32 = 0.3;
 /// How slowly the view follows the head in a lock (s): its lean, not the
 /// lock's back and forth.
 const LOCK_HEAD_S: f32 = 1.2;
+
+/// The control scheme (`scheme::Map`): the game's own with the player's
+/// `vr_controllers/scheme.ini` over it, the file written from the game's
+/// own where it is missing.
+fn load_scheme() -> scheme::Map {
+    let path = std::path::Path::new(vr::profiles::FOLDER).join(vr::profiles::SCHEME_FILE);
+    if !path.exists() {
+        let written = std::fs::create_dir_all(vr::profiles::FOLDER)
+            .and_then(|()| std::fs::write(&path, scheme::DEFAULT_SCHEME));
+        if let Err(error) = written {
+            warn!(
+                "vr: control scheme: {} could not be written: {error}",
+                path.display()
+            );
+        }
+    }
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            warn!(
+                "vr: control scheme: {} unread ({error}); the game's own",
+                path.display()
+            );
+            return scheme::Map::default();
+        }
+    };
+    let (map, notes) = scheme::Map::over_default(&text);
+    for note in notes {
+        warn!("vr: control scheme: {}: {note}", path.display());
+    }
+    info!(
+        "vr: control scheme from {} ({} bindings)",
+        path.display(),
+        map.0.len()
+    );
+    map
+}
 
 /// Whether a minigame (a swoop race, the Hawk's turret) has the view now
 /// (`minigame_view::takes_view`).

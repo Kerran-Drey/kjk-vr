@@ -24,9 +24,12 @@
 //! Asked to play `flat`, it goes that way at once without opening a
 //! session: a second game on the PC whose headset the first one has.
 
+pub mod components;
 mod controls;
 mod laser;
+mod mirror;
 mod panel;
+pub mod profiles;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
@@ -36,10 +39,11 @@ use bevy_mod_xr::session::XrTrackingRoot;
 pub use bevy_mod_xr::camera::{XrCamera, XrProjection};
 pub use controls::{
     Control, LeftAim, LeftGrip, LeftStickGain, PadHeld, PointerClaim, Pulse, ReadControllers,
-    RightAim, RightGrip, SnapHold, Tracked, VirtualPad, VrBindings, VrControls, VrHaptics,
-    VrSticks, VrTriggers,
+    RightAim, RightGrip, SnapHold, SticksTaken, Tracked, VirtualPad, VrBindings, VrControls,
+    VrHaptics, VrSticks, VrTriggers,
 };
 pub use laser::VrLaser;
+pub use mirror::{Mirroring, WindowMirror};
 pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
@@ -51,14 +55,20 @@ pub fn with_xr<G: PluginGroup>(plugins: G, flat: bool) -> PluginGroupBuilder {
     let plugins = add_xr_plugins(plugins).set(OxrReferenceSpacePlugin {
         default_primary_ref_space: openxr::ReferenceSpaceType::LOCAL,
     });
+    // The controller profiles of extensions (`profiles`: HP Reverb G2's,
+    // Pico 4's), where the runtime has them (bevy_oxr asks only for those).
+    let mut exts = bevy_mod_openxr::init::OxrInitPlugin::default().exts;
+    exts.raw_mut().ext_hp_mixed_reality_controller = true;
+    exts.raw_mut().bd_controller_interaction = true;
     if !flat {
-        return plugins;
+        return plugins.set(bevy_mod_openxr::init::OxrInitPlugin { exts, ..default() });
     }
     // No graphics backend allowed: OpenXR's start fails before it makes an
     // instance, and the game renders to its window, as with no runtime.
     info!("vr: flat (KJK_FLAT): no headset session, the window only");
     plugins.set(bevy_mod_openxr::init::OxrInitPlugin {
         backends: Some(Vec::new()),
+        exts,
         ..default()
     })
 }
@@ -189,6 +199,7 @@ impl Plugin for VrPlugin {
                 controls::ControlsPlugin,
                 panel::PanelPlugin,
                 laser::LaserPlugin,
+                mirror::MirrorPlugin,
             ))
             .add_systems(
                 PreUpdate,

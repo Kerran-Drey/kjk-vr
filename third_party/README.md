@@ -192,3 +192,22 @@ The copies are `gilrs` 0.11.2 and `gilrs-core` 0.6.8 from crates.io
 
 The copies can be removed once upstream `gilrs` and `gilrs-core` release these
 fixes on crates.io.
+
+## bevy_mod_openxr 0.6.0 (bevy_oxr at e33b525, the VR fork)
+
+The copy is `crates/bevy_openxr` of bevy_oxr
+(https://github.com/awtterpip/bevy_oxr) at commit
+`e33b525269a7bdb7016c7607d99839f94bac8ba7` (pull request #212, its port to
+Bevy 0.20), under the MIT and Apache 2.0 licences in `LICENSE-MIT` and
+`LICENSE-APACHE`; its examples are left out. Its `Cargo.toml` names the
+workspace's dependencies outright. The workspace's
+`[patch."https://github.com/awtterpip/bevy_oxr"]` table points cargo at it.
+
+One change: `src/openxr/graphics/vulkan.rs` gives the swapchain's wgpu
+texture `TEXTURE_BINDING` (and its hal texture `RESOURCE`) as well, so that
+the window can sample the right eye's picture (`crates/vr/src/mirror.rs`).
+The runtime's swapchain images are made with `SAMPLED` already
+(`init.rs`).
+
+The copy can go once bevy_oxr releases a version for Bevy 0.20 whose
+swapchain textures can be sampled.

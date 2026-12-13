@@ -13,7 +13,7 @@ It is a fan project. It is not made, endorsed or supported by the kjk maintainer
   - Meta Quest over Virtual Desktop (VDXR), Air Link or Link;
   - any SteamVR headset.
 
-  The controls are written for Meta Touch controllers. Other controllers work only as far as your runtime maps them to Touch.
+  The controls are written for Meta Touch controllers. Valve Index, HTC Vive wands, Windows Mixed Reality, HP Reverb G2 and Pico 4 controllers have profiles of their own (see *Other controllers*), untested so far.
 - **Your own copies of the games**, the same as for kjk:
   - *Star Wars: Knights of the Old Republic*: the campaign.
   - *Star Wars Jedi Knight: Jedi Academy*: movement, sabers and the Force.
@@ -95,7 +95,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Force power | left trigger: the action bar's left slot |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
-| Choose an action on a target | right grip + right stick up / down |
+| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right; X uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |
@@ -114,6 +114,18 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Swoop race | left stick across steers; right trigger, A, right stick up |
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
 | Menus | point with the right controller, A button chooses |
+
+### Other controllers
+
+The game binds its controls (the buttons named above as on Touch) for each kind of controller in a profile file in the `vr_controllers` folder beside `vr.ini`. It writes the folder the first time it starts with a headset: `touch.ini`, `index.ini`, `vive.ini`, `wmr.ini`, `reverb_g2.ini`, `pico4.ini` and `simple.ini` (any other controller, triggers and menu only). Your runtime picks the profile for your controllers; `kjk.log` names it (`vr: controllers in use`).
+
+To change a binding, edit the file: each line is `control = input`, the input an OpenXR path of that profile; leave it empty to unbind, list several a comma apart. The end of each file lists every input its controllers have and which controls each fits (a button or analogue input fits the buttons, triggers and grips; a stick or trackpad fits walk and turn). Four spare buttons, `extra_1` to `extra_4`, are unbound: bind an input you have no use for (a trackpad press, a thumbstick touch) to one and give it an action in `scheme.ini`. A binding that does not fit, or names an input the controllers lack, is left out and the rest of the file kept; `kjk.log` says which. A file for another OpenXR profile can be added beside them (it goes to the runtime unchecked). Restart the game for changes to apply. If the runtime still refuses a file, the game's own profile is used instead, and `kjk.log` says why. Delete a file to get the game's newest version back.
+
+On SteamVR you can also rebind in SteamVR's own controller binding settings.
+
+**The control scheme** is a file of its own in the same folder, `scheme.ini`, for every controller: which control does what in play (attack, the power wheel, the action bar's slots, feats, use, jump, the menu, the party…). Each line is `action = binding`, a binding being a control (a button, a trigger, a grip, or a stick pushed one way, such as `right_stick_left`), optionally with a grip held first (`left_grip+x`), and a gesture: `hold`, `press`, `tap`, `long` or `double`. For example `jump = a press` makes A jump, `stealth = left_grip+y long` puts stealth on a long press of Y with the left grip held. The file explains every action, control and gesture; an action you leave out keeps the game's default, and kjk.log says which lines it could not read. Menus, conversations and the minigames keep their own buttons.
+
+Controllers without buttons the game uses lose those controls by default: Vive wands and Windows Mixed Reality controllers have no Y (Vive wands no stick clicks either), and Vive wands walk and turn by touching their trackpads.
 
 ## Known issues (alpha)
 

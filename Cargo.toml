@@ -201,3 +201,8 @@ bevy_shader = { path = "third_party/bevy_shader" }
 wgpu-core = { path = "third_party/wgpu-core" }
 gilrs = { path = "third_party/gilrs" }
 gilrs-core = { path = "third_party/gilrs-core" }
+
+# bevy_mod_openxr of bevy_oxr's pinned commit, its swapchain textures also
+# sampled (the VR fork's window mirroring an eye; third_party/README.md).
+[patch."https://github.com/awtterpip/bevy_oxr"]
+bevy_mod_openxr = { path = "third_party/bevy_mod_openxr" }
