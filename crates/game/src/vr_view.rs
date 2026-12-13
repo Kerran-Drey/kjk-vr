@@ -2401,7 +2401,7 @@ fn log_menus(
 
 /// How far the beam moves (a share of the window's height) before the
 /// cursor follows it: under a hand's tremble.
-const STILL_SHARE: f32 = 0.008;
+const STILL_SHARE: f32 = 0.003;
 /// After a stick moved a menu's cursor, how far the beam must move (a
 /// share of the window's height) before it is the cursor again.
 const NAV_SHARE: f32 = 0.05;

@@ -420,10 +420,8 @@ impl Plugin for PanelPlugin {
                     .before(crate::FollowAnchor),
             )
             .init_resource::<Steady>()
-            .add_systems(
-                PostUpdate,
-                (steady, point).chain().after(TransformSystems::Propagate),
-            );
+            .add_systems(Update, steady)
+            .add_systems(PostUpdate, point.after(TransformSystems::Propagate));
     }
 }
 
@@ -660,8 +658,8 @@ fn make(
 /// one-euro filter (Casiez et al., 2012) on the right controller's aim. Held
 /// still, the direction is smoothed hard (cut off at `STEADY_SLOW_HZ`); the
 /// faster the aim turns, the less (`STEADY_FAST`), so a deliberate move is
-/// not dragged behind. `local` is that direction in the aim's own space,
-/// for the beam (`laser`).
+/// not dragged behind. `world` is the direction in the play space;
+/// `local` in the aim's own, for the beam (`laser`) and the pointer.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct Steady {
     pub world: Option<Vec3>,
@@ -709,9 +707,12 @@ impl Steady {
     }
 }
 
-/// Keeps `Steady` on the right controller's aim, after the transforms.
-fn steady(
-    aims: Query<(&GlobalTransform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
+/// Keeps `Steady` on the right controller's aim as tracked this frame (its
+/// `Transform`, in the play space: a snap turn turns the space, not the
+/// steadied aim), before the beam is placed (`laser`) and the pointer meets
+/// the panel (`point`), so both take this frame's aim.
+pub(crate) fn steady(
+    aims: Query<(&Transform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
     time: Res<Time>,
     tuning: Res<crate::VrTuning>,
     mut steady: ResMut<Steady>,
@@ -720,12 +721,12 @@ fn steady(
         *steady = Steady::default();
         return;
     };
-    let world = steady.step(
-        aim.forward().as_vec3(),
+    let play = steady.step(
+        aim.rotation * Vec3::NEG_Z,
         time.delta_secs(),
         tuning.pointer_steady,
     );
-    steady.local = Some(aim.rotation().inverse() * world);
+    steady.local = Some(aim.rotation.inverse() * play);
 }
 
 /// Where the right controller points on the panel (`VrPointer`): the
@@ -745,7 +746,9 @@ fn point(
         if !shown.get() {
             return None;
         }
-        let toward = steady.world.unwrap_or(aim.forward().as_vec3());
+        let toward = steady
+            .local
+            .map_or(aim.forward().as_vec3(), |local| aim.rotation() * local);
         let from = aim.translation();
         panel
             .quads

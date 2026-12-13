@@ -54,7 +54,7 @@ pub(crate) struct LaserPlugin;
 impl Plugin for LaserPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrLaser>()
-            .add_systems(Update, (make, show).chain());
+            .add_systems(Update, (make, show).chain().after(crate::panel::steady));
     }
 }
 
