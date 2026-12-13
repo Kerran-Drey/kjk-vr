@@ -126,6 +126,7 @@ fn show(
     mut over: ResMut<Assets<crate::panel::PanelMaterial>>,
     mut tint: Local<Option<[f32; 3]>>,
     tuning: Res<crate::VrTuning>,
+    steady: Res<crate::panel::Steady>,
 ) {
     let mut tracked = [false; 2];
     for (found, left) in &aims {
@@ -145,7 +146,11 @@ fn show(
         let reach = pointer
             .distance
             .map_or(LENGTH, |distance| distance * tuning.world_scale.max(0.1));
-        let now = along(Transform::IDENTITY, reach.min(LENGTH));
+        // Along the steadied aim (`panel::Steady`), as the pointer meets.
+        let turn = steady.local.map_or(Quat::IDENTITY, |local| {
+            Quat::from_rotation_arc(Vec3::NEG_Z, local)
+        });
+        let now = along(Transform::from_rotation(turn), reach.min(LENGTH));
         if *place != now {
             *place = now;
         }

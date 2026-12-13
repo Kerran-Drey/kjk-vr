@@ -193,6 +193,7 @@ PAGES = [
    ("#","Menu panel"),
    m("panel_distance","Distance",0.5,4.0,0.1,1),
    m("panel_width","Width",0.5,4.0,0.1,1),
+   share("pointer_steady","Pointer steady",0.0,1.0,0.1,1),
    ("#","HUD"),
    x("hud_scale","HUD size",0.5,2.5,0.05),
    share("hud_edge","Side width",0.1,0.45,0.01),

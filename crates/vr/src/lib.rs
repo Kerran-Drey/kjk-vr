@@ -148,6 +148,9 @@ pub struct VrTuning {
     /// a fifth larger, the player as if smaller): the play space is drawn
     /// at 1 / this (`origin`).
     pub world_scale: f32,
+    /// How steady the menu pointer is held against a hand's tremble (0:
+    /// raw, as the controller; 1: the most; `panel::Steady`).
+    pub pointer_steady: f32,
 }
 
 impl Default for VrTuning {
@@ -158,6 +161,7 @@ impl Default for VrTuning {
             snap_degrees: SNAP_DEGREES,
             smooth_degrees: SMOOTH_DEGREES,
             world_scale: 1.0,
+            pointer_steady: 0.7,
         }
     }
 }

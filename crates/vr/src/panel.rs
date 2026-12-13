@@ -419,7 +419,11 @@ impl Plugin for PanelPlugin {
                     .before(TransformSystems::Propagate)
                     .before(crate::FollowAnchor),
             )
-            .add_systems(PostUpdate, point.after(TransformSystems::Propagate));
+            .init_resource::<Steady>()
+            .add_systems(
+                PostUpdate,
+                (steady, point).chain().after(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -652,13 +656,86 @@ fn make(
     });
 }
 
+/// The pointer's direction held steady against a hand's tremble: a
+/// one-euro filter (Casiez et al., 2012) on the right controller's aim. Held
+/// still, the direction is smoothed hard (cut off at `STEADY_SLOW_HZ`); the
+/// faster the aim turns, the less (`STEADY_FAST`), so a deliberate move is
+/// not dragged behind. `local` is that direction in the aim's own space,
+/// for the beam (`laser`).
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct Steady {
+    pub world: Option<Vec3>,
+    pub local: Option<Vec3>,
+    raw: Option<Vec3>,
+    speed: f32,
+}
+
+/// The cut-off (Hz) of the steadying held still, at `pointer_steady` 1,
+/// and with none (the raw aim, all but).
+const STEADY_SLOW_HZ: f32 = 0.6;
+const STEADY_NONE_HZ: f32 = 30.0;
+/// How much the cut-off rises with the aim's speed (Hz per radian a
+/// second).
+const STEADY_FAST: f32 = 4.0;
+/// The cut-off (Hz) the aim's speed itself is smoothed with.
+const STEADY_SPEED_HZ: f32 = 1.0;
+
+/// The share of the way to the new reading a first-order filter cut off at
+/// `hz` moves in `dt` seconds.
+fn smoothing(hz: f32, dt: f32) -> f32 {
+    let tau = 1.0 / (std::f32::consts::TAU * hz.max(0.001));
+    1.0 / (1.0 + tau / dt.max(1e-4))
+}
+
+impl Steady {
+    /// The steadied direction after a reading `raw` `dt` seconds on, held
+    /// `amount` steady (0 to 1).
+    fn step(&mut self, raw: Vec3, dt: f32, amount: f32) -> Vec3 {
+        let raw = raw.normalize_or(Vec3::NEG_Z);
+        let (Some(was), Some(last)) = (self.world, self.raw) else {
+            self.world = Some(raw);
+            self.raw = Some(raw);
+            self.speed = 0.0;
+            return raw;
+        };
+        let turned = last.angle_between(raw) / dt.max(1e-4);
+        self.speed += (turned - self.speed) * smoothing(STEADY_SPEED_HZ, dt);
+        let slow = STEADY_NONE_HZ + (STEADY_SLOW_HZ - STEADY_NONE_HZ) * amount.clamp(0.0, 1.0);
+        let share = smoothing(slow + STEADY_FAST * self.speed, dt);
+        let now = was.lerp(raw, share).normalize_or(raw);
+        self.world = Some(now);
+        self.raw = Some(raw);
+        now
+    }
+}
+
+/// Keeps `Steady` on the right controller's aim, after the transforms.
+fn steady(
+    aims: Query<(&GlobalTransform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
+    time: Res<Time>,
+    tuning: Res<crate::VrTuning>,
+    mut steady: ResMut<Steady>,
+) {
+    let Some((aim, _)) = aims.iter().find(|(_, tracked)| tracked.0) else {
+        *steady = Steady::default();
+        return;
+    };
+    let world = steady.step(
+        aim.forward().as_vec3(),
+        time.delta_secs(),
+        tuning.pointer_steady,
+    );
+    steady.local = Some(aim.rotation().inverse() * world);
+}
+
 /// Where the right controller points on the panel (`VrPointer`): the
-/// nearest piece of the pointer image its ray meets.
+/// nearest piece of the pointer image its steadied ray (`Steady`) meets.
 fn point(
     wanted: Res<VrPanel>,
     aims: Query<(&GlobalTransform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
     panels: Query<(&Panel, &InheritedVisibility)>,
     quads: Query<&GlobalTransform>,
+    steady: Res<Steady>,
     mut pointer: ResMut<VrPointer>,
 ) {
     let found = (|| {
@@ -668,7 +745,8 @@ fn point(
         if !shown.get() {
             return None;
         }
-        let (from, toward) = (aim.translation(), aim.forward().as_vec3());
+        let toward = steady.world.unwrap_or(aim.forward().as_vec3());
+        let from = aim.translation();
         panel
             .quads
             .iter()
@@ -848,6 +926,43 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_holds_still_against_a_tremble_and_follows_a_move() {
+        let mut steady = Steady::default();
+        let dt = 1.0 / 90.0;
+        let ahead = Vec3::NEG_Z;
+        steady.step(ahead, dt, 1.0);
+        // A tremble of half a degree back and forth at 8 Hz: the pointer
+        // moves a small part of it.
+        let mut most = 0.0_f32;
+        for frame in 0..180 {
+            let t = frame as f32 * dt;
+            let tremble = (std::f32::consts::TAU * 8.0 * t).sin() * 0.5_f32.to_radians();
+            let raw = Quat::from_rotation_y(tremble) * ahead;
+            let now = steady.step(raw, dt, 1.0);
+            if frame > 30 {
+                most = most.max(now.angle_between(ahead));
+            }
+        }
+        assert!(most < 0.1_f32.to_radians(), "{}", most.to_degrees());
+        // A turn of 20 degrees: there within a quarter of a second.
+        let turned = Quat::from_rotation_y(20.0_f32.to_radians()) * ahead;
+        let mut now = ahead;
+        for _ in 0..23 {
+            now = steady.step(turned, dt, 1.0);
+        }
+        assert!(
+            now.angle_between(turned) < 1.0_f32.to_radians(),
+            "{}",
+            now.angle_between(turned).to_degrees()
+        );
+        // At 0 the pointer is the aim.
+        let mut raw = Steady::default();
+        raw.step(ahead, dt, 0.0);
+        let now = raw.step(turned, dt, 0.0);
+        assert!(now.angle_between(turned) < 6.0_f32.to_radians());
+    }
 
     #[test]
     fn a_turned_pieces_quad_is_turned() {

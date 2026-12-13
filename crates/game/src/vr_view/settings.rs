@@ -39,6 +39,7 @@ pub struct VrSettings {
     pub bark_height: f32,
     pub panel_distance: f32,
     pub panel_width: f32,
+    pub pointer_steady: f32,
     pub snap_degrees: f32,
     pub aim_laser: f32,
     pub gun_pitch: f32,
@@ -171,6 +172,7 @@ impl Default for VrSettings {
             bark_height: 0.0,
             panel_distance: 0.0,
             panel_width: 0.0,
+            pointer_steady: 0.0,
             snap_degrees: 0.0,
             aim_laser: 0.0,
             gun_pitch: 0.0,
@@ -303,7 +305,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 127] = [
+const KEYS: [Key; 128] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -317,6 +319,13 @@ const KEYS: [Key; 127] = [
         default: 2.0,
         range: (0.3, 6.0),
         field: |s| &mut s.panel_width,
+    },
+    Key {
+        name: "pointer_steady",
+        about: "How steady the menu pointer is held against your hand's tremble: 0 follows the controller exactly; 1 the steadiest (a quick move still follows at once).",
+        default: 0.7,
+        range: (0.0, 1.0),
+        field: |s| &mut s.pointer_steady,
     },
     Key {
         name: "snap_degrees",
@@ -1243,6 +1252,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
         &[
             "panel_distance",
             "panel_width",
+            "pointer_steady",
             "hud_scale",
             "hud_edge",
             "hud_shift",
@@ -1861,6 +1871,7 @@ fn tune(settings: Res<VrSettings>, mut tuning: ResMut<vr::VrTuning>) {
         snap_degrees: settings.snap_degrees,
         smooth_degrees: settings.smooth_turn,
         world_scale: settings.world_scale,
+        pointer_steady: settings.pointer_steady,
     };
     if *tuning != wanted {
         *tuning = wanted;
