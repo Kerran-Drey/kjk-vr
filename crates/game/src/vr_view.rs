@@ -106,6 +106,7 @@ impl Plugin for VrViewPlugin {
             )
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
+            .add_systems(Update, log_menus)
             .init_resource::<crate::pad::ShownAs>()
             .init_resource::<HudFlash>()
             .init_resource::<TriggerHeld>()
@@ -2357,6 +2358,56 @@ fn talk_in_a_column(
     }
 }
 
+/// A menu closed within this long of opening (seconds) is logged with the
+/// controls held as it did (`log_menus`).
+const QUICK_CLOSE_S: f32 = 2.0;
+
+/// Each menu or screen opening and closing in kjk.log, and with a close
+/// that came at once (`QUICK_CLOSE_S`) the controls held then: what a
+/// report of a window shutting by itself needs (the pad's presses are in
+/// the log beside it).
+fn log_menus(
+    open: Option<Res<crate::ui_view::UiOpen>>,
+    controls: Res<vr::VrControls>,
+    time: Res<Time<Real>>,
+    mut was: Local<Option<(bool, f32)>>,
+) {
+    let now = open.is_some_and(|open| open.0);
+    let at = time.elapsed_secs();
+    let (before, since) = was.unwrap_or((false, at));
+    if now == before {
+        if was.is_none() {
+            *was = Some((now, at));
+        }
+        return;
+    }
+    let held: Vec<&str> = vr::Control::ALL
+        .iter()
+        .filter(|control| controls.held(**control))
+        .map(|control| control.name())
+        .collect();
+    if now {
+        info!("vr: a menu opened (held: {held:?})");
+    } else if at - since < QUICK_CLOSE_S {
+        info!(
+            "vr: a menu closed {:.2} s after it opened (held: {held:?})",
+            at - since
+        );
+    } else {
+        info!("vr: a menu closed");
+    }
+    *was = Some((now, at));
+}
+
+/// How far the beam moves (a share of the window's height) before the
+/// cursor follows it: under a hand's tremble.
+const STILL_SHARE: f32 = 0.008;
+/// After a stick moved a menu's cursor, how far the beam must move (a
+/// share of the window's height) before it is the cursor again.
+const NAV_SHARE: f32 = 0.05;
+/// A stick pushed this far moves a menu's cursor (`ui_input::STICK`).
+const NAV_STICK: f32 = 0.5;
+
 /// How far the right trigger is pulled to click, and let go to let go.
 const CLICK_AT: f32 = 0.6;
 const LET_GO_AT: f32 = 0.4;
@@ -2376,7 +2427,8 @@ fn point_and_click(
     mut laser: ResMut<vr::VrLaser>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
-    mut held: Local<bool>,
+    sticks: Res<vr::VrSticks>,
+    (mut held, mut still, mut nav_from): (Local<bool>, Local<Option<Vec2>>, Local<Option<Vec2>>),
 ) {
     let menu = open.is_some_and(|open| open.0);
     let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
@@ -2396,17 +2448,51 @@ fn point_and_click(
     if laser.tint != tint {
         laser.tint = tint;
     }
+    // The cursor follows the beam, but not its tremble: a hand's (or a
+    // tracker's) shake moved the mouse every frame, and every move of the
+    // mouse put the list's cursor back on the row under it, undoing the
+    // stick's moves down the list. It moves once the beam is
+    // `STILL_SHARE` of the window's height away, and after the sticks move
+    // a menu's cursor (or scroll), only once the beam is `NAV_SHARE` away
+    // from where it was then.
+    if !wanted {
+        *still = None;
+        *nav_from = None;
+    }
     if wanted
         && let Some(at) = pointer.at
         && let Ok(mut window) = windows.single_mut()
     {
         let point = at * window.size();
-        if window.cursor_position() != Some(point) {
-            window.set_cursor_position(Some(point));
+        let height = window.height().max(1.0);
+        if sticks.left.length() > NAV_STICK || sticks.right.length() > NAV_STICK {
+            *nav_from = Some(point);
+        }
+        if nav_from.is_some_and(|from| from.distance(point) > NAV_SHARE * height) {
+            *nav_from = None;
+        }
+        let moves = nav_from.is_none()
+            && still.is_none_or(|was| was.distance(point) > STILL_SHARE * height);
+        if moves {
+            *still = Some(point);
+            if window.cursor_position() != Some(point) {
+                window.set_cursor_position(Some(point));
+            }
         }
     }
     let pulled = wanted && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
     if pulled && !*held {
+        // A click is where the beam is, still or not.
+        if let Some(at) = pointer.at
+            && let Ok(mut window) = windows.single_mut()
+        {
+            let point = at * window.size();
+            *still = Some(point);
+            *nav_from = None;
+            if window.cursor_position() != Some(point) {
+                window.set_cursor_position(Some(point));
+            }
+        }
         mouse.press(MouseButton::Left);
     } else if !pulled && *held {
         mouse.release(MouseButton::Left);
