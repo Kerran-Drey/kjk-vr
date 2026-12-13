@@ -96,6 +96,12 @@ impl Plugin for VrViewPlugin {
             .init_resource::<PanelOver>()
             .add_systems(PostUpdate, window_mirror)
             .add_systems(
+                Last,
+                log_timings.run_if(|| {
+                    std::env::var("KJK_GPU_TIMES").is_ok_and(|value| value == "1")
+                }),
+            )
+            .add_systems(
                 Update,
                 (
                     dress_eyes,
@@ -2647,6 +2653,95 @@ const CONSOLE_EYE_BEFORE_S: f32 = 0.2;
 
 /// How far forward of the turret rig's camera the eyes stand (metres).
 const TURRET_FORWARD_M: f32 = 0.1;
+
+/// Seconds between two timing lines in kjk.log (`log_timings`).
+const TIMINGS_EVERY_S: f32 = 10.0;
+
+/// Passes named in a timing line, the costliest first.
+const TIMINGS_PASSES: usize = 8;
+
+/// What `log_timings` adds up between two lines: the frames and their
+/// seconds, and each pass's GPU ms (summed over every view) per frame.
+#[derive(Default)]
+struct Timings {
+    seconds: f32,
+    frames: u32,
+    passes: std::collections::HashMap<String, (Option<std::time::Instant>, f64, u32)>,
+}
+
+/// With `KJK_GPU_TIMES=1`, every `TIMINGS_EVERY_S` a line in kjk.log: the
+/// frame time, the GPU's milliseconds a frame (Bevy's render diagnostics,
+/// each pass summed over every view: both eyes and the window) and the
+/// costliest passes, and whether the window mirrors the headset, to
+/// compare the window's cost (`window_mirror` on and off).
+fn log_timings(
+    store: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
+    time: Res<Time<Real>>,
+    mirroring: Option<Res<vr::Mirroring>>,
+    mut timings: Local<Timings>,
+) {
+    timings.seconds += time.delta_secs();
+    timings.frames += 1;
+    if let Some(store) = store {
+        for diagnostic in store.iter() {
+            let path = diagnostic.path().as_str();
+            let Some(pass) = path
+                .strip_prefix("render/")
+                .and_then(|inner| inner.strip_suffix("/elapsed_gpu"))
+            else {
+                continue;
+            };
+            let Some(newest) = diagnostic.measurements().map(|m| m.time).max() else {
+                continue;
+            };
+            let entry = timings
+                .passes
+                .entry(pass.to_string())
+                .or_insert((None, 0.0, 0));
+            if entry.0 == Some(newest) {
+                continue;
+            }
+            entry.0 = Some(newest);
+            entry.1 += diagnostic
+                .measurements()
+                .filter(|m| m.time == newest)
+                .map(|m| m.value)
+                .sum::<f64>();
+            entry.2 += 1;
+        }
+    }
+    if timings.seconds < TIMINGS_EVERY_S {
+        return;
+    }
+    let frame_ms = timings.seconds * 1000.0 / timings.frames.max(1) as f32;
+    let mut passes: Vec<(String, f64)> = timings
+        .passes
+        .iter()
+        .filter(|(_, (_, _, n))| *n > 0)
+        .map(|(pass, (_, sum, n))| (pass.clone(), sum / f64::from(*n)))
+        .collect();
+    // The top-level passes add up to the frame; their inner ones are in them.
+    let total: f64 = passes
+        .iter()
+        .filter(|(pass, _)| !pass.contains('/'))
+        .map(|(_, ms)| ms)
+        .sum();
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let most: Vec<String> = passes
+        .iter()
+        .filter(|(pass, _)| !pass.contains('/'))
+        .take(TIMINGS_PASSES)
+        .map(|(pass, ms)| format!("{pass} {ms:.2}"))
+        .collect();
+    info!(
+        "vr: timings over {:.0} s: frame {frame_ms:.2} ms ({:.0} fps); GPU {total:.2} ms a frame; window mirrors the eye: {}; costliest (ms): {}",
+        timings.seconds,
+        1000.0 / frame_ms.max(0.001),
+        mirroring.is_some_and(|m| m.0),
+        most.join(", ")
+    );
+    *timings = Timings::default();
+}
 
 /// The window camera's few pixels while the window mirrors the headset
 /// (`vr::Mirroring`): its frame is drawn over, so it draws next to none.
