@@ -119,6 +119,8 @@ pub struct VrSettings {
     pub bolt_debug: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
+    pub eye_upscale: f32,
+    pub eye_scale: f32,
     pub window_mirror: f32,
     pub eye_effects: f32,
     pub grenade_side: f32,
@@ -261,6 +263,8 @@ impl Default for VrSettings {
             bolt_debug: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
+            eye_upscale: 0.0,
+            eye_scale: 0.0,
             window_mirror: 0.0,
             eye_effects: 0.0,
             grenade_side: 0.0,
@@ -323,7 +327,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 137] = [
+const KEYS: [Key; 139] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -941,6 +945,20 @@ const KEYS: [Key; 137] = [
         field: |s| &mut s.eye_msaa,
     },
     Key {
+        name: "eye_upscale",
+        about: "How the eyes draw: 0 at the headset's full size (with MSAA); 1 smaller (eye_scale), brought up to full size by kjk's own temporal upscaler (any graphics card); 2 the same by AMD FSR 3.1 (sharper; any card with what FSR needs, else kjk's own). Smaller is faster.",
+        default: 0.0,
+        range: (0.0, 2.0),
+        field: |s| &mut s.eye_upscale,
+    },
+    Key {
+        name: "eye_scale",
+        about: "With eye_upscale 1 or 2, how large the eyes draw: 0 the full size (anti-aliasing alone), 1 two thirds of each side (Quality), 2 58% (Balanced), 3 half (Performance).",
+        default: 1.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.eye_scale,
+    },
+    Key {
         name: "window_mirror",
         about: "1: while a headset plays, the window shows the right eye's picture instead of drawing the world a third time (faster); 0: the window draws its own view, as without a headset.",
         default: 1.0,
@@ -1334,7 +1352,13 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
     ),
     (
         "Headset graphics (Enhanced lighting)",
-        &["eye_effects", "eye_msaa", "window_mirror"],
+        &[
+            "eye_effects",
+            "eye_msaa",
+            "eye_upscale",
+            "eye_scale",
+            "window_mirror",
+        ],
     ),
     (
         "Menu panel and HUD",

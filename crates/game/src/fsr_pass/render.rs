@@ -84,8 +84,8 @@ impl Plugin for FsrPlugin {
             state: Mutex::new(WorkerState {
                 contexts,
                 dispatches,
-                asked: None,
-                ready: None,
+                asked: Default::default(),
+                ready: Default::default(),
                 attempt: 0,
                 said_waiting: false,
                 errors: 0,
@@ -130,10 +130,10 @@ struct FsrWorker {
 struct WorkerState {
     contexts: Receiver<ContextReply>,
     dispatches: Receiver<DispatchReply>,
-    /// The context last asked for.
-    asked: Option<ContextKey>,
-    /// The context the thread has made.
-    ready: Option<ContextKey>,
+    /// The context last asked for, for each view (`ContextKey::slot`).
+    asked: std::collections::HashMap<u8, ContextKey>,
+    /// The context the thread has made, for each view.
+    ready: std::collections::HashMap<u8, ContextKey>,
     /// The attempt at FSR the requests are for (`FsrStatus::retry`).
     attempt: u32,
     said_waiting: bool,
@@ -152,7 +152,7 @@ impl WorkerState {
         while let Ok((key, made)) = self.contexts.try_recv() {
             match made {
                 Ok(()) => {
-                    self.ready = Some(key);
+                    self.ready.insert(key.slot, key);
                     built = true;
                 }
                 Err(error) => status.fail(true, error),
@@ -162,12 +162,12 @@ impl WorkerState {
     }
 
     /// Asks the thread for the context `key` names, unless it was asked
-    /// for last.
+    /// for last for that view.
     fn ask(&mut self, requests: &Sender<Request>, status: &FsrStatus, key: ContextKey) {
-        if self.asked == Some(key) {
+        if self.asked.get(&key.slot) == Some(&key) {
             return;
         }
-        self.asked = Some(key);
+        self.asked.insert(key.slot, key);
         self.said_waiting = false;
         if requests.send(Request::Context(key)).is_err() {
             status.fail(true, STOPPED.into());
@@ -289,7 +289,7 @@ const _: () = assert!(
             == FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE
 );
 
-fn context_key(window: UVec2, drawn: UVec2) -> ContextKey {
+fn context_key(window: UVec2, drawn: UVec2, slot: u8) -> ContextKey {
     // FSR 3.1 reads all input textures via integer `textureLoad` within
     // `0..render_size`, so its context only needs `drawn` without copying the
     // color texture. FSR 2 samples the input color by UV in its luminance
@@ -300,6 +300,7 @@ fn context_key(window: UVec2, drawn: UVec2) -> ContextKey {
         window
     };
     ContextKey {
+        slot,
         max_render,
         max_upscale: window,
         flags: flags(),
@@ -341,8 +342,8 @@ fn prepare(
     let attempt = status.attempt();
     if state.attempt != attempt {
         state.attempt = attempt;
-        state.asked = None;
-        state.ready = None;
+        state.asked.clear();
+        state.ready.clear();
     }
     if state.take_contexts(&status)
         && let Some(cache) = disk_cache.as_deref()
@@ -351,7 +352,7 @@ fn prepare(
     }
     if starting.is_empty()
         && views.is_empty()
-        && state.asked.is_none()
+        && state.asked.is_empty()
         && let Some(prewarm) = prewarm.as_deref()
     {
         let drawn = crate::upscale::drawn(prewarm.window, prewarm.scale.share());
@@ -359,7 +360,7 @@ fn prepare(
             state.ask(
                 &worker.requests,
                 &status,
-                context_key(prewarm.window, drawn),
+                context_key(prewarm.window, drawn, 0),
             );
         }
     }
@@ -369,7 +370,7 @@ fn prepare(
         if window.x < 2 || window.y < 2 || drawn.x < 2 || drawn.y < 2 {
             continue;
         }
-        state.ask(&worker.requests, &status, context_key(window, drawn));
+        state.ask(&worker.requests, &status, context_key(window, drawn, 0));
     }
     for (entity, view, mut fsr, jitter, size, sizes) in &mut views {
         let window = view.viewport.zw();
@@ -385,9 +386,9 @@ fn prepare(
             }
             continue;
         }
-        let key = context_key(window, drawn);
+        let key = context_key(window, drawn, fsr.slot);
         state.ask(&worker.requests, &status, key);
-        let ready_here = state.ready == Some(key);
+        let ready_here = state.ready.get(&fsr.slot) == Some(&key);
         if ready_here {
             match size {
                 Some(mut size) if size.0 != drawn => size.0 = drawn,
@@ -424,7 +425,19 @@ fn prepare(
             }
         }
     }
-    status.set_ready(state.asked.is_some() && state.ready == state.asked);
+    // Ready when the window's context is (or, with FSR on the eyes alone,
+    // every context asked for).
+    let ready = match state.asked.get(&0) {
+        Some(key) => state.ready.get(&0) == Some(key),
+        None => {
+            !state.asked.is_empty()
+                && state
+                    .asked
+                    .iter()
+                    .all(|(slot, key)| state.ready.get(slot) == Some(key))
+        }
+    };
+    status.set_ready(ready);
 }
 
 type FsrViewItems<'a> = (
@@ -466,8 +479,8 @@ fn upscale(
     if window.x < 2 || window.y < 2 || drawn.0.x < 2 || drawn.0.y < 2 {
         return;
     }
-    let key = context_key(window, drawn.0);
-    if state.ready != Some(key) || state.asked != Some(key) {
+    let key = context_key(window, drawn.0, fsr.slot);
+    if state.ready.get(&fsr.slot) != Some(&key) || state.asked.get(&fsr.slot) != Some(&key) {
         if !state.said_waiting {
             state.said_waiting = true;
             info!(

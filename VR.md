@@ -69,6 +69,8 @@ Everything VR-specific (about 120 settings) can be set in the game:
 
 The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
+**Upscaling** (Headset image page) makes the headset faster on a weaker graphics card: the eyes draw smaller (**Eye size**: Quality two thirds of each side, Balanced 58%, Performance half) and an upscaler brings them back to the headset's size, as the options' upscalers do for the window. **Upscaler**: Off (full size, the default), kjk's own (any card), or AMD FSR (sharper; falls back to kjk's own if FSR fails). The menus and the HUD stay sharp: they draw after the upscaling. Smaller is faster but softer, and fast head turns can show faint trails.
+
 **Force gestures:** hold the left stick in and move your left hand forward, back, left, right, up or down to cast the power set for that way (Options → Gameplay → Virtual Reality → Force gestures). Your character casts the strongest of that power it knows. To cast a weaker one on purpose, write it in `vr.ini` with `exact` before its name, e.g. `gesture_forward = exact shock`.
 
 ### Co-op

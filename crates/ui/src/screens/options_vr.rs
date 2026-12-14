@@ -211,10 +211,13 @@ const VR_SCENES: [Line; 15] = [
     vr_row("HUD tilt", "vr.swoop_hud_tilt", &[("-60", "-60 deg"), ("-55", "-55 deg"), ("-50", "-50 deg"), ("-45", "-45 deg"), ("-40", "-40 deg"), ("-35", "-35 deg"), ("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg"), ("50", "50 deg"), ("55", "55 deg"), ("60", "60 deg"), ("65", "65 deg"), ("70", "70 deg"), ("75", "75 deg"), ("80", "80 deg")]),
 ];
 
-const VR_IMAGE: [Line; 5] = [
+const VR_IMAGE: [Line; 8] = [
     section("Enhanced lighting"),
     vr_row("Effects", "vr.eye_effects", &[("0", "Off"), ("1", "On")]),
     vr_row("Smooth edges", "vr.eye_msaa", &[("0", "Off"), ("1", "On")]),
+    section("Upscaling"),
+    vr_row("Upscaler", "vr.eye_upscale", &[("0", "Off"), ("1", "kjk's own"), ("2", "AMD FSR")]),
+    vr_row("Eye size", "vr.eye_scale", &[("0", "Full"), ("1", "Quality"), ("2", "Balanced"), ("3", "Performance")]),
     section("Window"),
     vr_row("Window", "vr.window_mirror", &[("0", "Own view"), ("1", "Right eye")]),
 ];

@@ -106,6 +106,7 @@ impl Plugin for VrViewPlugin {
                     dress_eyes,
                     light_eyes,
                     mirror_eye_effects.after(light_eyes),
+                    upscale_eyes.after(mirror_eye_effects),
                     theatre.before(feed_panel),
                     feed_panel,
                 ),
@@ -1278,12 +1279,15 @@ fn light_eyes(
     // (`eye_msaa` 0) they blend the old transparents as the window does.
     let linear = crate::rolloff::linear_main_active(lighting.as_deref(), &window);
     // The panel drawn over the finished frame under Enhanced (`PanelEye`),
-    // by the eyes under Classic (their layers: `theatre`).
-    if over.0 != enhanced {
-        over.0 = enhanced;
+    // by the eyes under Classic (their layers: `theatre`); over the frame
+    // too while an upscaler draws the eyes (`upscale_eyes`), so the menus'
+    // and the HUD's text stays sharp and does not trail.
+    let panel_over = enhanced || eye_upscaling(&settings).is_some();
+    if over.0 != panel_over {
+        over.0 = panel_over;
     }
     for mut seen in &mut layers {
-        let wanted = if enhanced {
+        let wanted = if panel_over {
             RenderLayers::from_layers(&[vr::PANEL_LAYER, vr::PANEL_TESTED_LAYER])
         } else {
             RenderLayers::layer(31)
@@ -1294,7 +1298,11 @@ fn light_eyes(
     }
     // The window's effects on the eyes (`eye_effects`) need them
     // single-sample, as the window's do: they take MSAA's place.
-    let keep_msaa = (settings.eye_msaa >= 0.5 && settings.eye_effects < 0.5) || !linear;
+    // An upscaler (`upscale_eyes`) resolves its own edges, single-sample.
+    let keep_msaa = ((settings.eye_msaa >= 0.5 && settings.eye_effects < 0.5) || !linear)
+        && eye_upscaling(&settings).is_none();
+    // FSR writes a float frame.
+    let float_frame = enhanced || matches!(eye_upscaling(&settings), Some((EyeUpscaler::Fsr, _)));
     // The theatre's flat image (a conversation's or a cutscene's shot) lit
     // as the window is under a linear main pass: a float target and the
     // roll-off, single-sample with the window's blend; else the shaders'
@@ -1343,7 +1351,7 @@ fn light_eyes(
         if enhanced != hdr {
             info!("vr: the eyes lit for Enhanced lighting: {enhanced}");
         }
-        match (enhanced, hdr) {
+        match (float_frame, hdr) {
             (true, false) => {
                 eye.try_insert(bevy::camera::Hdr);
             }
@@ -1494,10 +1502,17 @@ fn mirror_eye_effects(
             };
         }
         use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
-        mirror!(w_prepasses.0, prepasses.0, DepthPrepass, DepthPrepass);
+        // An upscaler reads the depth and the motion (`upscale_eyes`).
+        let upscaling = eye_upscaling(&settings).is_some();
+        mirror!(
+            w_prepasses.0 || upscaling,
+            prepasses.0,
+            DepthPrepass,
+            DepthPrepass
+        );
         mirror!(w_prepasses.1, prepasses.1, NormalPrepass, NormalPrepass);
         mirror!(
-            w_prepasses.2,
+            w_prepasses.2 || upscaling,
             prepasses.2,
             MotionVectorPrepass,
             MotionVectorPrepass
@@ -1533,6 +1548,157 @@ fn mirror_eye_effects(
             crate::rt_gi::RtGiEnabled,
             crate::rt_gi::RtGiEnabled
         );
+    }
+}
+
+/// Which upscaler draws the eyes (`eye_upscale`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EyeUpscaler {
+    /// kjk's own temporal upscaler (`upscale`).
+    Own,
+    /// AMD FSR 3.1 (`fsr_pass`), a context for each eye.
+    Fsr,
+}
+
+/// The eyes' upscaler and size (`eye_upscale`, `eye_scale`), if any.
+fn eye_upscaling(settings: &VrSettings) -> Option<(EyeUpscaler, crate::temporal::Scale)> {
+    use crate::temporal::Scale;
+    let upscaler = match settings.eye_upscale.round() as i32 {
+        1 => EyeUpscaler::Own,
+        2 if cfg!(feature = "fsr") => EyeUpscaler::Fsr,
+        2 => EyeUpscaler::Own,
+        _ => return None,
+    };
+    let scale = match settings.eye_scale.round() as i32 {
+        0 => Scale::Full,
+        2 => Scale::Balanced,
+        3 => Scale::Performance,
+        _ => Scale::Quality,
+    };
+    Some((upscaler, scale))
+}
+
+/// The eyes drawn smaller and brought up to the headset's size
+/// (`eye_upscale`, `eye_scale`), as the window's camera is under the
+/// options' upscalers (`temporal`): kjk's own (`Upscale`) or FSR (`Fsr`,
+/// each eye with a context of its own: slot 1 and 2), with the jitter, the
+/// mip bias and the sharpening; single-sample, with the depth and motion
+/// prepasses (`light_eyes`, `mirror_eye_effects`). FSR failing (or not
+/// built in) falls back to kjk's own.
+#[allow(clippy::type_complexity)]
+fn upscale_eyes(
+    settings: Res<VrSettings>,
+    display: Option<Res<crate::display::Display>>,
+    fsr_status: Option<Res<crate::fsr_pass::FsrStatus>>,
+    mut eyes: Query<
+        (
+            Entity,
+            &vr::XrCamera,
+            Option<&crate::upscale::Upscale>,
+            Option<&crate::fsr_pass::Fsr>,
+            Has<bevy::render::camera::TemporalJitter>,
+            Option<&crate::sharpen::Sharpen>,
+            &mut bevy::camera::CameraMainTextureUsages,
+        ),
+        (With<vr::XrCamera>, Without<PanelEye>),
+    >,
+    mut commands: Commands,
+    mut said: Local<Option<String>>,
+) {
+    use crate::temporal::{Antialias, Upscaler};
+    let fsr_failed = fsr_status
+        .as_deref()
+        .is_some_and(|status| status.now() == crate::fsr_pass::FsrNow::Failed);
+    let wanted = eye_upscaling(&settings).map(|(upscaler, scale)| match upscaler {
+        EyeUpscaler::Fsr if fsr_failed => (EyeUpscaler::Own, scale),
+        other => (other, scale),
+    });
+    let report = format!("{wanted:?}");
+    if said.as_ref() != Some(&report) {
+        info!("vr: the eyes' upscaler (upscaler, size): {report}");
+        *said = Some(report);
+    }
+    let sharpen = wanted.and_then(|(upscaler, scale)| {
+        let used = Antialias::Upscale(
+            match upscaler {
+                EyeUpscaler::Own => Upscaler::Taa,
+                EyeUpscaler::Fsr => Upscaler::Fsr,
+            },
+            scale,
+        );
+        crate::sharpen::wanted(used, display.as_deref().unwrap_or(&Default::default()))
+    });
+    for (eye, index, upscale, fsr, jittered, sharpened, mut usages) in &mut eyes {
+        let mut camera = commands.entity(eye);
+        // FSR writes its frame into the eye's main texture.
+        let storage = matches!(wanted, Some((EyeUpscaler::Fsr, _)));
+        let wanted_usages = if storage {
+            bevy::camera::CameraMainTextureUsages::default()
+                .with(bevy::render::render_resource::TextureUsages::STORAGE_BINDING)
+        } else {
+            bevy::camera::CameraMainTextureUsages::default()
+        };
+        if usages.0 != wanted_usages.0 {
+            usages.0 = wanted_usages.0;
+        }
+        let own = wanted
+            .filter(|(upscaler, _)| *upscaler == EyeUpscaler::Own)
+            .map(|(_, scale)| scale);
+        match (own, upscale) {
+            (Some(scale), Some(upscale)) if upscale.scale == scale.share() => {}
+            (Some(scale), _) => {
+                camera.try_insert((
+                    crate::upscale::Upscale {
+                        scale: scale.share(),
+                        reset: true,
+                    },
+                    bevy::render::camera::TemporalJitter::default(),
+                    scale.mip_bias(),
+                ));
+            }
+            (None, Some(_)) => {
+                camera.try_remove::<crate::upscale::Upscale>();
+            }
+            (None, None) => {}
+        }
+        let by_fsr = wanted
+            .filter(|(upscaler, _)| *upscaler == EyeUpscaler::Fsr)
+            .map(|(_, scale)| scale);
+        let slot = 1 + index.0.min(1) as u8;
+        match (by_fsr, fsr) {
+            (Some(scale), Some(fsr)) if fsr.scale == scale && fsr.slot == slot => {}
+            (Some(scale), _) => {
+                camera.try_insert((
+                    crate::fsr_pass::Fsr {
+                        scale,
+                        reset: true,
+                        slot,
+                    },
+                    bevy::render::camera::TemporalJitter::default(),
+                    scale.mip_bias(),
+                ));
+            }
+            (None, Some(_)) => {
+                camera.try_remove::<crate::fsr_pass::Fsr>();
+            }
+            (None, None) => {}
+        }
+        match (sharpen, sharpened) {
+            (Some(want), Some(had)) if *had == want => {}
+            (Some(want), _) => {
+                camera.try_insert(want);
+            }
+            (None, Some(_)) => {
+                camera.try_remove::<crate::sharpen::Sharpen>();
+            }
+            (None, None) => {}
+        }
+        if wanted.is_none() && jittered {
+            camera.try_remove::<(
+                bevy::render::camera::TemporalJitter,
+                bevy::render::camera::MipBias,
+            )>();
+        }
     }
 }
 
@@ -3269,5 +3435,37 @@ mod piece_tests {
         let top = column_piece(&image, column, -0.2, 1.2, Rect::new(0.0, 0.0, 0.34, 0.5));
         assert!((top.at.y - (whole.at.y + 0.25 * 1.2)).abs() < 1e-6);
         assert!((top.size.y - 0.6).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod eye_upscaling_tests {
+    use super::*;
+    use crate::temporal::Scale;
+
+    #[test]
+    fn the_eyes_upscaler_and_size_follow_their_settings() {
+        let mut settings = VrSettings::default();
+        settings.eye_upscale = 0.0;
+        assert_eq!(eye_upscaling(&settings), None);
+        settings.eye_upscale = 1.0;
+        settings.eye_scale = 3.0;
+        assert_eq!(
+            eye_upscaling(&settings),
+            Some((EyeUpscaler::Own, Scale::Performance))
+        );
+        settings.eye_upscale = 2.0;
+        settings.eye_scale = 0.0;
+        let fsr = if cfg!(feature = "fsr") {
+            EyeUpscaler::Fsr
+        } else {
+            EyeUpscaler::Own
+        };
+        assert_eq!(eye_upscaling(&settings), Some((fsr, Scale::Full)));
+        settings.eye_scale = 1.0;
+        assert_eq!(
+            eye_upscaling(&settings).map(|(_, s)| s),
+            Some(Scale::Quality)
+        );
     }
 }
