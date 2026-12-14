@@ -269,21 +269,95 @@ fn layered(pointing: bool) -> vr::VrBindings {
     pad
 }
 
-/// `layered`, kept up every frame.
+/// After a menu opens, how long the controllers' going back (the menu
+/// button's Start, B's East) waits: a press in that time does not close
+/// the menu it just opened (a container's window gone at once, PS VR2
+/// through SteamVR), however it came.
+const MENU_GRACE_S: f32 = 0.75;
+
+/// The going-back controls `MENU_GRACE_S` holds off.
+const GOING_BACK: [vr::Control; 2] = [vr::Control::Menu, vr::Control::B];
+
+/// `layered`, kept up every frame; for `MENU_GRACE_S` after a menu opens
+/// the going-back controls press nothing, nor after until let go.
 fn layer_buttons(
     claim: Res<vr::PointerClaim>,
     listening: Res<remap::Listening>,
+    open: Option<Res<crate::ui_view::UiOpen>>,
+    controls: Res<vr::VrControls>,
+    time: Res<Time<Real>>,
     mut bindings: ResMut<vr::VrBindings>,
+    mut grace: Local<MenuGrace>,
 ) {
     // The Controls page listening for a control: the press binds, and
     // presses nothing in the menu.
-    let wanted = if listening.on() {
+    let mut wanted = if listening.on() {
         vr::VrBindings([None; vr::Control::COUNT])
     } else {
         layered(claim.0)
     };
+    for control in grace.step(
+        open.is_some_and(|open| open.0),
+        time.elapsed_secs(),
+        |control| controls.held(control),
+    ) {
+        wanted.0[control.index()] = None;
+    }
     if *bindings != wanted {
         *bindings = wanted;
+    }
+}
+
+/// `layer_buttons`' hold on going back after a menu opens.
+#[derive(Default)]
+struct MenuGrace {
+    was_open: bool,
+    opened_at: f32,
+    blocked: [bool; GOING_BACK.len()],
+    said: [bool; GOING_BACK.len()],
+}
+
+impl MenuGrace {
+    /// This frame's going-back controls held off: all of them for
+    /// `MENU_GRACE_S` after a menu opened, then each until let go.
+    fn step(
+        &mut self,
+        open: bool,
+        now: f32,
+        held: impl Fn(vr::Control) -> bool,
+    ) -> Vec<vr::Control> {
+        if open && !self.was_open {
+            self.opened_at = now;
+            self.blocked = [true; GOING_BACK.len()];
+            self.said = [false; GOING_BACK.len()];
+        }
+        self.was_open = open;
+        let mut off = Vec::new();
+        for ((blocked, said), control) in self
+            .blocked
+            .iter_mut()
+            .zip(self.said.iter_mut())
+            .zip(GOING_BACK)
+        {
+            if !*blocked {
+                continue;
+            }
+            let waiting = now - self.opened_at < MENU_GRACE_S;
+            if !open || (!waiting && !held(control)) {
+                *blocked = false;
+                continue;
+            }
+            if held(control) && !*said {
+                *said = true;
+                info!(
+                    "vr: {} held {:.2} s after a menu opened: it does not close it",
+                    control.name(),
+                    now - self.opened_at
+                );
+            }
+            off.push(control);
+        }
+        off
     }
 }
 
@@ -3392,6 +3466,26 @@ mod piece_tests {
         // Crouched to 1.0 m: the view goes down in proportion.
         let crouched = upright(Vec3::new(0.0, 1.0, 0.0), standing);
         assert!((crouched.y - 1.0 * 2.1 / 1.6).abs() < 1e-4, "{crouched:?}");
+    }
+
+    #[test]
+    fn going_back_waits_after_a_menu_opens_and_until_let_go() {
+        use vr::Control;
+        let mut grace = MenuGrace::default();
+        let none = |_: Control| false;
+        let menu = |control: Control| control == Control::Menu;
+        assert!(grace.step(false, 0.0, none).is_empty());
+        // Opened: going back holds off, pressed or not.
+        assert_eq!(grace.step(true, 1.0, none), GOING_BACK.to_vec());
+        assert_eq!(grace.step(true, 1.3, menu), GOING_BACK.to_vec());
+        // Past the grace: B free, the menu button held through it still off.
+        assert_eq!(grace.step(true, 1.9, menu), vec![Control::Menu]);
+        // Let go: free; pressed anew, it goes back.
+        assert!(grace.step(true, 2.0, none).is_empty());
+        assert!(grace.step(true, 2.1, menu).is_empty());
+        // Closed and opened again: held off anew.
+        assert!(grace.step(false, 3.0, none).is_empty());
+        assert_eq!(grace.step(true, 4.0, none), GOING_BACK.to_vec());
     }
 
     #[test]

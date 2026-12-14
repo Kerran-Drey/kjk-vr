@@ -629,7 +629,22 @@ fn log_profile(
     };
     let now = [profile("/user/hand/left"), profile("/user/hand/right")];
     if was.as_ref() != Some(&now) {
-        info!("vr: controllers in use: left {}, right {}", now[0], now[1]);
+        // Which file plays: a runtime may offer other controllers as one
+        // it knows (SteamVR offers PS VR2's as Touch, so touch.ini plays).
+        let (loaded, _) = profiles::load(std::path::Path::new(profiles::FOLDER));
+        let from = |profile: &str| {
+            loaded
+                .iter()
+                .find(|known| known.profile == profile)
+                .map_or_else(|| "none".to_string(), |known| known.from.to_string())
+        };
+        info!(
+            "vr: controllers in use: left {} ({}), right {} ({})",
+            now[0],
+            from(&now[0]),
+            now[1],
+            from(&now[1])
+        );
         *was = Some(now);
     }
 }
