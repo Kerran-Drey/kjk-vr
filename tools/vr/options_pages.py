@@ -287,7 +287,7 @@ PAGES = [
    tog("eye_effects","Effects"),
    tog("eye_msaa","Smooth edges"),
    ("#","Upscaling"),
-   named("eye_upscale","Upscaler",[(0,"Off"),(1,"kjk's own"),(2,"AMD FSR")]),
+   named("eye_upscale","Upscaler",[(0,"Same as window"),(1,"Off"),(2,"kjk's own"),(3,"AMD FSR")]),
    named("eye_scale","Eye size",[(0,"Full"),(1,"Quality"),(2,"Balanced"),(3,"Performance")]),
    ("#","Window"),
    named("window_mirror","Window",[(0,"Own view"),(1,"Right eye")]),

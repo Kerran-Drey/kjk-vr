@@ -545,6 +545,12 @@ impl Graphics {
             _ => row.help,
         };
         parts.push(key_mapping::with_bindings(help, vm));
+        // The VR fork: with a headset in use, what it makes of this.
+        if row.key == ANTIALIAS
+            && let Some(note) = vm.setting_help.get(HEADSET_UPSCALING_NOTE)
+        {
+            parts.push(note.clone());
+        }
         if row.key == ANTIALIAS
             && matches!(row.kind, Kind::Method)
             && ao_can_run(vm)
@@ -1413,3 +1419,7 @@ impl Screen for Graphics {
         Some(DESCRIPTION)
     }
 }
+
+/// The VR fork's note under anti-aliasing while a headset is in use
+/// (`ViewModel::setting_help`, set by the game's `vr_view`).
+const HEADSET_UPSCALING_NOTE: &str = "vr.headset_upscaling";

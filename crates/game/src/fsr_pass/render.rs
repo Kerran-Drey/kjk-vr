@@ -194,8 +194,16 @@ fn extract(
     display: Extract<Option<Res<crate::display::Display>>>,
     windows: Extract<Query<&Window, With<bevy::window::PrimaryWindow>>>,
     headless: Extract<Option<Res<crate::scene::Headless>>>,
+    #[cfg(feature = "vr")] mirroring: Extract<Option<Res<vr::Mirroring>>>,
 ) {
-    if !headless.as_deref().is_some_and(|h| h.0)
+    // The window mirroring a headset's eye (the VR fork) draws next to
+    // nothing of its own: no context at the window's size for it.
+    #[cfg(feature = "vr")]
+    let mirrored = mirroring.as_deref().is_some_and(|m| m.0);
+    #[cfg(not(feature = "vr"))]
+    let mirrored = false;
+    if !mirrored
+        && !headless.as_deref().is_some_and(|h| h.0)
         && let Some(display) = display.as_deref()
         && let crate::temporal::Antialias::Upscale(crate::temporal::Upscaler::Fsr, scale) =
             crate::temporal::chosen(display)
@@ -207,6 +215,8 @@ fn extract(
             window: UVec2::new(window.physical_width(), window.physical_height()),
             scale,
         });
+    } else if mirrored {
+        commands.remove_resource::<FsrPrewarm>();
     }
     for (entity, camera, fsr, starting) in &cameras {
         let Ok(mut render) = commands.get_entity(entity) else {

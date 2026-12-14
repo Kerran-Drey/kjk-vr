@@ -946,14 +946,14 @@ const KEYS: [Key; 139] = [
     },
     Key {
         name: "eye_upscale",
-        about: "How the eyes draw: 0 at the headset's full size (with MSAA); 1 smaller (eye_scale), brought up to full size by kjk's own temporal upscaler (any graphics card); 2 the same by AMD FSR 3.1 (sharper; any card with what FSR needs, else kjk's own). Smaller is faster.",
+        about: "How the eyes draw: 0 as the window's anti-aliasing (Options > Graphics): its upscaler at its size, else the headset's full size; 1 at the headset's full size (with MSAA); 2 smaller (eye_scale), brought up to full size by kjk's own temporal upscaler (any graphics card); 3 the same by AMD FSR 3.1 (sharper; any card with what FSR needs, else kjk's own). Smaller is faster.",
         default: 0.0,
-        range: (0.0, 2.0),
+        range: (0.0, 3.0),
         field: |s| &mut s.eye_upscale,
     },
     Key {
         name: "eye_scale",
-        about: "With eye_upscale 1 or 2, how large the eyes draw: 0 the full size (anti-aliasing alone), 1 two thirds of each side (Quality), 2 58% (Balanced), 3 half (Performance).",
+        about: "With eye_upscale 2 or 3, how large the eyes draw: 0 the full size (anti-aliasing alone), 1 two thirds of each side (Quality), 2 58% (Balanced), 3 half (Performance).",
         default: 1.0,
         range: (0.0, 3.0),
         field: |s| &mut s.eye_scale,

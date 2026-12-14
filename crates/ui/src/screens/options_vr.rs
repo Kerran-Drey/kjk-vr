@@ -247,7 +247,7 @@ const VR_IMAGE: [Line; 8] = [
     vr_row("Effects", "vr.eye_effects", &[("0", "Off"), ("1", "On")]),
     vr_row("Smooth edges", "vr.eye_msaa", &[("0", "Off"), ("1", "On")]),
     section("Upscaling"),
-    vr_row("Upscaler", "vr.eye_upscale", &[("0", "Off"), ("1", "kjk's own"), ("2", "AMD FSR")]),
+    vr_row("Upscaler", "vr.eye_upscale", &[("0", "Same as window"), ("1", "Off"), ("2", "kjk's own"), ("3", "AMD FSR")]),
     vr_row("Eye size", "vr.eye_scale", &[("0", "Full"), ("1", "Quality"), ("2", "Balanced"), ("3", "Performance")]),
     section("Window"),
     vr_row("Window", "vr.window_mirror", &[("0", "Own view"), ("1", "Right eye")]),
