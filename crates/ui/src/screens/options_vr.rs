@@ -2,8 +2,9 @@
 // `options.rs`. Each row's help is its key's own words from vr.ini
 // (`Help::Setting`, `ViewModel::setting_help`).
 
-const VR_TITLE: [Line; 11] = [
+const VR_TITLE: [Line; 12] = [
     Line { name: Ours("Comfort"), help: Ours(""), kind: LineKind::Open("options_vr_comfort") },
+    Line { name: Ours("Controls"), help: Ours(""), kind: LineKind::Open("options_vr_controls") },
     Line { name: Ours("Body and hands"), help: Ours(""), kind: LineKind::Open("options_vr_body") },
     Line { name: Ours("Weapons"), help: Ours(""), kind: LineKind::Open("options_vr_weapons") },
     Line { name: Ours("VR combat"), help: Ours(""), kind: LineKind::Open("options_vr_blades") },
@@ -211,6 +212,36 @@ const VR_SCENES: [Line; 15] = [
     vr_row("HUD tilt", "vr.swoop_hud_tilt", &[("-60", "-60 deg"), ("-55", "-55 deg"), ("-50", "-50 deg"), ("-45", "-45 deg"), ("-40", "-40 deg"), ("-35", "-35 deg"), ("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg"), ("50", "50 deg"), ("55", "55 deg"), ("60", "60 deg"), ("65", "65 deg"), ("70", "70 deg"), ("75", "75 deg"), ("80", "80 deg")]),
 ];
 
+const VR_CONTROLS: [Line; 27] = [
+    section("Fighting"),
+    bind_row("Attack", "scheme.attack"),
+    bind_row("Power wheel", "scheme.wheel"),
+    bind_row("Feat attack", "scheme.feat_attack"),
+    bind_row("Next feat", "scheme.next_feat"),
+    section("Action bar"),
+    bind_row("Left slot", "scheme.left_slot"),
+    bind_row("Step left", "scheme.step_left_slot"),
+    bind_row("Right slot", "scheme.right_slot"),
+    bind_row("Step right", "scheme.step_right_slot"),
+    section("Target"),
+    bind_row("Use", "scheme.use"),
+    bind_row("Next action", "scheme.next_action"),
+    bind_row("Prev action", "scheme.previous_action"),
+    section("Moving and view"),
+    bind_row("Jump", "scheme.jump"),
+    bind_row("Crouch", "scheme.crouch"),
+    bind_row("Menu", "scheme.menu"),
+    bind_row("1st person", "scheme.first_person"),
+    section("Party and weapons"),
+    bind_row("Leader", "scheme.leader"),
+    bind_row("Weapon sets", "scheme.switch_weapons"),
+    bind_row("Solo mode", "scheme.solo"),
+    bind_row("Stealth", "scheme.stealth"),
+    bind_row("Holster", "scheme.holster"),
+    bind_row("Saber style", "scheme.saber_style"),
+    bind_row("Right hand", "scheme.right_hand"),
+];
+
 const VR_IMAGE: [Line; 8] = [
     section("Enhanced lighting"),
     vr_row("Effects", "vr.eye_effects", &[("0", "Off"), ("1", "On")]),
@@ -223,7 +254,7 @@ const VR_IMAGE: [Line; 8] = [
 ];
 
 /// The VR fork's pages: its main page and its subpages.
-const VR_PAGES: [Spec; 12] = [
+const VR_PAGES: [Spec; 13] = [
     Spec {
         name: "options_vr",
         layout: "optfeedback",
@@ -350,6 +381,18 @@ const VR_PAGES: [Spec; 12] = [
         roles: &[
             ("LBL_TITLE", Text("VR: Scenes and minigames")),
             ("LB_OPTIONS", List(&VR_SCENES)),
+            ("BTN_DEFAULT", Defaults),
+            ("BTN_BACK", Back),
+        ],
+        first: "LB_OPTIONS",
+        help: &[],
+    },
+    Spec {
+        name: "options_vr_controls",
+        layout: "optfeedback",
+        roles: &[
+            ("LBL_TITLE", Text("VR: Controls")),
+            ("LB_OPTIONS", List(&VR_CONTROLS)),
             ("BTN_DEFAULT", Defaults),
             ("BTN_BACK", Back),
         ],

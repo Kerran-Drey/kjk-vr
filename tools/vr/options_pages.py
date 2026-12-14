@@ -45,12 +45,18 @@ GESTURE_CHOICES = ["none", "force push", "shock", "stun", "cure", "burst of spee
     "throw lightsaber", "drain force", "force scream", "fury", "revitalize",
     "force barrier", "force body", "force crush", "force sight", "force repulsion",
     "force redirection", "battle meditation", "mind trick"]
+# A control-scheme binding's row (the Controls page): the game shows and
+# changes `scheme.<action>` (`vr_view::remap`).
+def bind(action, label):
+    assert len(label) <= 12, label
+    return ("bind", action, label)
 def gesture(key, label):
     return (key, label, [(str(n), word[0].upper() + word[1:]) for n, word in enumerate(GESTURE_CHOICES)])
 
 PAGES = [
  ("options_vr","VR_TITLE","Virtual Reality",[
    ("->","Comfort","options_vr_comfort"),
+   ("->","Controls","options_vr_controls"),
    ("->","Body and hands","options_vr_body"),
    ("->","Weapons","options_vr_weapons"),
    ("->","VR combat","options_vr_blades"),
@@ -247,6 +253,35 @@ PAGES = [
    x("swoop_seat_hud_spread","Seat HUD spread",0.1,3.0,0.05),
    deg("swoop_hud_tilt","HUD tilt",-60,80,5),
  ]),
+ ("options_vr_controls","VR_CONTROLS","VR: Controls",[
+   ("#","Fighting"),
+   bind("attack","Attack"),
+   bind("wheel","Power wheel"),
+   bind("feat_attack","Feat attack"),
+   bind("next_feat","Next feat"),
+   ("#","Action bar"),
+   bind("left_slot","Left slot"),
+   bind("step_left_slot","Step left"),
+   bind("right_slot","Right slot"),
+   bind("step_right_slot","Step right"),
+   ("#","Target"),
+   bind("use","Use"),
+   bind("next_action","Next action"),
+   bind("previous_action","Prev action"),
+   ("#","Moving and view"),
+   bind("jump","Jump"),
+   bind("crouch","Crouch"),
+   bind("menu","Menu"),
+   bind("first_person","1st person"),
+   ("#","Party and weapons"),
+   bind("leader","Leader"),
+   bind("switch_weapons","Weapon sets"),
+   bind("solo","Solo mode"),
+   bind("stealth","Stealth"),
+   bind("holster","Holster"),
+   bind("saber_style","Saber style"),
+   bind("right_hand","Right hand"),
+ ]),
  ("options_vr_image","VR_IMAGE","VR: Headset image",[
    ("#","Enhanced lighting"),
    tog("eye_effects","Effects"),
@@ -268,6 +303,8 @@ for name,const,title,rows in PAGES:
     for row in rows:
         if row[0]=="#":
             lines.append(f"    section({rs_str(row[1])}),")
+        elif row[0]=="bind":
+            lines.append(f"    bind_row({rs_str(row[2])}, \"scheme.{row[1]}\"),")
         elif row[0]=="->":
             lines.append(f"    Line {{ name: Ours({rs_str(row[1])}), help: Ours(\"\"), kind: LineKind::Open({rs_str(row[2])}) }},")
         else:

@@ -95,7 +95,7 @@ pub(super) enum Does {
 }
 
 /// Every action's name in the scheme's file.
-const NAMES: [(&str, Does); 22] = [
+pub(super) const NAMES: [(&str, Does); 22] = [
     ("attack", Does::Act(Action::Attack)),
     ("wheel", Does::Act(Action::Wheel)),
     ("left_slot", Does::LeftSlot),
@@ -157,6 +157,14 @@ impl Default for Map {
 }
 
 impl Map {
+    /// `does`'s bindings, in order.
+    pub(super) fn of(&self, does: Does) -> impl Iterator<Item = Binding> + '_ {
+        self.0
+            .iter()
+            .filter(move |binding| binding.does == does)
+            .copied()
+    }
+
     /// The game's own scheme with `text`'s lines over it, action by
     /// action; what in `text` was left out, to log.
     pub(super) fn over_default(text: &str) -> (Map, Vec<String>) {
@@ -191,6 +199,83 @@ impl Map {
         };
         Some(format!("{grip}{}", short(binding.control)))
     }
+}
+
+/// The action a scheme file's name is, if one.
+pub(super) fn named(name: &str) -> Option<Does> {
+    NAMES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map(|(_, does)| *does)
+}
+
+/// An action's name in the scheme's file.
+pub(super) fn name_of(does: Does) -> &'static str {
+    NAMES
+        .iter()
+        .find(|(_, known)| *known == does)
+        .map_or("", |(name, _)| name)
+}
+
+/// An action's name as words, capitalised ("Next action").
+pub(super) fn title_of(does: Does) -> String {
+    let words = name_of(does).replace('_', " ");
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_ascii_uppercase().to_string() + chars.as_str()
+    })
+}
+
+/// A gesture's word in the scheme's file.
+fn gesture_word(gesture: Gesture) -> &'static str {
+    match gesture {
+        Gesture::Hold => "hold",
+        Gesture::Press => "press",
+        Gesture::Tap => "tap",
+        Gesture::Long => "long",
+        Gesture::Double => "double",
+    }
+}
+
+fn grip_prefix(grip: Grip, written: bool) -> &'static str {
+    match (grip, written) {
+        (Grip::None, _) => "",
+        (Grip::Left, true) => "left_grip+",
+        (Grip::Right, true) => "right_grip+",
+        (Grip::Left, false) => "LG+",
+        (Grip::Right, false) => "RG+",
+    }
+}
+
+/// A binding as the scheme's file writes it (`left_grip+x press`).
+pub(super) fn written(binding: &Binding) -> String {
+    format!(
+        "{}{} {}",
+        grip_prefix(binding.grip, true),
+        binding.control.name(),
+        gesture_word(binding.gesture)
+    )
+}
+
+/// A binding in the few letters a Controls row has room for
+/// ("LG+LS< press"; a double tap "2x").
+pub(super) fn compact(binding: &Binding) -> String {
+    let control = match binding.control {
+        Control::RightStickUp => "RS^",
+        Control::RightStickDown => "RSv",
+        Control::RightStickLeft => "RS<",
+        Control::RightStickRight => "RS>",
+        Control::LeftStickUp => "LS^",
+        Control::LeftStickDown => "LSv",
+        Control::LeftStickLeft => "LS<",
+        Control::LeftStickRight => "LS>",
+        other => short(other),
+    };
+    let gesture = match binding.gesture {
+        Gesture::Double => "2x",
+        other => gesture_word(other),
+    };
+    format!("{}{control} {gesture}", grip_prefix(binding.grip, false))
 }
 
 /// A control's short name on the HUD.
@@ -413,6 +498,15 @@ impl Scheme {
             map,
             ..Scheme::default()
         }
+    }
+
+    /// The scheme changed (the Controls page): its bindings anew, the
+    /// active slots kept; what was held plays nothing until let go.
+    pub(super) fn set_map(&mut self, map: Map) {
+        let slots = self.slots;
+        *self = Scheme::new(map);
+        self.slots = slots;
+        self.blocked = [true; Control::COUNT];
     }
 
     pub(super) fn step(&mut self, controls: &VrControls, context: &Context, dt: f32) -> Out {

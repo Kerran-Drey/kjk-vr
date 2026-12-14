@@ -71,6 +71,7 @@ mod gestures;
 mod hands;
 mod own_hand;
 mod powers;
+mod remap;
 mod scheme;
 mod settings;
 mod swings;
@@ -114,6 +115,15 @@ impl Plugin for VrViewPlugin {
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .add_systems(Update, log_menus)
+            .insert_resource(remap::SchemeFile::loaded())
+            .init_resource::<remap::Listening>()
+            .add_systems(
+                Update,
+                remap::remap
+                    .after(crate::ui_view::Stepped)
+                    .before(settings::Menu)
+                    .before(crate::settings::apply),
+            )
             .init_resource::<crate::pad::ShownAs>()
             .init_resource::<HudFlash>()
             .init_resource::<TriggerHeld>()
@@ -258,8 +268,18 @@ fn layered(pointing: bool) -> vr::VrBindings {
 }
 
 /// `layered`, kept up every frame.
-fn layer_buttons(claim: Res<vr::PointerClaim>, mut bindings: ResMut<vr::VrBindings>) {
-    let wanted = layered(claim.0);
+fn layer_buttons(
+    claim: Res<vr::PointerClaim>,
+    listening: Res<remap::Listening>,
+    mut bindings: ResMut<vr::VrBindings>,
+) {
+    // The Controls page listening for a control: the press binds, and
+    // presses nothing in the menu.
+    let wanted = if listening.on() {
+        vr::VrBindings([None; vr::Control::COUNT])
+    } else {
+        layered(claim.0)
+    };
     if *bindings != wanted {
         *bindings = wanted;
     }
@@ -329,6 +349,7 @@ fn into_actions(
 /// (`swings`). The HUD's bar shows the two active slots by their buttons.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play_scheme(
+    file: Res<remap::SchemeFile>,
     controls: Res<vr::VrControls>,
     claim: Res<vr::PointerClaim>,
     held: Option<Res<crate::play_view::OwnHeld>>,
@@ -349,7 +370,7 @@ fn play_scheme(
     (mut scheme, mut swing, mut loaded, mut across): (
         Local<scheme::Scheme>,
         Local<swings::Swing>,
-        Local<bool>,
+        Local<u32>,
         ResMut<vr::SticksTaken>,
     ),
     (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
@@ -375,9 +396,9 @@ fn play_scheme(
             )
         })
         .unwrap_or([None; sim::combat::bar::SLOTS]);
-    if !*loaded {
-        *loaded = true;
-        *scheme = scheme::Scheme::new(load_scheme());
+    if *loaded != file.changes {
+        *loaded = file.changes;
+        scheme.set_map(file.map.clone());
     }
     let context = scheme::Context {
         pointing: claim.0,
@@ -2613,6 +2634,7 @@ fn point_and_click(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     sticks: Res<vr::VrSticks>,
     (mut held, mut still, mut nav_from): (Local<bool>, Local<Option<Vec2>>, Local<Option<Vec2>>),
+    listening: Res<remap::Listening>,
 ) {
     let menu = open.is_some_and(|open| open.0);
     let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
@@ -2664,7 +2686,9 @@ fn point_and_click(
             }
         }
     }
-    let pulled = wanted && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
+    // The Controls page listening: the trigger binds, and clicks nothing.
+    let pulled =
+        wanted && !listening.on() && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
     if pulled && !*held {
         // A click is where the beam is, still or not.
         if let Some(at) = pointer.at
@@ -3157,8 +3181,13 @@ const LOCK_HEAD_S: f32 = 1.2;
 /// The control scheme (`scheme::Map`): the game's own with the player's
 /// `vr_controllers/scheme.ini` over it, the file written from the game's
 /// own where it is missing.
+/// Where the control scheme's file is.
+fn scheme_path() -> std::path::PathBuf {
+    std::path::Path::new(vr::profiles::FOLDER).join(vr::profiles::SCHEME_FILE)
+}
+
 fn load_scheme() -> scheme::Map {
-    let path = std::path::Path::new(vr::profiles::FOLDER).join(vr::profiles::SCHEME_FILE);
+    let path = scheme_path();
     if !path.exists() {
         let written = std::fs::create_dir_all(vr::profiles::FOLDER)
             .and_then(|()| std::fs::write(&path, scheme::DEFAULT_SCHEME));

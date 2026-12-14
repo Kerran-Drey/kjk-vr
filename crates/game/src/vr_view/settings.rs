@@ -1736,11 +1736,17 @@ impl Plugin for VrSettingsPlugin {
             .add_systems(PreUpdate, (watch, tune).chain())
             .add_systems(
                 Update,
-                menu.after(crate::ui_view::Stepped)
+                menu.in_set(Menu)
+                    .after(crate::ui_view::Stepped)
                     .before(crate::settings::apply),
             );
     }
 }
+
+/// The VR pages' menu system: what reads their intents first (the
+/// Controls page) goes before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Menu;
 
 /// The options' prefix for vr.ini's keys (`vr.<key>`), and the start of
 /// the VR pages' names (`ui::screens::options`, `options_vr*`).
