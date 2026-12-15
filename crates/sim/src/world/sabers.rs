@@ -2215,16 +2215,28 @@ impl Step<'_> {
                                 .map(|trail| trail.muzzle),
                         )
                         .unwrap_or(hand);
-                    let (forward, ..) = math::angle_vectors(man.ps.view);
+                    // Along the view, or a tracked hand's swing (a gesture
+                    // throw, `Command::throw`, the VR fork's): its way, which
+                    // the headset lifts (`saber_throw_lift`). A swing is not
+                    // steered after the crosshair, which in a headset is the
+                    // head's gaze, most often on the floor ahead: it flies
+                    // straight, and its aim never comes.
+                    let gesture = man.f.last_command.throw;
+                    let (forward, ..) =
+                        math::angle_vectors(gesture.map_or(man.ps.view, |throw| throw.aim.view()));
                     t.velocity = math::scale(forward, out.out_speed);
                     t.flight = Flight::Out;
                     t.since = self.now;
-                    t.aim_at = self.now
-                        + if t.level >= 3 {
-                            out.aim_l3_ms
-                        } else {
-                            out.aim_l2_ms
-                        };
+                    t.aim_at = if gesture.is_some() {
+                        u64::MAX
+                    } else {
+                        self.now
+                            + if t.level >= 3 {
+                                out.aim_l3_ms
+                            } else {
+                                out.aim_l2_ms
+                            }
+                    };
                 }
                 Flight::Out => {
                     let reach = out.range_per_level * f32::from(t.level.max(1));

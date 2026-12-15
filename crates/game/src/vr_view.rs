@@ -1015,14 +1015,16 @@ fn gestures(
         {
             // Thrown as the sim's gesture throw (`Command::throw`, no
             // grenade readied): any lightsaber, a staff with both blades.
-            let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
-            if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
-                let way = lifted(
-                    swing.fastest.normalize_or(Vec3::NEG_Z),
-                    settings.saber_throw_lift,
-                );
+            // It flies where the head looks (the swing goes sideways),
+            // lifted by `saber_throw_lift`: the gaze is most often a little
+            // down, on the floor ahead. The sim flies it straight along
+            // that way, unsteered (`world::sabers`).
+            let look = aim.as_deref().and_then(|aim| aim.0);
+            if let (Some(mut camera_aim), Some(look)) = (camera_aim, look) {
+                let gaze = crate::scene::game_to_bevy() * Vec3::from_array(look.forward);
+                let way = lifted(gaze.normalize_or(Vec3::NEG_Z), settings.saber_throw_lift);
                 camera_aim.3 = Some(sim::Throw {
-                    aim: hands::hand_aim(global.translation(), way, crosshair),
+                    aim: hands::hand_aim(global.translation(), way, look.from),
                     strength: u8::MAX,
                 });
                 *send_left = gestures::THROW_SEND_S;

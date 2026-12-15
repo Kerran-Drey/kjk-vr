@@ -1291,7 +1291,7 @@ const KEYS: [Key; 140] = [
     },
     Key {
         name: "saber_throw_lift",
-        about: "Aims a thrown lightsaber this many degrees higher than the way you swung, because a throwing swing tends to end low. Raise it if your throws hit the ground; lower it, or go below 0, if they fly too high.",
+        about: "A thrown lightsaber flies straight where you look, aimed this many degrees higher, because you usually look a little down when you throw. Raise it if your throws hit the ground; lower it, or go below 0, if they fly too high.",
         default: 10.0,
         range: (-30.0, 45.0),
         field: |s| &mut s.saber_throw_lift,
