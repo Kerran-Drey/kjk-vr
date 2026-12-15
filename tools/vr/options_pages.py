@@ -139,6 +139,7 @@ PAGES = [
    ms("blade_cut_speed","Cuts from",0.5,6.0,0.25),
    s("blade_stroke_gap","Stroke gap",0.0,1.0,0.05),
    ms("saber_throw_speed","Throw swing",0.0,6.0,0.25),
+   deg("saber_throw_lift","Throw lift",-30,45,5),
    share("hit_rumble","Hit rumble",0.0,1.0,0.1,1),
    tog("blade_marks","Blade sparks"),
    ("#","Blaster bolts"),

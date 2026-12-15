@@ -1017,7 +1017,10 @@ fn gestures(
             // grenade readied): any lightsaber, a staff with both blades.
             let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
             if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
-                let way = swing.fastest.normalize_or(Vec3::NEG_Z);
+                let way = lifted(
+                    swing.fastest.normalize_or(Vec3::NEG_Z),
+                    settings.saber_throw_lift,
+                );
                 camera_aim.3 = Some(sim::Throw {
                     aim: hands::hand_aim(global.translation(), way, crosshair),
                     strength: u8::MAX,
@@ -1039,6 +1042,18 @@ fn gestures(
             camera_aim.3 = None;
         }
     }
+}
+
+/// `way` turned `degrees` upward (Bevy's +Y), its heading kept, short of
+/// straight up or down. A way straight up or down is kept.
+fn lifted(way: Vec3, degrees: f32) -> Vec3 {
+    let flat = Vec3::new(way.x, 0.0, way.z);
+    let Some(ahead) = flat.try_normalize() else {
+        return way;
+    };
+    let pitch = (way.y.clamp(-1.0, 1.0).asin() + degrees.to_radians())
+        .clamp(-89f32.to_radians(), 89f32.to_radians());
+    ahead * pitch.cos() + Vec3::Y * pitch.sin()
 }
 
 /// The flat view on the panel, the world around black (`theatre`): what
@@ -3452,6 +3467,25 @@ fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>)
 #[cfg(test)]
 mod piece_tests {
     use super::*;
+
+    #[test]
+    fn a_thrown_saber_is_lifted_and_keeps_its_heading() {
+        let level = lifted(Vec3::NEG_Z, 10.0);
+        assert!(
+            (level.y - 10f32.to_radians().sin()).abs() < 1e-5,
+            "{level:?}"
+        );
+        assert!(level.x.abs() < 1e-6 && level.z < 0.0, "{level:?}");
+        let down = Vec3::new(1.0, -1.0, 0.0).normalize();
+        let raised = lifted(down, 10.0);
+        assert!(
+            (raised.y.asin().to_degrees() + 35.0).abs() < 1e-3,
+            "{raised:?}"
+        );
+        assert!(raised.z.abs() < 1e-6 && raised.x > 0.0, "{raised:?}");
+        assert_eq!(lifted(Vec3::Y, 10.0), Vec3::Y);
+        assert!((lifted(Vec3::NEG_Z, 0.0) - Vec3::NEG_Z).length() < 1e-6);
+    }
 
     #[test]
     fn the_screens_3d_views_keep_off_the_headsets_layers() {

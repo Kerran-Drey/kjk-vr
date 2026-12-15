@@ -155,6 +155,7 @@ pub struct VrSettings {
     pub foe_rest_scale: f32,
     pub foe_rest_min: f32,
     pub saber_throw_speed: f32,
+    pub saber_throw_lift: f32,
     pub grenade_full_speed: f32,
     pub grenade_most: f32,
     pub hit_rumble: f32,
@@ -299,6 +300,7 @@ impl Default for VrSettings {
             foe_rest_scale: 0.0,
             foe_rest_min: 0.0,
             saber_throw_speed: 0.0,
+            saber_throw_lift: 0.0,
             grenade_full_speed: 0.0,
             grenade_most: 0.0,
             hit_rumble: 0.0,
@@ -327,7 +329,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 139] = [
+const KEYS: [Key; 140] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -1288,6 +1290,13 @@ const KEYS: [Key; 139] = [
         field: |s| &mut s.saber_throw_speed,
     },
     Key {
+        name: "saber_throw_lift",
+        about: "A thrown lightsaber flies this many degrees higher than the swing went (a swing tends to end low; negative throws lower).",
+        default: 10.0,
+        range: (-30.0, 45.0),
+        field: |s| &mut s.saber_throw_lift,
+    },
+    Key {
         name: "grenade_full_speed",
         about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as hard as your hand moved as you let go, in step with it, up to grenade_most when it moved this fast (m/s) (0 = the old way: how long the trigger is held).",
         default: 9.0,
@@ -1490,6 +1499,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "swing_speed",
             "saber_angle",
             "saber_throw_speed",
+            "saber_throw_lift",
             "blade_cut_speed",
             "blade_stroke_gap",
             "hit_rumble",
