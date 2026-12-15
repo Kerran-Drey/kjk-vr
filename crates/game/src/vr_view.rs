@@ -1562,19 +1562,31 @@ fn mirror_eye_effects(
         info!("vr: effects: {report}");
         *logged = Some(report);
     }
+    // An upscaler reads the depth and the motion (`upscale_eyes`).
+    let upscaling = eye_upscaling_now.0.is_some();
     for (eye, msaa, (ao, coverage, prepasses, passes)) in &eyes {
         let single = msaa.is_some_and(|msaa| *msaa == Msaa::Off);
         let on = single && settings.eye_effects >= 0.5;
-        let (w_ao, w_coverage, w_prepasses, w_passes) = match wanted.filter(|_| on) {
-            Some((ao, coverage, prepasses, passes)) => {
-                (ao.cloned(), coverage.copied(), prepasses, passes)
-            }
-            None => (
-                None,
-                None,
-                (false, false, false),
-                (false, false, false, false),
-            ),
+        let (w_ao, w_passes) = match wanted.filter(|_| on) {
+            Some((ao, _, _, passes)) => (ao.cloned(), passes),
+            None => (None, (false, false, false, false)),
+        };
+        // The prepasses and their coverage: the window's while the effects
+        // are on, and under an upscaler whether they are on or not, so that
+        // `eye_effects` takes away only the passes. Under an upscaler the
+        // eyes had kept the depth and motion prepasses without the window's
+        // coverage and normals when the effects went off, and then their
+        // main pass drew without the solid surfaces' depth: the mist and
+        // the other see-through surfaces showed through everything, and the
+        // picture went grey (FSR with Effects off under Enhanced lighting).
+        let (w_coverage, w_prepasses) = match wanted.filter(|_| on || upscaling) {
+            Some((_, coverage, prepasses, _)) => (coverage.copied(), prepasses),
+            None => (None, (false, false, false)),
+        };
+        let w_coverage = if upscaling {
+            Some(crate::prepasses::DepthCoverage::Full)
+        } else {
+            w_coverage
         };
         let mut eye = commands.entity(eye);
         match (w_ao, ao) {
@@ -1610,8 +1622,6 @@ fn mirror_eye_effects(
             };
         }
         use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
-        // An upscaler reads the depth and the motion (`upscale_eyes`).
-        let upscaling = eye_upscaling_now.0.is_some();
         mirror!(
             w_prepasses.0 || upscaling,
             prepasses.0,
@@ -3192,7 +3202,18 @@ fn log_timings(
         mirroring.is_some_and(|m| m.0),
         most.join(", ")
     );
+    // A pass's newest measurement is kept: a pass that has stopped (FSR
+    // after the upscaler is turned off) keeps its last one in the store,
+    // and was counted again in every later report, in the GPU time too.
+    let newest: Vec<(String, Option<std::time::Instant>)> = timings
+        .passes
+        .iter()
+        .map(|(pass, (newest, _, _))| (pass.clone(), *newest))
+        .collect();
     *timings = Timings::default();
+    for (pass, newest) in newest {
+        timings.passes.insert(pass, (newest, 0.0, 0));
+    }
 }
 
 /// The window camera's few pixels while the window mirrors the headset
