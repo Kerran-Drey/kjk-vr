@@ -18,6 +18,7 @@ use bevy::core_pipeline::prepass::PreviousViewData;
 use bevy::math::Mat4;
 use bevy::prelude::*;
 use bevy::render::camera::TemporalJitter;
+use bevy::render::sync_world::MainEntity;
 use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy_mod_xr::camera::XrCamera;
@@ -192,23 +193,25 @@ fn drawn_views(
     tests: Res<EyeTests>,
     mut eyes: Query<(
         Entity,
+        &MainEntity,
         &XrCamera,
         &ExtractedView,
         Option<&mut PreviousViewData>,
     )>,
-    mut drawn: Local<HashMap<u32, PreviousViewData>>,
-    mut seen: Local<Seen>,
+    mut drawn: Local<HashMap<MainEntity, PreviousViewData>>,
+    mut seen: Local<HashMap<MainEntity, Seen>>,
     mut commands: Commands,
 ) {
-    for (entity, eye, view, previous) in &mut eyes {
+    // Kept by camera, not by eye: each eye has two cameras (its world and
+    // its panel over it, `vr_view`'s `PanelEye`) at the same pose, and one
+    // must never take the other's view of this frame as its last.
+    for (entity, main, eye, view, previous) in &mut eyes {
         let now = previous_of(&view.world_from_view, view.clip_from_view);
         let had = previous.is_some();
-        // The step from the previous view to this one, as Bevy will draw
-        // the motion vectors with it (eye 0 measured).
         let from = if tests.no_motion_fix {
             previous.as_deref().cloned()
         } else {
-            let last = drawn.get(&eye.0).cloned();
+            let last = drawn.get(main).cloned();
             match (previous, last.clone()) {
                 (Some(mut previous), Some(last)) => *previous = last,
                 // No previous view at all: Bevy would take this frame's as
@@ -221,9 +224,11 @@ fn drawn_views(
             last
         };
         if eye.0 == 0 {
-            seen.step(had, from.as_ref(), &now);
+            seen.entry(*main)
+                .or_default()
+                .step(main, had, from.as_ref(), &now);
         }
-        drawn.insert(eye.0, now);
+        drawn.insert(*main, now);
     }
 }
 
@@ -239,7 +244,13 @@ struct Seen {
 }
 
 impl Seen {
-    fn step(&mut self, had: bool, from: Option<&PreviousViewData>, now: &PreviousViewData) {
+    fn step(
+        &mut self,
+        camera: &MainEntity,
+        had: bool,
+        from: Option<&PreviousViewData>,
+        now: &PreviousViewData,
+    ) {
         self.frames += 1;
         self.had += u32::from(had);
         if let Some(from) = from {
@@ -251,7 +262,8 @@ impl Seen {
         }
         if self.frames >= GAP_FRAMES {
             info!(
-                "vr: eye motion over {} frames: Bevy's previous view there {} times; the previous view drawn with is {:.2} mm and {:.3} deg from the frame's on average",
+                "vr: eye 0's camera {:?}, motion over {} frames: Bevy's previous view there {} times; the previous view drawn with is {:.2} mm and {:.3} deg from the frame's on average",
+                camera.id(),
                 self.frames,
                 self.had,
                 self.mm / self.frames as f32,
