@@ -1747,8 +1747,8 @@ fn headset_upscaling_note(
     };
     let note = (!eyes.is_empty()).then(|| {
         match settings.eye_upscale.round() as i32 {
-            1..=3 => "VR headset in use: the headset has its own upscaling setting (VR > Headset image > Upscaler), so this one does not change the headset's image.",
-            _ => "VR headset in use: the headset also uses this upscaler and size, because VR > Headset image > Upscaler is set to Same as window. In the headset, DLSS is replaced by kjk's own upscaler, and Ultra Performance by Performance.",
+            1..=3 => "VR headset in use: the headset has a different upscaling setting (VR > Headset image > Upscaler). This setting does not change the image in the headset.",
+            _ => "VR headset in use: the headset also uses this upscaler and size, because VR > Headset image > Upscaler is set to Same as window. In the headset, kjk's own upscaler replaces DLSS, and Performance replaces Ultra Performance.",
         }
     });
     if ui.vm.setting_help.get(HEADSET_NOTE).map(String::as_str) != note {

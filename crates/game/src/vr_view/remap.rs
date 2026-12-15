@@ -291,7 +291,7 @@ pub(super) fn remap(
             ui.vm.setting_help.insert(
                 key,
                 format!(
-                    "{}. Choose the row, then press the intended button to assign the control (you can also assign button combinations, such as holding a grip while pressing a button). Left and right change how the assigned button fires: hold (while held), press (at once), tap, long (held half a second), double (two quick taps). Default puts the game's own controls back. You can also edit your controls in vr_controllers/scheme.ini.",
+                    "{}. Select the row. Then push the button that you want for this action. You can also set a combination, for example: hold a grip and push a button. Push left or right to change how the button operates: hold (while you hold it), press (immediately), tap, long (hold for half a second), double (two quick taps). Default sets the game's controls again. You can also change your controls in vr_controllers/scheme.ini.",
                     scheme::title_of(does)
                 ),
             );

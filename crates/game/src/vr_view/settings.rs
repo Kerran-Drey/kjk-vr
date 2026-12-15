@@ -948,14 +948,14 @@ const KEYS: [Key; 140] = [
     },
     Key {
         name: "eye_upscale",
-        about: "Your options for upscaling in the headset, which can improve your performance: each eye is drawn smaller (Eye size) and brought back up to full size. Same as window: follows how your desktop window is drawn, based on Options > Graphics > Anti-aliasing (if the window does not upscale, neither does the headset). Off: no upscaling. kjk's own: kjk's own upscaling, works on any graphics card. AMD FSR: AMD's FSR upscaling, usually sharper than kjk's own; it works on most graphics cards, NVIDIA's included, and kjk's own takes over where it cannot run. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
+        about: "Select how the headset makes its image. Upscaling can make the game run faster. Same as window: the headset uses the setting in Options > Graphics > Anti-aliasing. If that setting does not upscale, the headset does not upscale. Off: the headset does not upscale. kjk's own: the kjk upscaler. It operates on all graphics cards. AMD FSR: the AMD FSR upscaler. Its image is usually sharper than the image of kjk's own. It operates on most graphics cards, also on NVIDIA cards. If your graphics card cannot use AMD FSR, the headset uses kjk's own. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
         default: 0.0,
         range: (0.0, 3.0),
         field: |s| &mut s.eye_upscale,
     },
     Key {
         name: "eye_scale",
-        about: "How large each eye is drawn before the upscaler brings it up to the headset's full resolution. Full: no speed gain, the upscaler only smooths edges. Quality: two thirds of the width and height. Balanced: 58%. Performance: half, the fastest and softest. Only used when Upscaler is kjk's own or AMD FSR. (vr.ini: 0 Full, 1 Quality, 2 Balanced, 3 Performance.)",
+        about: "Select the size of the image for each eye. The upscaler then makes the image full size. A smaller size makes the game run faster, but the image is less sharp. Full: full size. The upscaler only makes the edges smooth. Quality: two thirds of the width and height. Balanced: 58% of the width and height. Performance: half of the width and height. This setting operates only when Upscaler is kjk's own or AMD FSR. (vr.ini: 0 Full, 1 Quality, 2 Balanced, 3 Performance.)",
         default: 1.0,
         range: (0.0, 3.0),
         field: |s| &mut s.eye_scale,
@@ -1291,7 +1291,7 @@ const KEYS: [Key; 140] = [
     },
     Key {
         name: "saber_throw_lift",
-        about: "A thrown lightsaber flies straight where you look, aimed this many degrees higher, because you usually look a little down when you throw. Raise it if your throws hit the ground; lower it, or go below 0, if they fly too high.",
+        about: "A thrown lightsaber flies straight in the direction that you look. This setting moves that direction up by this number of degrees, because you usually look down a little when you throw. If your lightsaber hits the ground, increase the value. If it flies too high, decrease the value. A value below 0 moves the direction down.",
         default: 10.0,
         range: (-30.0, 45.0),
         field: |s| &mut s.saber_throw_lift,
