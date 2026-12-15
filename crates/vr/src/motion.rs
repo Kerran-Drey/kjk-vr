@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use bevy::core_pipeline::prepass::PreviousViewData;
 use bevy::math::Mat4;
 use bevy::prelude::*;
+use bevy::render::camera::TemporalJitter;
 use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy_mod_xr::camera::XrCamera;
@@ -29,12 +30,143 @@ impl Plugin for MotionPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        render_app.add_systems(
-            Render,
-            drawn_views
-                .after(XrRenderSystems::PreRender)
-                .before(RenderSystems::PrepareResources),
-        );
+        let tests = EyeTests::from_env();
+        if tests != EyeTests::default() {
+            warn!("vr: eye tests on ({TESTS_VAR}): {tests:?}");
+        }
+        render_app
+            .insert_resource(tests)
+            .init_resource::<PoseGap>()
+            .add_systems(
+                Render,
+                (
+                    early_poses
+                        .after(RenderSystems::ExtractCommands)
+                        .before(XrRenderSystems::PreRender),
+                    (keep_early_poses, drawn_views)
+                        .chain()
+                        .after(XrRenderSystems::PreRender)
+                        .before(RenderSystems::PrepareResources),
+                    no_jitter
+                        .after(RenderSystems::PrepareViews)
+                        .before(RenderSystems::PrepareResources),
+                ),
+            );
+    }
+}
+
+/// The environment variable naming the eye tests to run, comma-separated:
+/// `earlypose` (the eyes drawn from the main world's pose, not the late
+/// one), `nojitter` (the eyes not jittered), `nomotionfix` (Bevy's own
+/// previous view, not `drawn_views`'). For finding what makes the eyes
+/// shimmer under an upscaler; none in play.
+const TESTS_VAR: &str = "KJK_VR_EYE_TEST";
+
+/// The eye tests asked for (`TESTS_VAR`).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct EyeTests {
+    early_pose: bool,
+    no_jitter: bool,
+    no_motion_fix: bool,
+}
+
+impl EyeTests {
+    fn from_env() -> EyeTests {
+        EyeTests::parse(&std::env::var(TESTS_VAR).unwrap_or_else(|_| String::new()))
+    }
+
+    fn parse(text: &str) -> EyeTests {
+        let has = |name: &str| {
+            text.split(',')
+                .any(|word| word.trim().eq_ignore_ascii_case(name))
+        };
+        EyeTests {
+            early_pose: has("earlypose"),
+            no_jitter: has("nojitter"),
+            no_motion_fix: has("nomotionfix"),
+        }
+    }
+}
+
+/// Each eye's pose from the main world, before bevy_oxr's late one, and
+/// how far apart the two were (logged now and then).
+#[derive(Resource, Default)]
+struct PoseGap {
+    early: HashMap<u32, GlobalTransform>,
+    frames: u32,
+    largest_mm: f32,
+    largest_deg: f32,
+    sum_mm: f32,
+    moved_mm: f32,
+    last: Option<Vec3>,
+}
+
+/// How many frames between two `PoseGap` lines in the log.
+const GAP_FRAMES: u32 = 360;
+
+fn early_poses(eyes: Query<(&XrCamera, &ExtractedView)>, mut gap: ResMut<PoseGap>) {
+    for (eye, view) in &eyes {
+        gap.early.insert(eye.0, view.world_from_view);
+    }
+}
+
+/// Measures the late pose against the early one (eye 0), and under
+/// `earlypose` draws the eyes from the early one.
+fn keep_early_poses(
+    tests: Res<EyeTests>,
+    mut eyes: Query<(&XrCamera, &mut ExtractedView)>,
+    mut gap: ResMut<PoseGap>,
+) {
+    let mut measured = false;
+    for (eye, mut view) in &mut eyes {
+        let Some(early) = gap.early.get(&eye.0).copied() else {
+            continue;
+        };
+        if eye.0 == 0 && !measured {
+            measured = true;
+            let late = view.world_from_view;
+            let mm = early.translation().distance(late.translation()) * 1000.0;
+            let deg = early.rotation().angle_between(late.rotation()).to_degrees();
+            let at = late.translation();
+            let moved = gap.last.map_or(0.0, |last| last.distance(at) * 1000.0);
+            gap.last = Some(at);
+            gap.frames += 1;
+            gap.largest_mm = gap.largest_mm.max(mm);
+            gap.largest_deg = gap.largest_deg.max(deg);
+            gap.sum_mm += mm;
+            gap.moved_mm += moved;
+            if gap.frames >= GAP_FRAMES {
+                info!(
+                    "vr: eye pose, late against early over {} frames: mean {:.2} mm, largest {:.2} mm and {:.3} deg; the eye moved {:.2} mm a frame on average (world units x 1000)",
+                    gap.frames,
+                    gap.sum_mm / gap.frames as f32,
+                    gap.largest_mm,
+                    gap.largest_deg,
+                    gap.moved_mm / gap.frames as f32,
+                );
+                let early = std::mem::take(&mut gap.early);
+                *gap = PoseGap {
+                    early,
+                    last: gap.last,
+                    ..default()
+                };
+            }
+        }
+        if tests.early_pose {
+            view.world_from_view = early;
+        }
+    }
+}
+
+/// Under `nojitter` the eyes draw unjittered, and their upscaler is told so.
+fn no_jitter(tests: Res<EyeTests>, mut eyes: Query<&mut TemporalJitter, With<XrCamera>>) {
+    if !tests.no_jitter {
+        return;
+    }
+    for mut jitter in &mut eyes {
+        if jitter.offset != Vec2::ZERO {
+            jitter.offset = Vec2::ZERO;
+        }
     }
 }
 
@@ -57,9 +189,13 @@ fn previous_of(world_from_view: &GlobalTransform, clip_from_view: Mat4) -> Previ
 /// Each eye's previous view becomes the view it was last drawn from, and
 /// this frame's is kept for the next.
 fn drawn_views(
+    tests: Res<EyeTests>,
     mut eyes: Query<(&XrCamera, &ExtractedView, Option<&mut PreviousViewData>)>,
     mut drawn: Local<HashMap<u32, PreviousViewData>>,
 ) {
+    if tests.no_motion_fix {
+        return;
+    }
     for (eye, view, previous) in &mut eyes {
         if let (Some(mut previous), Some(last)) = (previous, drawn.get(&eye.0)) {
             *previous = last.clone();
@@ -74,6 +210,14 @@ fn drawn_views(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_eye_tests_read_from_a_comma_list() {
+        assert_eq!(EyeTests::parse(""), EyeTests::default());
+        let tests = EyeTests::parse("nojitter, EarlyPose");
+        assert!(tests.no_jitter && tests.early_pose && !tests.no_motion_fix);
+        assert!(EyeTests::parse("nomotionfix").no_motion_fix);
+    }
 
     #[test]
     fn a_views_previous_is_where_it_was_drawn_from() {
