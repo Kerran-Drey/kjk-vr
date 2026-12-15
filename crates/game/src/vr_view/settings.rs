@@ -383,7 +383,7 @@ const KEYS: [Key; 141] = [
     },
     Key {
         name: "talk_first_person",
-        about: "1: You keep your own view during a conversation. The people in the conversation look at you. The game's cameras show the scenes that you are not in, and the scenes that have no replies. 0: The game's cameras show all conversations. This setting has an effect only in first person.",
+        about: "1: You keep your own view during a conversation. The people in the conversation look at you. This also occurs when a person speaks to you and you cannot reply. The people turn back when the conversation ends. The game's cameras show the scenes that you are not in. 0: The game's cameras show all conversations. This setting has an effect only in first person.",
         default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.talk_first_person,

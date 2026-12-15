@@ -40,6 +40,9 @@ pub struct VrTuning {
     /// its idles standing still (`combat::idle`): off, it keeps its stance
     /// (the view rides its head in first person).
     pub own_idle: bool,
+    /// Those a conversation turned to face someone turn back as it ends
+    /// (`turned_to_talk`).
+    pub talk_turns_back: bool,
     /// 1:1 blaster blocking (`world::sabers::bolt_block`): a lightsaber
     /// in a tracked hand turns the bolts it is held in the way of, and
     /// lets the others through; off, the character turns them as the game
@@ -82,6 +85,7 @@ impl Default for VrTuning {
             rest_scale: calm::REST_SCALE,
             rest_ms: calm::REST_MS,
             own_idle: true,
+            talk_turns_back: false,
             bolt_blocking: true,
             bolt_any: true,
             bolt_width: BOLT_WIDTH,
@@ -207,6 +211,56 @@ pub fn note_turned(bolt: TurnedBolt) {
     }
 }
 
+/// A body a conversation turned (`VrTuning::talk_turns_back`): the
+/// conversation, the body, and where it stood (metres) and faced (degrees)
+/// before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Turned {
+    talk: u32,
+    who: u32,
+    at: [f32; 3],
+    yaw: f32,
+}
+
+static TALKED: RwLock<Vec<Turned>> = RwLock::new(Vec::new());
+
+/// How far (metres) a body may have gone from where it stood and still turn
+/// back.
+const STAYED_M: f32 = 0.5;
+
+/// Notes, as conversation `talk` first turns body `who`, where it stands
+/// and faces; nothing while `talk_turns_back` is off.
+pub fn turned_to_talk(talk: u32, who: u32, at: [f32; 3], yaw: f32) {
+    if get().talk_turns_back
+        && let Ok(mut talked) = TALKED.write()
+        && !talked.iter().any(|t| (t.talk, t.who) == (talk, who))
+        && talked.len() < 64
+    {
+        talked.push(Turned { talk, who, at, yaw });
+    }
+}
+
+/// The bodies conversation `talk` turned, as it ends, and the yaw each
+/// turns back to: those still where they stood (`stands`, none for one
+/// gone or dead).
+pub fn turn_back(talk: u32, stands: impl Fn(u32) -> Option<[f32; 3]>) -> Vec<(u32, f32)> {
+    let Ok(mut talked) = TALKED.write() else {
+        return Vec::new();
+    };
+    let (over, going): (Vec<Turned>, Vec<Turned>) =
+        talked.drain(..).partition(|turned| turned.talk == talk);
+    *talked = going;
+    over.into_iter()
+        .filter(|turned| {
+            stands(turned.who).is_some_and(|now| {
+                let off = (0..3).map(|i| (now[i] - turned.at[i]).powi(2)).sum::<f32>();
+                off.sqrt() <= STAYED_M
+            })
+        })
+        .map(|turned| (turned.who, turned.yaw))
+        .collect()
+}
+
 /// The bolts turned since last asked (`note_turned`).
 pub fn take_turned() -> Vec<TurnedBolt> {
     TURNED
@@ -253,7 +307,8 @@ impl VrTuning {
             u8::from(self.calm)
                 | (u8::from(self.own_idle) << 1)
                 | (u8::from(self.bolt_blocking) << 2)
-                | (u8::from(self.bolt_any) << 3),
+                | (u8::from(self.bolt_any) << 3)
+                | (u8::from(self.talk_turns_back) << 4),
         );
         out
     }
@@ -305,6 +360,7 @@ impl VrTuning {
             ],
             calm: false,
             own_idle: false,
+            talk_turns_back: false,
             bolt_blocking: false,
             bolt_any: false,
             bolt_debug: false,
@@ -316,6 +372,7 @@ impl VrTuning {
         Some(VrTuning {
             calm: flags & 1 != 0,
             own_idle: flags & 2 != 0,
+            talk_turns_back: flags & 16 != 0,
             bolt_blocking: flags & 4 != 0,
             bolt_any: flags & 8 != 0,
             ..tuning
@@ -326,6 +383,36 @@ impl VrTuning {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Those a conversation turned turn back to how they first stood as it
+    /// ends, but for one who walked off or is gone; another conversation's
+    /// wait for their own.
+    #[test]
+    fn the_turned_turn_back() {
+        let on = VrTuning {
+            talk_turns_back: true,
+            ..VrTuning::default()
+        };
+        assert_eq!(VrTuning::from_bytes(&on.to_bytes()), Some(on));
+        let (talk, other) = (900_001, 900_002);
+        turned_to_talk(talk, 1, [0.0; 3], 10.0);
+        assert!(turn_back(talk, |_| Some([0.0; 3])).is_empty(), "off");
+        set(Some(on));
+        turned_to_talk(talk, 1, [0.0; 3], 10.0);
+        turned_to_talk(talk, 1, [0.0; 3], 99.0);
+        turned_to_talk(talk, 2, [0.0; 3], 20.0);
+        turned_to_talk(talk, 3, [0.0; 3], 30.0);
+        turned_to_talk(other, 4, [0.0; 3], 40.0);
+        set(None);
+        let stands = |who| match who {
+            2 => Some([2.0, 0.0, 0.0]),
+            3 => None,
+            _ => Some([0.1, 0.0, 0.0]),
+        };
+        assert_eq!(turn_back(talk, stands), [(1, 10.0)]);
+        assert!(turn_back(talk, stands).is_empty());
+        assert_eq!(turn_back(other, stands), [(4, 40.0)]);
+    }
 
     #[test]
     fn a_tuning_comes_back_from_its_bytes() {

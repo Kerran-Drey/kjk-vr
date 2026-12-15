@@ -3100,7 +3100,7 @@ impl<'t> Spawner<'t> {
         // in first-person (`first_person`), so splitting their skinned meshes
         // (e.g. Twi'lek `*hair*` lekku) is unnecessary and would duplicate the
         // mesh across two entities.
-        let split_head = (!is_room && placed.hook.is_none() && skinned.is_some())
+        let split_head = (!is_room && placed.hook.is_none())
             .then(|| crate::first_person::split_mixed_head_mesh(&placed.ir, part))
             .flatten();
         let mut base_mesh = odyssey_mesh(part, usage, lightmap.is_some(), None);

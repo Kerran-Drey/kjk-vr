@@ -221,13 +221,119 @@ pub(crate) fn hung(
 struct Head {
     hook: Option<usize>,
     own: Option<OwnHead>,
+    /// A helmet cut from a body with neither (`helmet_cut`): the nodes that
+    /// draw it whole, and those whose meshes are split.
+    helmet: Option<(Vec<usize>, Vec<usize>)>,
+}
+
+/// Where a helmet begins over the shoulders' joints (metres), and how far
+/// over them its wearer's own head reaches.
+const COLLAR_M: f32 = 0.08;
+const HEAD_M: f32 = 0.35;
+/// The shoulders' share of a suit's whole height, for one whose arms have
+/// other names.
+const SHOULDERS: f32 = 0.76;
+
+/// The shoulders' height at rest (metres over its root) of a body that has
+/// no head by name but a person's arms and legs, or is a suit by name: K1's
+/// `watersuit` and `spacesuit01`, whose helmets are modelled on the torso.
+/// None for any other body.
+fn headless_shoulders(body: &ModelIr) -> Option<f32> {
+    let has = |name: &str| body.node_index(name).is_some();
+    if has(hooks::HEAD_HOOK) || has(hooks::HEAD) || has("head") {
+        return None;
+    }
+    let person = asset_ja::rig::is_humanoid(body);
+    if !person && !body.name.to_ascii_lowercase().contains("suit") {
+        return None;
+    }
+    let shoulder = ["rbicep_g", "lbicep_g", "rbicep", "lbicep"]
+        .iter()
+        .filter_map(|name| Some(body.node(name)?.world))
+        .map(|world| to_mat4(&world).w_axis.z)
+        .reduce(f32::max);
+    shoulder.or_else(|| {
+        let top = (body.meshes.iter())
+            .flat_map(|mesh| rest_points(body, mesh))
+            .map(|at| at.z)
+            .reduce(f32::max)?;
+        Some(top * SHOULDERS)
+    })
+}
+
+/// How tall the wearer of a body without a head of its own stands (metres):
+/// the helmet's top says nothing of where its eyes are. None for a body
+/// with a head.
+pub(crate) fn wearer_height(body: &ModelIr) -> Option<f32> {
+    headless_shoulders(body).map(|shoulders| shoulders + HEAD_M)
+}
+
+/// Where `mesh`'s vertices stand at rest (metres over the body's root).
+fn rest_points(body: &ModelIr, mesh: &MeshIr) -> Vec<Vec3> {
+    let Some(node) = body.nodes.get(mesh.node) else {
+        return Vec::new();
+    };
+    let world = to_mat4(&node.world);
+    (mesh.positions.iter())
+        .map(|p| world.transform_point3(Vec3::from_array(*p)))
+        .collect()
+}
+
+/// `mesh`'s triangles below the collar and those of the helmet over it, of
+/// a body whose shoulders stand at `shoulders` (metres): a triangle is the
+/// helmet's when its middle is over the collar.
+fn helmet_triangles(body: &ModelIr, mesh: &MeshIr, shoulders: f32) -> (Vec<u32>, Vec<u32>) {
+    let points = rest_points(body, mesh);
+    let (mut below, mut over) = (Vec::new(), Vec::new());
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let middle = (tri.iter())
+            .filter_map(|&at| points.get(at as usize))
+            .map(|at| at.z)
+            .sum::<f32>()
+            / 3.0;
+        let side = if middle > shoulders + COLLAR_M {
+            &mut over
+        } else {
+            &mut below
+        };
+        side.extend_from_slice(tri);
+    }
+    (below, over)
+}
+
+/// The helmet of a body without a head by name (`headless_shoulders`): the
+/// nodes whose every mesh, and those under them, is over the collar, and
+/// the nodes whose mesh the collar cuts.
+fn helmet_cut(body: &ModelIr) -> Option<(Vec<usize>, Vec<usize>)> {
+    let shoulders = headless_shoulders(body)?;
+    let whole = |mesh: &MeshIr| {
+        let (below, over) = helmet_triangles(body, mesh, shoulders);
+        below.is_empty() && !over.is_empty()
+    };
+    let (mut parts, mut split) = (Vec::new(), Vec::new());
+    for mesh in &body.meshes {
+        let all_over = (body.meshes.iter())
+            .filter(|other| node_under(body, other.node, mesh.node))
+            .all(whole);
+        if all_over {
+            parts.push(mesh.node);
+        } else if split_mixed_head_mesh(body, mesh).is_some() {
+            split.push(mesh.node);
+        }
+    }
+    for nodes in [&mut parts, &mut split] {
+        nodes.sort_unstable();
+        nodes.dedup();
+    }
+    Some((parts, split))
 }
 
 impl Head {
     fn of(body: &ModelIr) -> Option<Head> {
         let hook = body.node_index(hooks::HEAD_HOOK);
         let own = own_head(body);
-        (hook.is_some() || own.is_some()).then_some(Head { hook, own })
+        let helmet = helmet_cut(body);
+        (hook.is_some() || own.is_some() || helmet.is_some()).then_some(Head { hook, own, helmet })
     }
 }
 
@@ -254,7 +360,12 @@ fn head_report(body: &ModelIr, head: Option<&Head>) -> String {
     let name = |node: usize| body.nodes.get(node).map_or("?", |node| node.name.as_str());
     let own = head.and_then(|head| head.own.as_ref());
     let hidden = |node: usize| {
-        own.is_some_and(|own| own.parts.iter().any(|&part| node_under(body, node, part)))
+        (own.map_or(&[][..], |own| &own.parts).iter())
+            .chain(
+                head.and_then(|head| head.helmet.as_ref())
+                    .map_or(&[][..], |(whole, _)| whole),
+            )
+            .any(|&part| node_under(body, node, part))
     };
     let mut shown: Vec<(&str, f32)> = body
         .meshes
@@ -279,6 +390,17 @@ fn head_report(body: &ModelIr, head: Option<&Head>) -> String {
             body.name
         );
     };
+    if let Some((whole, split)) = &head.helmet {
+        let nodes: Vec<&str> = body.nodes.iter().map(|node| node.name.as_str()).collect();
+        return format!(
+            "first person: {} has no head by its nodes' names: a helmet over its shoulders ({:.2} m; a person's limbs: {}) kept from the eye, whole: {:?}, cut at the collar: {:?}; its other meshes (a cut one's helmet still counted): {shown:?}; its nodes: {nodes:?}",
+            body.name,
+            headless_shoulders(body).unwrap_or(0.0),
+            asset_ja::rig::is_humanoid(body),
+            names(whole),
+            names(split),
+        );
+    }
     format!(
         "first person: {}: head hook {:?}, head bone {:?}, its own eyes found: {}; kept from the eye: {:?}, split: {:?}; its other meshes (a split one's head still counted): {shown:?}",
         body.name,
@@ -305,8 +427,14 @@ fn node_under(body: &ModelIr, mut node: usize, above: usize) -> bool {
 /// If `part` is a skinned mesh on `body` that mixes head-weighted triangles
 /// (weighted to `head_g`/`head` or its descendants) with body triangles (e.g.
 /// K1 `n_tusken` `Torso`, `n_darthrevan` `torso`, TSL `p_mandalorebb` `tubes`),
-/// partitions its index buffer into `(body_indices, head_indices)`.
+/// partitions its index buffer into `(body_indices, head_indices)`. One of a
+/// body without a head by name is parted at the collar (`helmet_triangles`),
+/// skinned or not.
 pub(crate) fn split_mixed_head_mesh(body: &ModelIr, part: &MeshIr) -> Option<(Vec<u32>, Vec<u32>)> {
+    if let Some(shoulders) = headless_shoulders(body) {
+        let (below, over) = helmet_triangles(body, part, shoulders);
+        return (!below.is_empty() && !over.is_empty()).then_some((below, over));
+    }
     let bone = [hooks::HEAD, "head"]
         .iter()
         .find_map(|name| body.node_index(name))?;
@@ -589,10 +717,14 @@ impl FirstPerson {
             own.into_iter()
                 .flat_map(|own| own.parts.iter().filter_map(|&n| node(n))),
         );
-        let splits: Vec<Entity> = own
+        let mut splits: Vec<Entity> = own
             .into_iter()
             .flat_map(|own| own.split_nodes.iter().filter_map(|&n| node(n)))
             .collect();
+        if let Some((whole, split)) = &head.helmet {
+            parts.extend(whole.iter().filter_map(|&n| node(n)));
+            splits.extend(split.iter().filter_map(|&n| node(n)));
+        }
         self.hide(parts, splits, commands);
         let (pitch, yaw) = (angles[0].to_radians(), angles[1].to_radians());
         let ahead = Vec3::new(yaw.cos(), yaw.sin(), 0.0);
@@ -682,4 +814,111 @@ fn step_lag(step: &mut (f32, f32), stepped: f32, dt: f32) -> f32 {
     };
     let (change, since) = *step;
     change * (1.0 - since / STEP_S).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asset_odyssey::model::{IDENTITY, NodeIr};
+
+    /// A body of `nodes` (name, parent, height over the root) and one
+    /// triangle a listed height, by its node.
+    fn body(
+        name: &str,
+        nodes: &[(&str, Option<usize>, f32)],
+        meshes: &[(usize, &[f32])],
+    ) -> ModelIr {
+        ModelIr {
+            name: name.into(),
+            supermodel: None,
+            nodes: (nodes.iter())
+                .map(|&(name, parent, up)| {
+                    let mut world = IDENTITY;
+                    world[2][3] = up;
+                    NodeIr {
+                        name: name.into(),
+                        parent,
+                        translation: [0.0; 3],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        world,
+                        animated: true,
+                    }
+                })
+                .collect(),
+            meshes: (meshes.iter())
+                .map(|&(node, heights)| MeshIr {
+                    node,
+                    positions: (heights.iter())
+                        .flat_map(|&up| {
+                            let z = up - nodes[node].2;
+                            [[0.0, 0.0, z], [0.1, 0.0, z], [0.0, 0.1, z]]
+                        })
+                        .collect(),
+                    normals: vec![],
+                    uv1: vec![],
+                    uv2: vec![],
+                    indices: (0..heights.len() as u32 * 3).collect(),
+                    texture: None,
+                    lightmap: None,
+                    transparency_hint: 0,
+                    skinned: false,
+                    shadow: true,
+                    self_illum: [0.0; 3],
+                    alpha: 1.0,
+                    ambient: [1.0; 3],
+                    diffuse: [1.0; 3],
+                    uv_scroll: None,
+                    skin: None,
+                    dangly: None,
+                    referenced: false,
+                })
+                .collect(),
+            lights: vec![],
+            emitters: vec![],
+            animations: vec![],
+            animation_scale: 1.0,
+            affected_by_fog: true,
+            refusals: vec![],
+            folded: vec![],
+        }
+    }
+
+    const SUIT: [(&str, Option<usize>, f32); 5] = [
+        ("root", None, 0.0),
+        ("torso_up", Some(0), 1.2),
+        ("glass", Some(1), 1.6),
+        ("rbicep_g", Some(1), 1.45),
+        ("rarm", Some(3), 1.45),
+    ];
+
+    /// A suit without a head: its helmet is cut at the collar, what is all
+    /// over it goes whole, its chest and arms stay, and its wearer stands a
+    /// person's height.
+    #[test]
+    fn a_suits_helmet_is_cut_from_its_torso() {
+        let suit = body(
+            "watersuit",
+            &SUIT,
+            &[(1, &[1.2, 1.4, 1.8, 1.9]), (2, &[1.7]), (4, &[1.0, 1.5])],
+        );
+        let head = Head::of(&suit).expect("a helmet is found");
+        assert_eq!(head.helmet, Some((vec![2], vec![1])));
+        let (below, over) = split_mixed_head_mesh(&suit, &suit.meshes[0]).expect("it is cut");
+        assert_eq!((below.len(), over.len()), (6, 6));
+        assert!(split_mixed_head_mesh(&suit, &suit.meshes[2]).is_none());
+        let height = wearer_height(&suit).expect("a height");
+        assert!((height - 1.8).abs() < 0.01, "{height}");
+    }
+
+    /// A body with a head, and one that is no person, are left as they were.
+    #[test]
+    fn only_a_suit_is_cut() {
+        let mut nodes = SUIT.to_vec();
+        nodes.push(("head_g", Some(1), 1.6));
+        let headed = body("watersuit", &nodes, &[(1, &[1.2, 1.9])]);
+        assert!(headless_shoulders(&headed).is_none());
+        let droid = body("c_drdg", &SUIT, &[(1, &[1.2, 1.9])]);
+        assert!(Head::of(&droid).is_none());
+        assert!(wearer_height(&droid).is_none());
+    }
 }
