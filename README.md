@@ -22,13 +22,13 @@ in any release.**
 
 ## Start here
 - **[The Discord](https://discord.gg/Htk4tTXCbA)** is where players ask for
-  help, report bugs and share mods. New releases are announced there.
+  help, report bugs and share mods. We have a dedicated channel for the VR Fork.
 
 # How to play
 
 ## What you need
 
-- **Windows 10/11 PC** that runs kjk well. VR renders the scene twice, so leave headroom. Development used an RTX 5070 Ti.
+- **Windows 10/11 PC** that runs kjk vr well. VR renders the scene twice, so leave headroom. Development used an RTX 5070 Ti.
 - **A PC VR headset with an OpenXR runtime**, for example:
   - Meta Quest over Virtual Desktop (VDXR), Air Link or Link;
   - any SteamVR headset.
@@ -43,14 +43,14 @@ in any release.**
 
 ## Installing and starting
 
-1. Download and unzip the [kjk launcher]([url](https://kjkengine.com/)). Run it once.
-2. Download and unpack the kjk vr zip into a folder of its own, for example `C:\Games\kjk-vr`.
-3. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-4. Run `kjk.exe`. The first start asks for the location of your game installs.
-5. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger to choose.
-6. To switch from third person into first person VR mode, long-press the menu button.
+1. Download and unpack the kjk vr zip into a folder of its own, for example `C:\Games\kjk-vr`.
+2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
+3. Run `kjk.exe`. The first start asks for the location of your game installs.
+4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger or press A to choose.
+5. To switch from third person into first person VR mode, long-press the menu button.
 
-kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk vr.exe`, which is written on first start. If you have issues with your game not launching, try first to download the regular [kjk launcher]([url](https://kjkengine.com/) and run it once.
+
 
 ## KJK VR Features
 
@@ -73,18 +73,18 @@ Choose one of three body modes:
 - **The Force:**
   - Your active force power fires from your left hand when you press the left trigger.
   - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose. You can configure which force power fires with which gesture in the VR options in the menu, or configure them in the ini. In the ini, you also have the option to fire a force power at a lower level than you currently have.
-- **(Optional) More measured duels** The base kjk combat is quite frantic. kjk VR ships with some settings to such as making back off and circle you more frequently, instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
+- **(Optional) More measured duels** The base kjk combat is quite frantic. kjk VR ships with some settings to such as making enemies back off and circle you more frequently, instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
 - **Forearm HUD:** health and Force bars, plus status toggles, on your left forearm.
 - **Power Wheel:** pressing grip and trigger on any controller opens the power wheel, where you can select any item or force power your character has.
-- **Action Bar:** configure your action bar from the ingame menu, adding feats, force powers or items. In game, pressing grip on the left hand let's you cycle through force powers with X. Pressing the right grip lets you cycle through your items.
+- **Action Bar:** configure your action bar from the ingame menu, adding feats, force powers or items. In game, pressing grip on the left hand lets you cycle through force powers with X. Pressing the right grip lets you cycle through your items.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Flat or 3D Scenes & Dialogues:** You have two options when it comes to how you want to see cutscenes and dialogue interactions. The default is to have scenes play around you in 3D, with dialogue showing in a floating box (you have settings to adjust where this box is placed, how translucent it is, text size, etc.). The second option is to have cutscenes and dialogue play out in a flat window in front of you. Movie cutscenes always play in flat.
 
 ### Settings
-Everything VR-specific (about 120 settings) can be set in the game:
+Everything VR-specific (about 140 settings) can be set in the game:
 - **Options → Gameplay → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
@@ -106,7 +106,7 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 | Force power | left trigger: the action bar's left slot |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
-| Choose an action on a target | right grip + right stick up / down |
+| Choose an action on a target | left grip + left stick up / down |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |
@@ -126,6 +126,12 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
 | Menus | point with the right controller, A button chooses |
 
+## Headset Support & Adjusting your controls
+- You can edit the control scheme directly in-game (Options → Gameplay → Virtual Reality), re-mapping each control to your liking: attack, the power wheel, the action bar's slots, feats, use, jump, the menu and more. Any button, trigger, grip or stick direction can be bound, optionally with a grip held, as a hold, press, tap, long press or double tap. Your settings get written to an ini file in vr_controllers/scheme.ini .
+- As of 0.25.-vr.2, Valve Index, HTC Vive wands, Windows Mixed Reality, HP Reverb G2 and Pico 4 controllers now have their own built-in control layouts. As I do not own any of these headsets, these layouts have not been tested on the actual hardware yet, and I'll have to rely on reports from players with those headsets to make sure they work well. The game writes a vr_controllers folder next to vr.ini, with one file per controller type. Each file sets which physical input plays each of the game's buttons, and ends with a list of every input that controller has. You can edit your button recognition and how it maps to the control scheme here.
+- Four spare buttons (extra_1 to extra_4) let you put an otherwise unused input, such as a trackpad press or a thumbstick touch, to work.
+
+
 ## Coop
 - kjk VR supports the kjk coop function, for both VR-to-VR and VR-to-Flat
 - To host: choose Host on the main menu, then start a new game or load a save. Your friends need your IP address, and port 29170 (UDP) must be open on your router, unless you are on the same network.
@@ -140,7 +146,6 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 - In hands-only and weapons-only modes the hands' lighting may flicker.
 - Some story moments are untested in VR: disguises and suits, the Handmaiden's sparring, the Leviathan's space suits, Malachor's Remote, party splits.
 - PC only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
-- Limited controller support: Controls are based on Quest controllers, no alternative controller profiles are provided yet.
 
 ## FAQ
 *Can I use mods with this?*
