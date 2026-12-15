@@ -1257,9 +1257,18 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
 }
 
 /// The VR fork's rows greyed while what they tune is off: 1:1 blaster
-/// blocking's own rows while it is off.
+/// blocking's own rows while it is off; the eyes' size while no upscaler
+/// of the headset's own draws them (`Upscaler` Off, or Same as window,
+/// which takes the window's size).
 fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     match key {
+        "vr.eye_scale" => !matches!(
+            vm.settings
+                .get("vr.eye_upscale")
+                .and_then(|value| value.parse::<f32>().ok())
+                .map(|value| value.round() as i32),
+            Some(2 | 3)
+        ),
         "vr.bolt_any"
         | "vr.bolt_width"
         | "vr.bolt_width_adv"
@@ -1863,6 +1872,24 @@ mod vr_tests {
         assert_eq!(shown.text, Some(strings::bytes(VR_LABEL)));
         page.press(VR_BUTTON, &vm, &mut out);
         assert!(matches!(out.as_slice(), [Intent::Open("options_vr")]));
+    }
+
+    #[test]
+    fn the_eye_size_is_greyed_unless_the_headset_upscales_itself() {
+        let mut vm = ViewModel::default();
+        // Unset: Same as window, the window's size.
+        assert!(vr_greyed(&vm, "vr.eye_scale"));
+        for (upscaler, greyed) in [
+            ("0", true),
+            ("1", true),
+            ("2", false),
+            ("3", false),
+            ("3.0", false),
+        ] {
+            vm.settings.insert("vr.eye_upscale".into(), upscaler.into());
+            assert_eq!(vr_greyed(&vm, "vr.eye_scale"), greyed, "{upscaler}");
+        }
+        assert!(!vr_greyed(&vm, "vr.eye_upscale"));
     }
 
     #[test]
