@@ -199,7 +199,12 @@ jobs:
                 test -f "$app/Contents/Resources/kjk.icns"
                 codesign --verify --strict -vv "$app"
                 program="$app/Contents/MacOS/$binary" ;;
-              Windows) program="${stage}${binary}.exe" ;;
+              Windows)
+                program="${stage}${binary}.exe"
+                # kjk VR's program is `kjk vr.exe` (xtask's VR_EXE).
+                if [ "$DIST" = --vr ] && [ "$binary" = kjk ]; then
+                  program="${stage}kjk vr.exe"
+                fi ;;
               *) program="${stage}${binary}" ;;
             esac
             file "$program" || true
