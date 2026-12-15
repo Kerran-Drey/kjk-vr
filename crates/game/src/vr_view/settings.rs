@@ -949,7 +949,7 @@ const KEYS: [Key; 140] = [
     Key {
         name: "eye_upscale",
         about: "Select how the headset makes its image. Upscaling can make the game run faster. Same as window: the headset uses the setting in Options > Graphics > Anti-aliasing. If that setting does not upscale, the headset does not upscale. Off: the headset does not upscale. kjk's own: the kjk upscaler. It operates on all graphics cards. AMD FSR: the AMD FSR upscaler. Its image is usually sharper than the image of kjk's own. It operates on most graphics cards, also on NVIDIA cards. If your graphics card cannot use AMD FSR, the headset uses kjk's own. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
-        default: 0.0,
+        default: 1.0,
         range: (0.0, 3.0),
         field: |s| &mut s.eye_upscale,
     },

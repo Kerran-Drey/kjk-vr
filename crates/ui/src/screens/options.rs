@@ -1877,7 +1877,7 @@ mod vr_tests {
     #[test]
     fn the_eye_size_is_greyed_unless_the_headset_upscales_itself() {
         let mut vm = ViewModel::default();
-        // Unset: Same as window, the window's size.
+        // Unset (Off, the default, before the game has said): greyed.
         assert!(vr_greyed(&vm, "vr.eye_scale"));
         for (upscaler, greyed) in [
             ("0", true),

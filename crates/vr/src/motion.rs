@@ -37,7 +37,7 @@ impl Plugin for MotionPlugin {
         }
         render_app
             .insert_resource(tests)
-            .init_resource::<PoseGap>()
+            .init_resource::<EarlyPoses>()
             .add_systems(
                 Render,
                 (
@@ -89,72 +89,36 @@ impl EyeTests {
     }
 }
 
-/// Each eye's pose from the main world, before bevy_oxr's late one, and
-/// how far apart the two were (logged now and then).
+/// Each eye's pose from the main world, before bevy_oxr's late one
+/// (`earlypose`).
 #[derive(Resource, Default)]
-struct PoseGap {
-    early: HashMap<u32, GlobalTransform>,
-    frames: u32,
-    largest_mm: f32,
-    largest_deg: f32,
-    sum_mm: f32,
-    moved_mm: f32,
-    last: Option<Vec3>,
-}
+struct EarlyPoses(HashMap<u32, GlobalTransform>);
 
-/// How many frames between two `PoseGap` lines in the log.
-const GAP_FRAMES: u32 = 360;
-
-fn early_poses(eyes: Query<(&XrCamera, &ExtractedView)>, mut gap: ResMut<PoseGap>) {
+fn early_poses(
+    tests: Res<EyeTests>,
+    eyes: Query<(&XrCamera, &ExtractedView)>,
+    mut poses: ResMut<EarlyPoses>,
+) {
+    if !tests.early_pose {
+        return;
+    }
     for (eye, view) in &eyes {
-        gap.early.insert(eye.0, view.world_from_view);
+        poses.0.insert(eye.0, view.world_from_view);
     }
 }
 
-/// Measures the late pose against the early one (eye 0), and under
-/// `earlypose` draws the eyes from the early one.
+/// Under `earlypose` the eyes draw from the main world's pose.
 fn keep_early_poses(
     tests: Res<EyeTests>,
     mut eyes: Query<(&XrCamera, &mut ExtractedView)>,
-    mut gap: ResMut<PoseGap>,
+    poses: Res<EarlyPoses>,
 ) {
-    let mut measured = false;
+    if !tests.early_pose {
+        return;
+    }
     for (eye, mut view) in &mut eyes {
-        let Some(early) = gap.early.get(&eye.0).copied() else {
-            continue;
-        };
-        if eye.0 == 0 && !measured {
-            measured = true;
-            let late = view.world_from_view;
-            let mm = early.translation().distance(late.translation()) * 1000.0;
-            let deg = early.rotation().angle_between(late.rotation()).to_degrees();
-            let at = late.translation();
-            let moved = gap.last.map_or(0.0, |last| last.distance(at) * 1000.0);
-            gap.last = Some(at);
-            gap.frames += 1;
-            gap.largest_mm = gap.largest_mm.max(mm);
-            gap.largest_deg = gap.largest_deg.max(deg);
-            gap.sum_mm += mm;
-            gap.moved_mm += moved;
-            if gap.frames >= GAP_FRAMES {
-                info!(
-                    "vr: eye pose, late against early over {} frames: mean {:.2} mm, largest {:.2} mm and {:.3} deg; the eye moved {:.2} mm a frame on average (world units x 1000)",
-                    gap.frames,
-                    gap.sum_mm / gap.frames as f32,
-                    gap.largest_mm,
-                    gap.largest_deg,
-                    gap.moved_mm / gap.frames as f32,
-                );
-                let early = std::mem::take(&mut gap.early);
-                *gap = PoseGap {
-                    early,
-                    last: gap.last,
-                    ..default()
-                };
-            }
-        }
-        if tests.early_pose {
-            view.world_from_view = early;
+        if let Some(early) = poses.0.get(&eye.0) {
+            view.world_from_view = *early;
         }
     }
 }
@@ -191,28 +155,25 @@ fn previous_of(world_from_view: &GlobalTransform, clip_from_view: Mat4) -> Previ
 /// this frame's is kept for the next.
 fn drawn_views(
     tests: Res<EyeTests>,
-    mut eyes: Query<(
-        Entity,
-        &MainEntity,
-        &XrCamera,
-        &ExtractedView,
-        Option<&mut PreviousViewData>,
-    )>,
+    mut eyes: Query<
+        (
+            Entity,
+            &MainEntity,
+            &ExtractedView,
+            Option<&mut PreviousViewData>,
+        ),
+        With<XrCamera>,
+    >,
     mut drawn: Local<HashMap<MainEntity, PreviousViewData>>,
-    mut seen: Local<HashMap<MainEntity, Seen>>,
     mut commands: Commands,
 ) {
     // Kept by camera, not by eye: each eye has two cameras (its world and
     // its panel over it, `vr_view`'s `PanelEye`) at the same pose, and one
     // must never take the other's view of this frame as its last.
-    for (entity, main, eye, view, previous) in &mut eyes {
+    for (entity, main, view, previous) in &mut eyes {
         let now = previous_of(&view.world_from_view, view.clip_from_view);
-        let had = previous.is_some();
-        let from = if tests.no_motion_fix {
-            previous.as_deref().cloned()
-        } else {
-            let last = drawn.get(main).cloned();
-            match (previous, last.clone()) {
+        if !tests.no_motion_fix {
+            match (previous, drawn.get(main).cloned()) {
                 (Some(mut previous), Some(last)) => *previous = last,
                 // No previous view at all: Bevy would take this frame's as
                 // the previous one, and the head's motion would be lost.
@@ -221,56 +182,8 @@ fn drawn_views(
                 }
                 _ => {}
             }
-            last
-        };
-        if eye.0 == 0 {
-            seen.entry(*main)
-                .or_default()
-                .step(main, had, from.as_ref(), &now);
         }
         drawn.insert(*main, now);
-    }
-}
-
-/// What `drawn_views` found, logged every `GAP_FRAMES`: how often the eye
-/// had a previous view from Bevy, and how far the previous view it is
-/// drawn with is from the view it is drawn from.
-#[derive(Default)]
-struct Seen {
-    frames: u32,
-    had: u32,
-    mm: f32,
-    deg: f32,
-}
-
-impl Seen {
-    fn step(
-        &mut self,
-        camera: &MainEntity,
-        had: bool,
-        from: Option<&PreviousViewData>,
-        now: &PreviousViewData,
-    ) {
-        self.frames += 1;
-        self.had += u32::from(had);
-        if let Some(from) = from {
-            let world_from =
-                |data: &PreviousViewData| Transform::from_matrix(data.view_from_world.inverse());
-            let (a, b) = (world_from(from), world_from(now));
-            self.mm += a.translation.distance(b.translation) * 1000.0;
-            self.deg += a.rotation.angle_between(b.rotation).to_degrees();
-        }
-        if self.frames >= GAP_FRAMES {
-            info!(
-                "vr: eye 0's camera {:?}, motion over {} frames: Bevy's previous view there {} times; the previous view drawn with is {:.2} mm and {:.3} deg from the frame's on average",
-                camera.id(),
-                self.frames,
-                self.had,
-                self.mm / self.frames as f32,
-                self.deg / self.frames as f32,
-            );
-            *self = Seen::default();
-        }
     }
 }
 

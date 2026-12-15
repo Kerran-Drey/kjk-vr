@@ -3713,6 +3713,15 @@ mod eye_upscaling_tests {
         use crate::temporal::{Antialias, Upscaler};
         let window = Antialias::Msaa(4);
         let mut settings = VrSettings::default();
+        // Off by default: the eyes at full size, whatever the window does.
+        assert_eq!(settings.eye_upscale, 1.0);
+        assert_eq!(
+            eye_upscaling(
+                &settings,
+                Antialias::Upscale(Upscaler::Fsr, Scale::Performance)
+            ),
+            None
+        );
         settings.eye_upscale = 1.0;
         assert_eq!(eye_upscaling(&settings, window), None);
         settings.eye_upscale = 2.0;
