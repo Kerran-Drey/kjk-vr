@@ -234,17 +234,23 @@ const HEAD_M: f32 = 0.35;
 /// other names.
 const SHOULDERS: f32 = 0.76;
 
-/// The shoulders' height at rest (metres over its root) of a body that has
-/// no head by name but a person's arms and legs, or is a suit by name: K1's
-/// `watersuit` and `spacesuit01`, whose helmets are modelled on the torso.
-/// None for any other body.
+/// The suits, whose helmets are modelled on the torso: K1's on Manaan's sea
+/// floor and the Leviathan's space walk (`appearance.2da` rows 181 and 279).
+/// What this file does for a suit, it does for these two models only.
+const SUITS: [&str; 2] = ["watersuit", "spacesuit01"];
+
+/// Whether `body` is a suit (`SUITS`).
+pub(crate) fn is_suit(body: &ModelIr) -> bool {
+    SUITS
+        .iter()
+        .any(|suit| body.name.eq_ignore_ascii_case(suit))
+}
+
+/// The shoulders' height at rest (metres over its root) of a suit
+/// (`is_suit`) without a head by name. None for any other body.
 fn headless_shoulders(body: &ModelIr) -> Option<f32> {
     let has = |name: &str| body.node_index(name).is_some();
-    if has(hooks::HEAD_HOOK) || has(hooks::HEAD) || has("head") {
-        return None;
-    }
-    let person = asset_ja::rig::is_humanoid(body);
-    if !person && !body.name.to_ascii_lowercase().contains("suit") {
+    if !is_suit(body) || has(hooks::HEAD_HOOK) || has(hooks::HEAD) || has("head") {
         return None;
     }
     let shoulder = ["rbicep_g", "lbicep_g", "rbicep", "lbicep"]
@@ -301,18 +307,134 @@ fn helmet_triangles(body: &ModelIr, mesh: &MeshIr, shoulders: f32) -> (Vec<u32>,
     (below, over)
 }
 
+/// Two of `mesh`'s vertices' skin slots and weights blended, `t` of the way
+/// from the first: the four heaviest, whole again.
+fn blended_skin(
+    (a, aw): ([u16; 4], [f32; 4]),
+    (b, bw): ([u16; 4], [f32; 4]),
+    t: f32,
+) -> ([u16; 4], [f32; 4]) {
+    let mut slots: Vec<(u16, f32)> = Vec::new();
+    let parts =
+        (a.into_iter().zip(aw.map(|w| w * (1.0 - t)))).chain(b.into_iter().zip(bw.map(|w| w * t)));
+    for (slot, weight) in parts.filter(|(_, weight)| *weight > 0.0) {
+        match slots.iter_mut().find(|(at, _)| *at == slot) {
+            Some((_, sum)) => *sum += weight,
+            None => slots.push((slot, weight)),
+        }
+    }
+    slots.sort_by(|a, b| b.1.total_cmp(&a.1));
+    slots.truncate(4);
+    let sum: f32 = slots.iter().map(|(_, weight)| weight).sum();
+    let (mut joints, mut weights) = ([0; 4], [0.0; 4]);
+    for (at, (slot, weight)) in slots.into_iter().enumerate() {
+        joints[at] = slot;
+        weights[at] = weight / sum;
+    }
+    (joints, weights)
+}
+
+/// A suit's `mesh` with each triangle that crosses the collar cut along it,
+/// so the helmet comes off in a clean ring: a triangle taken or left whole
+/// tears holes into the chest and leaves shards before the eyes. None for a
+/// mesh that does not cross the collar, and for any body but a suit.
+pub(crate) fn cut_at_collar(body: &ModelIr, mesh: &MeshIr) -> Option<MeshIr> {
+    /// A vertex this near the collar (metres) is on it.
+    const ON_M: f32 = 1e-4;
+    let collar = headless_shoulders(body)? + COLLAR_M;
+    if mesh.dangly.is_some() {
+        return None;
+    }
+    let count = mesh.positions.len();
+    let over: Vec<f32> = (rest_points(body, mesh).iter())
+        .map(|at| at.z - collar)
+        .map(|up| if up.abs() < ON_M { 0.0 } else { up })
+        .collect();
+    let crosses = |tri: &[u32; 3]| {
+        let ups = tri.map(|at| over.get(at as usize).copied().unwrap_or(0.0));
+        ups.iter().any(|up| *up > 0.0) && ups.iter().any(|up| *up < 0.0)
+    };
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    if over.len() != count || !triangles.iter().any(crosses) {
+        return None;
+    }
+    let mut out = mesh.clone();
+    out.indices.clear();
+    let mut made: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    for tri in triangles {
+        if !crosses(tri) {
+            out.indices.extend_from_slice(tri);
+            continue;
+        }
+        // The corners of the part over the collar and of the one below it.
+        let mut parts: [Vec<u32>; 2] = Default::default();
+        for n in 0..3 {
+            let (from, to) = (tri[n], tri[(n + 1) % 3]);
+            let (up, next) = (over[from as usize], over[to as usize]);
+            if up >= 0.0 {
+                parts[0].push(from);
+            }
+            if up <= 0.0 {
+                parts[1].push(from);
+            }
+            if up * next < 0.0 {
+                // The same point for both triangles on an edge.
+                let (a, b) = (from.min(to), from.max(to));
+                let at = *made.entry((a, b)).or_insert_with(|| {
+                    let (a, b) = (a as usize, b as usize);
+                    let t = over[a] / (over[a] - over[b]);
+                    let mix = |a: f32, b: f32| a + (b - a) * t;
+                    let at = out.positions.len() as u32;
+                    let point = |of: &[[f32; 3]]| std::array::from_fn(|i| mix(of[a][i], of[b][i]));
+                    out.positions.push(point(&mesh.positions));
+                    if mesh.normals.len() == count {
+                        let normal = Vec3::from_array(point(&mesh.normals));
+                        out.normals.push(normal.normalize_or_zero().to_array());
+                    }
+                    for (uv, was) in [(&mut out.uv1, &mesh.uv1), (&mut out.uv2, &mesh.uv2)] {
+                        if was.len() == count {
+                            uv.push(std::array::from_fn(|i| mix(was[a][i], was[b][i])));
+                        }
+                    }
+                    if let (Some(skin), Some(was)) = (&mut out.skin, &mesh.skin)
+                        && was.vertex_joints.len() == count
+                        && was.vertex_weights.len() == count
+                    {
+                        let of = |v: usize| (was.vertex_joints[v], was.vertex_weights[v]);
+                        let (joints, weights) = blended_skin(of(a), of(b), t);
+                        skin.vertex_joints.push(joints);
+                        skin.vertex_weights.push(weights);
+                    }
+                    at
+                });
+                parts.iter_mut().for_each(|part| part.push(at));
+            }
+        }
+        for part in parts {
+            for n in 1..part.len().saturating_sub(1) {
+                out.indices.extend([part[0], part[n], part[n + 1]]);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The helmet of a body without a head by name (`headless_shoulders`): the
 /// nodes whose every mesh, and those under them, is over the collar, and
 /// the nodes whose mesh the collar cuts.
 fn helmet_cut(body: &ModelIr) -> Option<(Vec<usize>, Vec<usize>)> {
     let shoulders = headless_shoulders(body)?;
+    // As they are drawn (`Spawner::mesh`): cut along the collar.
+    let meshes: Vec<MeshIr> = (body.meshes.iter())
+        .map(|mesh| cut_at_collar(body, mesh).unwrap_or_else(|| mesh.clone()))
+        .collect();
     let whole = |mesh: &MeshIr| {
         let (below, over) = helmet_triangles(body, mesh, shoulders);
         below.is_empty() && !over.is_empty()
     };
     let (mut parts, mut split) = (Vec::new(), Vec::new());
-    for mesh in &body.meshes {
-        let all_over = (body.meshes.iter())
+    for mesh in &meshes {
+        let all_over = (meshes.iter())
             .filter(|other| node_under(body, other.node, mesh.node))
             .all(whole);
         if all_over {
@@ -917,8 +1039,65 @@ mod tests {
         nodes.push(("head_g", Some(1), 1.6));
         let headed = body("watersuit", &nodes, &[(1, &[1.2, 1.9])]);
         assert!(headless_shoulders(&headed).is_none());
-        let droid = body("c_drdg", &SUIT, &[(1, &[1.2, 1.9])]);
-        assert!(Head::of(&droid).is_none());
-        assert!(wearer_height(&droid).is_none());
+        // The very same limbs and meshes under any other name.
+        for name in ["c_drdg", "n_jawa", "pmbim", "mysuit"] {
+            let other = body(name, &SUIT, &[(1, &[1.2, 1.9])]);
+            assert!(Head::of(&other).is_none(), "{name}");
+            assert!(wearer_height(&other).is_none(), "{name}");
+            assert!(split_mixed_head_mesh(&other, &other.meshes[0]).is_none());
+            assert!(cut_at_collar(&other, &other.meshes[0]).is_none());
+        }
+        assert!(is_suit(&body("SpaceSuit01", &SUIT, &[])));
+    }
+
+    /// A triangle across the collar is parted along it: nothing is lost,
+    /// nothing below reaches over it, and the new corners' skin is whole.
+    #[test]
+    fn a_suits_chest_ends_in_a_clean_ring() {
+        use asset_odyssey::model::SkinIr;
+        let mut suit = body("watersuit", &SUIT, &[(1, &[1.2])]);
+        // From 1.0 to 2.0 m up, two triangles of a square.
+        suit.meshes[0].positions = vec![
+            [0.0, 0.0, -0.2],
+            [1.0, 0.0, -0.2],
+            [1.0, 0.0, 0.8],
+            [0.0, 0.0, 0.8],
+        ];
+        suit.meshes[0].uv1 = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        suit.meshes[0].indices = vec![0, 1, 2, 0, 2, 3];
+        suit.meshes[0].skin = Some(SkinIr {
+            joints: vec![0, 1],
+            inverse_binds: vec![],
+            rest_inverse_binds: vec![],
+            vertex_joints: vec![[0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]],
+            vertex_weights: vec![[1.0, 0.0, 0.0, 0.0]; 4],
+        });
+        let cut = cut_at_collar(&suit, &suit.meshes[0]).expect("it crosses the collar");
+        // Three edges cross: the diagonal's point is shared.
+        assert_eq!(cut.positions.len(), 7);
+        assert_eq!(cut.uv1.len(), 7);
+        let skin = cut.skin.as_ref().unwrap();
+        assert_eq!(
+            (skin.vertex_joints.len(), skin.vertex_weights.len()),
+            (7, 7)
+        );
+        for weights in &skin.vertex_weights {
+            assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        }
+        let at = |index: &u32| Vec3::from_array(cut.positions[*index as usize]);
+        let area = |indices: &[u32]| -> f32 {
+            (indices.as_chunks::<3>().0.iter())
+                .map(|[a, b, c]| (at(b) - at(a)).cross(at(c) - at(a)))
+                // Each piece still faces as the whole did.
+                .inspect(|normal| assert!(normal.y <= 1e-6, "{normal:?}"))
+                .map(|normal| normal.length() / 2.0)
+                .sum()
+        };
+        let (below, over) = split_mixed_head_mesh(&suit, &cut).expect("two parts");
+        let collar = 1.45 + COLLAR_M;
+        assert!((area(&below) - (collar - 1.0)).abs() < 1e-4);
+        assert!((area(&over) - (2.0 - collar)).abs() < 1e-4);
+        assert!(below.iter().all(|i| at(i).z + 1.2 <= collar + 1e-4));
+        assert!(over.iter().all(|i| at(i).z + 1.2 >= collar - 1e-4));
     }
 }

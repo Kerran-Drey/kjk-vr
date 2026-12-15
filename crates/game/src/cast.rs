@@ -652,7 +652,8 @@ fn hung_camera(
 /// the body holds, hung at its hands, does not count.
 fn model_height(body: usize, scene: &LoadedScene) -> Option<f32> {
     let body_model = scene.models.get(body)?;
-    // A suit's own helmet reaches over its wearer's head.
+    // A suit's own helmet reaches over its wearer's head (K1's two suits
+    // only; every other body is measured as below).
     if let Some(height) = crate::first_person::wearer_height(&body_model.ir) {
         return Some(height);
     }

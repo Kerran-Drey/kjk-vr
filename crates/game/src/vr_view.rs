@@ -2998,6 +2998,7 @@ fn anchor_to_camera(
     // A conversation seen through the character's eyes: its lines turn the
     // character about, not the view.
     let in_talk = immersive.is_some_and(|immersive| immersive.on);
+    anchor.turned_about = in_talk;
     anchor.held = open.is_some_and(|open| open.0)
         || locked
         || in_talk

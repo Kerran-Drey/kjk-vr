@@ -2542,6 +2542,13 @@ impl<'t> Spawner<'t> {
     ) -> Vec<(Entity, AssetId<Mesh>, Handle<OdysseyMaterial>, bool)> {
         let tally = &mut self.tally;
         let textures = &self.textures;
+        // A suit (K1's two, `first_person::is_suit`) is cut along its collar,
+        // for its wearer's eyes to look out of it. No other model is touched.
+        let suit = !is_room && crate::first_person::is_suit(&placed.ir);
+        let cut = (suit && light.is_none())
+            .then(|| crate::first_person::cut_at_collar(&placed.ir, part))
+            .flatten();
+        let part = cut.as_ref().unwrap_or(part);
         let usage = mesh_usage(placed, part);
         let texture = part
             .texture
@@ -2673,7 +2680,8 @@ impl<'t> Spawner<'t> {
         // mesh; a decal's are drawn (a textured window or grate seen from
         // both sides, a JA shader's `cull none`), and a mesh whose textures
         // say nothing is drawn from both sides.
-        let culled = !facts.iter().all(|facts| facts.decal || facts.two_sided);
+        // A suit's are drawn too: its wearer looks at it from the inside.
+        let culled = !suit && !facts.iter().all(|facts| facts.decal || facts.two_sided);
         // A model hung under a room's reference node (a palm tree, a shrub,
         // a vine) is an object of its own in the games, lit as a placeable
         // is lit: by the area's ambient light and its lamps.
@@ -3100,7 +3108,8 @@ impl<'t> Spawner<'t> {
         // in first-person (`first_person`), so splitting their skinned meshes
         // (e.g. Twi'lek `*hair*` lekku) is unnecessary and would duplicate the
         // mesh across two entities.
-        let split_head = (!is_room && placed.hook.is_none())
+        // Of rigid meshes, only a suit's are split (at its collar).
+        let split_head = (!is_room && placed.hook.is_none() && (skinned.is_some() || suit))
             .then(|| crate::first_person::split_mixed_head_mesh(&placed.ir, part))
             .flatten();
         let mut base_mesh = odyssey_mesh(part, usage, lightmap.is_some(), None);
