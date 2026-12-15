@@ -190,20 +190,75 @@ fn previous_of(world_from_view: &GlobalTransform, clip_from_view: Mat4) -> Previ
 /// this frame's is kept for the next.
 fn drawn_views(
     tests: Res<EyeTests>,
-    mut eyes: Query<(&XrCamera, &ExtractedView, Option<&mut PreviousViewData>)>,
+    mut eyes: Query<(
+        Entity,
+        &XrCamera,
+        &ExtractedView,
+        Option<&mut PreviousViewData>,
+    )>,
     mut drawn: Local<HashMap<u32, PreviousViewData>>,
+    mut seen: Local<Seen>,
+    mut commands: Commands,
 ) {
-    if tests.no_motion_fix {
-        return;
-    }
-    for (eye, view, previous) in &mut eyes {
-        if let (Some(mut previous), Some(last)) = (previous, drawn.get(&eye.0)) {
-            *previous = last.clone();
+    for (entity, eye, view, previous) in &mut eyes {
+        let now = previous_of(&view.world_from_view, view.clip_from_view);
+        let had = previous.is_some();
+        // The step from the previous view to this one, as Bevy will draw
+        // the motion vectors with it (eye 0 measured).
+        let from = if tests.no_motion_fix {
+            previous.as_deref().cloned()
+        } else {
+            let last = drawn.get(&eye.0).cloned();
+            match (previous, last.clone()) {
+                (Some(mut previous), Some(last)) => *previous = last,
+                // No previous view at all: Bevy would take this frame's as
+                // the previous one, and the head's motion would be lost.
+                (None, Some(last)) => {
+                    commands.entity(entity).insert(last);
+                }
+                _ => {}
+            }
+            last
+        };
+        if eye.0 == 0 {
+            seen.step(had, from.as_ref(), &now);
         }
-        drawn.insert(
-            eye.0,
-            previous_of(&view.world_from_view, view.clip_from_view),
-        );
+        drawn.insert(eye.0, now);
+    }
+}
+
+/// What `drawn_views` found, logged every `GAP_FRAMES`: how often the eye
+/// had a previous view from Bevy, and how far the previous view it is
+/// drawn with is from the view it is drawn from.
+#[derive(Default)]
+struct Seen {
+    frames: u32,
+    had: u32,
+    mm: f32,
+    deg: f32,
+}
+
+impl Seen {
+    fn step(&mut self, had: bool, from: Option<&PreviousViewData>, now: &PreviousViewData) {
+        self.frames += 1;
+        self.had += u32::from(had);
+        if let Some(from) = from {
+            let world_from =
+                |data: &PreviousViewData| Transform::from_matrix(data.view_from_world.inverse());
+            let (a, b) = (world_from(from), world_from(now));
+            self.mm += a.translation.distance(b.translation) * 1000.0;
+            self.deg += a.rotation.angle_between(b.rotation).to_degrees();
+        }
+        if self.frames >= GAP_FRAMES {
+            info!(
+                "vr: eye motion over {} frames: Bevy's previous view there {} times; the previous view drawn with is {:.2} mm and {:.3} deg from the frame's on average",
+                self.frames,
+                self.had,
+                self.mm / self.frames as f32,
+                self.deg / self.frames as f32,
+            );
+            *self = Seen::default();
+        }
     }
 }
 
