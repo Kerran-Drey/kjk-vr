@@ -948,7 +948,7 @@ const KEYS: [Key; 140] = [
     },
     Key {
         name: "eye_upscale",
-        about: "How the headset image is drawn. Same as window: follows Options > Graphics > Anti-aliasing, with its upscaler and size (full size if it does not upscale). Off: full size, no upscaling. kjk's own: each eye is drawn smaller (Eye size) and brought back up to full size; works on any graphics card. AMD FSR: the same with AMD FSR, usually sharper (kjk's own is used if your card cannot run it). A smaller Eye size runs faster. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
+        about: "Your options for upscaling in the headset, which can improve your performance: each eye is drawn smaller (Eye size) and brought back up to full size. Same as window: follows how your desktop window is drawn, based on Options > Graphics > Anti-aliasing (if the window does not upscale, neither does the headset). Off: no upscaling. kjk's own: kjk's own upscaling, works on any graphics card. AMD FSR: AMD's FSR upscaling, usually sharper than kjk's own; it works on most graphics cards, NVIDIA's included, and kjk's own takes over where it cannot run. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
         default: 0.0,
         range: (0.0, 3.0),
         field: |s| &mut s.eye_upscale,
