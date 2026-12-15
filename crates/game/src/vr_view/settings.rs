@@ -35,6 +35,7 @@ pub struct VrSettings {
     pub talk_down: f32,
     pub talk_turn: f32,
     pub talk_alpha: f32,
+    pub talk_first_person: f32,
     pub talk_column: f32,
     pub bark_height: f32,
     pub panel_distance: f32,
@@ -180,6 +181,7 @@ impl Default for VrSettings {
             talk_down: 0.0,
             talk_turn: 0.0,
             talk_alpha: 0.0,
+            talk_first_person: 0.0,
             talk_column: 0.0,
             bark_height: 0.0,
             panel_distance: 0.0,
@@ -329,7 +331,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 140] = [
+const KEYS: [Key; 141] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -378,6 +380,13 @@ const KEYS: [Key; 140] = [
         default: 1.2,
         range: (0.3, 3.0),
         field: |s| &mut s.hud_scale,
+    },
+    Key {
+        name: "talk_first_person",
+        about: "1: You keep your own view during a conversation. The people in the conversation look at you. The game's cameras show the scenes that you are not in, and the scenes that have no replies. 0: The game's cameras show all conversations. This setting has an effect only in first person.",
+        default: 0.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.talk_first_person,
     },
     Key {
         name: "talk_column",
@@ -1420,6 +1429,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
     (
         "Conversations (with flat_scenes = 0)",
         &[
+            "talk_first_person",
             "talk_column",
             "talk_scale",
             "talk_right",

@@ -431,7 +431,7 @@ fn read_chars(library: &super::Library, node: &Node) -> u64 {
 /// Whether a node says nothing: no text (`Node::is_silent`), or only
 /// developer notes (`tlk::unbraced`), as TSL's lone replies of `101awake`
 /// and `003disci` (`{camera 33}`) are. Such a reply is taken, not offered.
-pub(super) fn says_nothing(library: &super::Library, node: &Node) -> bool {
+pub fn says_nothing(library: &super::Library, node: &Node) -> bool {
     node.is_silent() || said_text(library, node).is_empty()
 }
 

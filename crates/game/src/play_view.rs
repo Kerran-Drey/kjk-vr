@@ -1911,7 +1911,7 @@ fn draw(
         mut steps,
         doors,
         mut loose,
-        eyes_kept,
+        (eyes_kept, mut immersive),
     ): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
@@ -1927,7 +1927,10 @@ fn draw(
         ResMut<crate::ambience::ClipSteps>,
         Res<crate::sim_host::PresentedDoors>,
         ResMut<crate::loose_parts::Solving>,
-        Option<Res<crate::dialogue_view::ComputersKeepTheEyes>>,
+        (
+            Option<Res<crate::dialogue_view::ComputersKeepTheEyes>>,
+            Option<ResMut<crate::immersive_talk::Immersive>>,
+        ),
     ),
     mut commands: Commands,
 ) {
@@ -2213,6 +2216,13 @@ fn draw(
     // The own gun held up before the eyes the player looked through last
     // frame (`first_person`).
     view.cast.eye = view.first.shown();
+    // Whom a first-person conversation is held with, as of last frame
+    // (`immersive_talk`): those in it look at its eyes.
+    view.cast.talked_to = immersive
+        .as_deref()
+        .filter(|immersive| immersive.on)
+        .zip(view.me)
+        .map(|(immersive, me)| (me, immersive.eyes, immersive.onlookers.clone()));
     // The bolts that struck bodies lately: the bodies flinch from them.
     view.cast.bolt_hits = bolt_hits.map_or_else(Vec::new, |hits| hits.0.clone());
     let posed = view.cast.draw(
@@ -2432,7 +2442,7 @@ fn draw(
             }
         }
     }
-    let talk = (!view.fixed && !computer_kept)
+    let mut talk = (!view.fixed && !computer_kept)
         .then(|| {
             talk_camera(
                 view,
@@ -2452,6 +2462,32 @@ fn draw(
             )
         })
         .flatten();
+    // A conversation the player takes part in, seen through its own eyes
+    // (the VR fork's, `immersive_talk`), in first person: the game's shot
+    // put by, for when its eyes cannot be found.
+    let own_eyes = match (immersive.as_deref_mut(), view.me) {
+        (Some(immersive), Some(me)) => match talk_shown(view, seat.0) {
+            Some(shown)
+                if view.camera_mode == CameraMode::First
+                    && !computer_talk
+                    && !view.fixed
+                    && !watching
+                    && photo.is_none() =>
+            {
+                let camera = talk.map(|(eye, ..)| Vec3::from_array(eye));
+                view.history.last().is_some_and(|latest| {
+                    immersive.decide((latest, &view.level), shown, me, camera)
+                })
+            }
+            Some(_) => false,
+            None => {
+                immersive.over();
+                false
+            }
+        },
+        _ => false,
+    };
+    let filmed = if own_eyes { talk.take() } else { None };
     // The own eyes while the player looks through them: its own body, not
     // watching (down or bodiless), no conversation, `camera` command or
     // photo mode holding the view.
@@ -2494,17 +2530,27 @@ fn draw(
         view.first.show(&mut commands);
     }
     eyes.0 = view.me.filter(|_| first.is_some());
+    let own_eyes = own_eyes && first.is_some();
+    if !own_eyes && filmed.is_some() {
+        talk = filmed;
+    }
+    if let Some(immersive) = immersive.as_deref_mut()
+        && immersive.on != own_eyes
+    {
+        immersive.on = own_eyes;
+    }
+    let talking = talk.is_some() || own_eyes;
     // The own gun's kick turns the view with the line its shots leave
     // along (`sim::combat::bloom`).
     let own = view
         .me
-        .filter(|_| !watching && talk.is_none())
+        .filter(|_| !watching && !talking)
         .and_then(|me| own_shooting(view, me));
     // The own blaster's crosshair, through this frame's field of view.
     if let Some(fire) = fire.as_deref_mut() {
         let own = view
             .me
-            .filter(|_| !watching && talk.is_none())
+            .filter(|_| !watching && !talking)
             .and_then(|me| own_at(view, me));
         fire.reticle = own.and_then(|(own, ms)| crate::reticle_view::of(own, &objects, ms, fov));
         fire.melee_out =
@@ -2567,7 +2613,7 @@ fn draw(
     // view (its eyes', JA's); none for a conversation's or a fixed one.
     camera_aim.0 = aim
         .0
-        .filter(|_| talk.is_none() && !view.fixed)
+        .filter(|_| !talking && !view.fixed)
         .map_or([0; 3], |look| {
             let player = sim::motion::MotionState {
                 origin: at.origin,

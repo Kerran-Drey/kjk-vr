@@ -110,6 +110,7 @@ pub mod holdings;
 pub mod holo_view;
 mod holster_view;
 mod hud;
+pub mod immersive_talk;
 pub mod import_verbs;
 pub mod installs;
 mod ja_footsteps;

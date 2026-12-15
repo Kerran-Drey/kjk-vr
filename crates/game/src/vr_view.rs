@@ -145,6 +145,8 @@ impl Plugin for VrViewPlugin {
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
+            .init_resource::<crate::immersive_talk::Immersive>()
+            .add_systems(Update, immersive_talks)
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
             .init_resource::<ConsoleHold>()
@@ -2956,7 +2958,10 @@ fn anchor_to_camera(
         Local<f32>,
         Local<Option<Vec3>>,
     ),
-    nudge: Res<body::LockNudge>,
+    (nudge, immersive): (
+        Res<body::LockNudge>,
+        Option<Res<crate::immersive_talk::Immersive>>,
+    ),
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     (mut recent, mut console_eye, mut console_hold): (
         Local<std::collections::VecDeque<(f32, Vec3)>>,
@@ -2990,8 +2995,12 @@ fn anchor_to_camera(
                 .is_some_and(|f| f.saber.lock.is_some())
         });
     let console = ui.as_deref().is_some_and(|ui| ui.vm.computer.is_some());
+    // A conversation seen through the character's eyes: its lines turn the
+    // character about, not the view.
+    let in_talk = immersive.is_some_and(|immersive| immersive.on);
     anchor.held = open.is_some_and(|open| open.0)
         || locked
+        || in_talk
         || ui.is_some_and(|ui| {
             ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some()
         });
@@ -3052,6 +3061,13 @@ fn anchor_to_camera(
             *lock_head = Some(head);
             let off = upright(raw, standing).lerp(head + nudge.0, *in_lock);
             let kept = match steady.0 {
+                // In a conversation the eyes keep their place over the body,
+                // whatever it plays and however it turns; only a crouch or
+                // getting up moves them, up and down.
+                Some((was, kept)) if was == body && in_talk => {
+                    let off = Vec3::new(kept.x, off.y, kept.z);
+                    kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
+                }
                 Some((was, kept)) if was == body && kept.distance(off) < STEADY_JUMP_M => {
                     kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
                 }
@@ -3108,6 +3124,28 @@ fn anchor_to_camera(
     let offset = anchor.eye - actual;
     if console_hold.0 != offset {
         console_hold.0 = offset;
+    }
+}
+
+/// First-person conversations (`talk_first_person`, `immersive_talk`): told
+/// whether the player wants them, and where the headset's eyes are, which
+/// those in the conversation look at.
+fn immersive_talks(
+    settings: Res<VrSettings>,
+    eyes: Query<&GlobalTransform, With<vr::XrCamera>>,
+    mut immersive: ResMut<crate::immersive_talk::Immersive>,
+) {
+    let wanted = settings.talk_first_person >= 0.5;
+    if immersive.wanted != wanted {
+        immersive.wanted = wanted;
+    }
+    let (sum, count) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), eye| {
+        (sum + eye.translation(), n + 1.0)
+    });
+    let between = (immersive.on && count > 0.0)
+        .then(|| crate::scene::game_to_bevy().inverse() * (sum / count));
+    if immersive.eyes != between {
+        immersive.eyes = between;
     }
 }
 
@@ -3647,6 +3685,7 @@ mod piece_tests {
         check(play_scheme);
         check(gestures);
         check(coop::tune_combat);
+        check(immersive_talks);
         check(bolt_cones::bolt_cones);
         check(coop::own_pose);
         check(coop::others_logged);

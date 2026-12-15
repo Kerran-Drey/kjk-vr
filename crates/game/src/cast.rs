@@ -2782,6 +2782,10 @@ pub struct Cast {
     /// over the origin) while it looks through them (`first_person`): its
     /// gun is held up before them.
     pub eye: Option<Vec3>,
+    /// A first-person conversation's (`immersive_talk`): the player, where
+    /// its headset's eyes are (game space, metres), which those looking at
+    /// it look at, and who looks on at it beside the line's two.
+    pub talked_to: Option<(SimId, Option<Vec3>, Vec<SimId>)>,
     /// The floors the scene's rooms draw (`drawn_floor`), found once a
     /// scene (`seed`; the scene's name and room count): what feet stand on
     /// (`foot_plant`).
@@ -2929,6 +2933,7 @@ impl Cast {
             ragdolls: Ragdolls::default(),
             cuts: Vec::new(),
             eye: None,
+            talked_to: None,
             camera: None,
             drawn_floor: Default::default(),
             bolt_hits: Vec::new(),
@@ -4485,7 +4490,12 @@ impl Cast {
                 Some((id, offset))
             })
             .collect();
+        let talked_to = self.talked_to.take();
         let head_world = |id: SimId, origin: [f32; 3]| {
+            // The player of a first-person conversation: its own eyes.
+            if let Some((_, Some(eyes), _)) = talked_to.as_ref().filter(|(me, ..)| *me == id) {
+                return *eyes;
+            }
             soles(origin)
                 + heads
                     .get(&id)
@@ -4607,6 +4617,25 @@ impl Cast {
             } else {
                 None
             };
+            // Onlookers of a first-person conversation, at the player.
+            let talk_look = talk_look.or_else(|| {
+                let (me, _, onlookers) = talked_to.as_ref().filter(|_| head_look)?;
+                if still || !at.alive || blasted.is_some() || !onlookers.contains(&id) {
+                    return None;
+                }
+                let newest = newest?;
+                let objects = objects.get_or_init(|| Instances::in_snapshot(level, newest));
+                let arc = head_look::creature_arc(objects, entity(newest, id)?)
+                    .filter(|arc| *arc > 0.0)?;
+                let facing = member.figure.yaw().unwrap_or(at.view[1]);
+                let eyes = head_of(*me)?;
+                let head = head_world(id, at.origin);
+                head_look::onlooker_turns(head, facing, eyes, arc).then_some(Gaze {
+                    at: eyes,
+                    arc: (arc, arc_v),
+                    speed: head_look::TALK_TURN_DEG_S,
+                })
+            });
             let glancing = newest.filter(|_| head_look).and_then(|newest| {
                 let entity = entity(newest, id)?;
                 let player = matches!(entity.kind, Kind::Avatar(_)) || newest.played(entity);

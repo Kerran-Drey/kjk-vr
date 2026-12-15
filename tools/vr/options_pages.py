@@ -229,6 +229,8 @@ PAGES = [
    m("terminal_distance","Distance",0.4,2.0,0.05),
    m("terminal_down","Below eyes",-0.2,1.0,0.05),
    deg("terminal_angle","Angle",0,90,5),
+   ("#","Conversations"),
+   named("talk_first_person","Talk view",[(0,"Game cameras"),(1,"Own eyes")]),
    ("#","Conversation box"),
    share("talk_column","Text width",300,1200,20,0),
    x("talk_scale","Size",0.3,2.0,0.05),
