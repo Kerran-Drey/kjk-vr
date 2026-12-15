@@ -154,6 +154,8 @@ pub(crate) struct FirstPerson {
     eyes: BTreeMap<usize, Option<HungEyes>>,
     /// Each body's head, by scene model.
     heads: BTreeMap<usize, Option<Head>>,
+    /// The body whose head was last logged (`head_report`), by scene model.
+    reported: Option<usize>,
 }
 
 /// What the eye follows this frame.
@@ -241,6 +243,51 @@ struct OwnHead {
     parts: Vec<usize>,
     split_nodes: Vec<usize>,
     eyes: Option<Vec3>,
+}
+
+/// What first person makes of `body`'s head, for the log (the VR fork's, to
+/// see why a suit's helmet shows or the view stays behind it): the hook and
+/// the bone found, what is kept from the eye, and how high each mesh that
+/// still shows reaches at rest (metres, the highest first): one as high as
+/// the whole body is a helmet left before the eyes.
+fn head_report(body: &ModelIr, head: Option<&Head>) -> String {
+    let name = |node: usize| body.nodes.get(node).map_or("?", |node| node.name.as_str());
+    let own = head.and_then(|head| head.own.as_ref());
+    let hidden = |node: usize| {
+        own.is_some_and(|own| own.parts.iter().any(|&part| node_under(body, node, part)))
+    };
+    let mut shown: Vec<(&str, f32)> = body
+        .meshes
+        .iter()
+        .filter(|mesh| !hidden(mesh.node))
+        .filter_map(|mesh| {
+            let world = to_mat4(&body.nodes.get(mesh.node)?.world);
+            let top = (mesh.positions.iter())
+                .map(|p| world.transform_point3(Vec3::from_array(*p)).z)
+                .reduce(f32::max)?;
+            Some((name(mesh.node), top))
+        })
+        .collect();
+    shown.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let shown: Vec<String> = (shown.iter())
+        .map(|(mesh, top)| format!("{mesh} {top:.2} m"))
+        .collect();
+    let names = |nodes: &[usize]| nodes.iter().map(|&node| name(node)).collect::<Vec<_>>();
+    let Some(head) = head else {
+        return format!(
+            "first person: {} has no head by its nodes' names, so the chase camera keeps the view; its meshes: {shown:?}",
+            body.name
+        );
+    };
+    format!(
+        "first person: {}: head hook {:?}, head bone {:?}, its own eyes found: {}; kept from the eye: {:?}, split: {:?}; its other meshes (a split one's head still counted): {shown:?}",
+        body.name,
+        head.hook.map(name),
+        own.map(|own| name(own.bone)),
+        own.is_some_and(|own| own.eyes.is_some()),
+        own.map_or_else(Vec::new, |own| names(&own.parts)),
+        own.map_or_else(Vec::new, |own| names(&own.split_nodes)),
+    )
 }
 
 fn node_under(body: &ModelIr, mut node: usize, above: usize) -> bool {
@@ -507,7 +554,14 @@ impl FirstPerson {
             .heads
             .entry(model)
             .or_insert_with(|| Head::of(&drawn.scene.models.get(model)?.ir))
-            .clone()?;
+            .clone();
+        if self.reported != Some(model)
+            && let Some(placed) = drawn.scene.models.get(model)
+        {
+            info!("{}", head_report(&placed.ir, head.as_ref()));
+            self.reported = Some(model);
+        }
+        let head = head?;
         let node = |index: usize| nodes.get(index).copied();
         let hook = head.hook.and_then(node);
         let hung = hook.map_or_else(Vec::new, |hook| (drawn.hung)(hook));
