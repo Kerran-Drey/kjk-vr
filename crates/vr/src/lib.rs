@@ -28,6 +28,7 @@ pub mod components;
 mod controls;
 mod laser;
 mod mirror;
+mod motion;
 mod panel;
 pub mod profiles;
 
@@ -200,6 +201,7 @@ impl Plugin for VrPlugin {
                 panel::PanelPlugin,
                 laser::LaserPlugin,
                 mirror::MirrorPlugin,
+                motion::MotionPlugin,
             ))
             .add_systems(
                 PreUpdate,
