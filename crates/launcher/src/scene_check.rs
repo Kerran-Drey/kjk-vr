@@ -3066,7 +3066,9 @@ fn parent(
     let started = std::time::Instant::now();
     let modules = if modules.is_empty() {
         let anims = Arc::new(sim::motion::AnimTable::stand_in());
-        Installer::new(discovery, game, anims)?.modules()
+        Installer::new(discovery, game, anims)?
+            .base_resolver()?
+            .all_modules()
     } else {
         modules.to_vec()
     };
@@ -3433,6 +3435,7 @@ pub fn probes() -> sim::probe::Checks {
         owner: script_ncs::vm::ObjectId(2),
         pc: script_ncs::vm::ObjectId(1),
         asker: script_ncs::vm::ObjectId(1),
+        partner: script_ncs::vm::ObjectId::INVALID,
         entry: 0,
         speaker: script_ncs::vm::ObjectId(2),
         replies: Vec::new(),

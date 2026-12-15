@@ -1,32 +1,53 @@
 name: wasm-determinism
 
 # The WASM mod host on Linux, Windows and macOS (docs/WASM.md). Each system
-# builds the test guests and the sample mod Sith Bleed's module from source
-# and runs the approved tests `phase2a3_wasm_host`, `phase2a3_wasm_mods` and
-# `phase2a3_mod_abi_layout`, and `phase2a3_wasm_timing`, which then times
-# the arena's step with WASM hooks and writes the times into the job's
-# summary. The tests pin the digests of the modules' bytes
-# and of the outputs and fuel of fixed calls, so each system fails on its
-# own when its outputs differ. The last job also compares the digest files
-# of the three systems line by line. The tests `phase2a3_wasm_host` and
-# `phase2a3_wasm_mods` need the cargo feature `wasm` of `approved_tests`,
-# so the `ci` workflow's tests job does not build Wasmtime and does not run
-# them. This workflow is where they run. It runs only when the host, the
-# value types, the hook traits, the code that loads a profile's modules,
-# their tests, the test crate's manifest, Sith Bleed's module, the trig
-# functions the host imports, the Rust version, the locked crate versions or
-# this file change, because a macOS minute counts ten times on GitHub's free
-# plan. The runners have no game data, so the probe group `sith bleed`,
-# which needs a KOTOR 2 install, does not run here.
+# builds the test guests and the sample mods Sith Bleed and Sith Bleed HUD from
+# source and runs the approved tests `phase2a3_wasm_host`, `phase2a3_wasm_mods`,
+# `phase2a3_mod_abi_layout`, `phase2a3_wasm_timing`, `phase3_handshake`,
+# `phase3_mod_notices`, `phase3_view_wasm` and `phase3_sample_view_mod`. It
+# then times the arena's step with WASM hooks and writes the times into the
+# job's summary. The tests pin the digests of the modules' bytes and of the
+# outputs and fuel of fixed calls, so each system fails on its own when its
+# outputs differ. The last job also compares the digest files of the three
+# systems line by line. `phase3_handshake` runs here too so the Windows path
+# and symbolic link checks run on all three operating systems. The `ci`
+# workflow's tests job does not build Wasmtime and skips the `wasm`-gated
+# targets, so this workflow runs them whenever the WASM host, ABI types,
+# sample mod files, sim hook and notice sources, manifest reader, test crate
+# helpers, trig imports, Rust toolchain, locked crate versions or this file
+# change, because a macOS minute counts ten times on GitHub's free plan. The
+# runners have no game data, so the probe group `sith bleed`, which needs a
+# KOTOR 2 install, does not run here.
 on:
   push:
     branches: [main]
     paths:
       - "crates/wasm_host/**"
+      - "crates/script_host/**"
+      - "crates/saves/**"
+      - "crates/net/src/codec*"
+      - "crates/net/src/mod_sync.rs"
+      - "crates/record/src/pkg*"
+      - "crates/record/src/trust.rs"
+      - "crates/vfs/src/**"
       - "samples/mods/sith-bleed/wasm/**"
+      - "samples/mods/sith-bleed-hud/**"
+      - "samples/mods/target-lock-on/**"
+      - "samples/mods/saber-blaster-stance/**"
+      - "samples/mods/mandalorian-jetpack/**"
+      - "samples/mods/bounty-board/**"
+      - "crates/sim/src/motion/**"
       - "crates/mod_abi/**"
-      - "crates/approved_tests/tests/phase2a3_*"
+      - "crates/approved_tests/src/lib.rs"
+      - "crates/approved_tests/tests/**/phase2a3_*"
+      - "crates/approved_tests/tests/**/phase3_*"
+      - "crates/approved_tests/tests/**/phase4_*"
+      - "crates/approved_tests/tests/**/mod_*"
+      - "crates/approved_tests/tests/wasm/main.rs"
+      - "crates/sim/src/hooks.rs"
+      - "crates/sim/src/notice.rs"
       - "crates/sim/src/timing.rs"
+      - "crates/record/src/manifest.rs"
       - "crates/approved_tests/Cargo.toml"
       - "crates/sim_core/**"
       - "crates/session/src/mod_hooks.rs"
@@ -38,10 +59,31 @@ on:
     types: [opened, synchronize, reopened, closed]
     paths:
       - "crates/wasm_host/**"
+      - "crates/script_host/**"
+      - "crates/saves/**"
+      - "crates/net/src/codec*"
+      - "crates/net/src/mod_sync.rs"
+      - "crates/record/src/pkg*"
+      - "crates/record/src/trust.rs"
+      - "crates/vfs/src/**"
       - "samples/mods/sith-bleed/wasm/**"
+      - "samples/mods/sith-bleed-hud/**"
+      - "samples/mods/target-lock-on/**"
+      - "samples/mods/saber-blaster-stance/**"
+      - "samples/mods/mandalorian-jetpack/**"
+      - "samples/mods/bounty-board/**"
+      - "crates/sim/src/motion/**"
       - "crates/mod_abi/**"
-      - "crates/approved_tests/tests/phase2a3_*"
+      - "crates/approved_tests/src/lib.rs"
+      - "crates/approved_tests/tests/**/phase2a3_*"
+      - "crates/approved_tests/tests/**/phase3_*"
+      - "crates/approved_tests/tests/**/phase4_*"
+      - "crates/approved_tests/tests/**/mod_*"
+      - "crates/approved_tests/tests/wasm/main.rs"
+      - "crates/sim/src/hooks.rs"
+      - "crates/sim/src/notice.rs"
       - "crates/sim/src/timing.rs"
+      - "crates/record/src/manifest.rs"
       - "crates/approved_tests/Cargo.toml"
       - "crates/sim_core/**"
       - "crates/session/src/mod_hooks.rs"
@@ -97,9 +139,11 @@ jobs:
         env:
           KJK_WASM_DIGESTS: ${{ runner.temp }}/digests/host.txt
           KJK_WASM_MOD_DIGESTS: ${{ runner.temp }}/digests/sith-bleed.txt
+          KJK_SCRIPT_DIGESTS: ${{ runner.temp }}/digests/scripts.txt
         run: |
           mkdir -p "${{ runner.temp }}/digests"
-          cargo test --release -p approved_tests --features wasm --test phase2a3_wasm_host --test phase2a3_wasm_mods --test phase2a3_mod_abi_layout --test phase2a3_wasm_timing -- --nocapture
+          cargo test --release -p approved_tests --features wasm,script-mods --test wasm --test phase4_script_determinism -- --nocapture
+          cargo test --release -p approved_tests --features wasm,script-mods --test suite -- --nocapture phase2a3_mod_abi_layout:: phase3_handshake:: phase4_interop_events:: phase4_save_lifecycle:: phase4_kjkmod_security:: phase4_net_mod_sync::
 
       # The step and rewind time of the proving ground with 40 and 160
       # characters, with no hooks, a native hook and a WASM guest: a status
@@ -114,7 +158,7 @@ jobs:
         env:
           KJK_WASM_TIMING: ${{ runner.temp }}/timing.md
         run: |
-          cargo test --release -p approved_tests --features wasm --test phase2a3_wasm_timing -- --nocapture --test-threads=1
+          cargo test --release -p approved_tests --features wasm --test wasm -- phase2a3_wasm_timing:: --nocapture --test-threads=1
           cat "$KJK_WASM_TIMING" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4

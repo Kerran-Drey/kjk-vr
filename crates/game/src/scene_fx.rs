@@ -18,8 +18,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::shader_checks::load_internal_asset;
 use asset_ja::fx::{self, Kind, Rng};
-use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
+use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
@@ -88,6 +89,7 @@ impl Material for RefractionMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.label = Some(crate::detail_normals::TRANSMISSIVE_LABEL.into());
         descriptor.primitive.cull_mode = None;
         // The game draws the model with its entity alpha forced, which
         // overrides the shader's `blendFunc GL_SRC_ALPHA GL_SRC_COLOR` with

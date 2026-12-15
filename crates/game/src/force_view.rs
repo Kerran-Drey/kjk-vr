@@ -290,7 +290,7 @@ fn draw(
     // The own character's tracked hands (VR: `Command::left_hand`,
     // `Command::hand`), which its powers leave from as the sim casts them.
     let me = crate::cast::me(current, seat.map_or(sim::Seat(0), |seat| seat.0));
-    let tracked = camera_aim.map_or([None; 2], |aim| [aim.1[1], aim.1[0]]);
+    let tracked = camera_aim.map_or([None; 2], |aim| [aim.2[1], aim.2[0]]);
     let level = &swap.level;
     // The doors as they stand, found only when a bolt is traced.
     let doors = std::cell::OnceCell::new();
@@ -311,7 +311,7 @@ fn draw(
     let eye = view.eye();
     let mut batches = BTreeMap::new();
     for (entity, t) in casters {
-        let (Some(fighter), Some(ps)) = (entity.fighter, entity.player) else {
+        let (Some(fighter), Some(ps)) = (entity.fighter.as_ref(), entity.player.as_ref()) else {
             continue;
         };
         if !fighter.alive() {
@@ -331,7 +331,7 @@ fn draw(
                 .and_then(|spots| spots[location as usize])
                 .and_then(|node| places.get(node).ok())
                 .map_or_else(
-                    || Vec3::from_array(sim::combat::mind::chest(&ps)),
+                    || Vec3::from_array(sim::combat::mind::chest(ps)),
                     |place| to_game * place.translation() / UNIT,
                 )
         };
@@ -353,7 +353,7 @@ fn draw(
             let held = tracked[side].filter(|_| Some(entity.id) == me);
             let (hand, view) = match held {
                 Some(aim) => (
-                    Vec3::from_array(aim.point(sim::combat::mind::crosshair(&ps))),
+                    Vec3::from_array(aim.point(sim::combat::mind::crosshair(ps))),
                     aim.view(),
                 ),
                 None => (spot(location), ps.view),

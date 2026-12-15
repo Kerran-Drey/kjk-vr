@@ -25,6 +25,9 @@ use crate::vm::{BreakButton, ViewModel};
 const DESKTOP: &str = "BTN_QUITDESKTOP";
 /// The button to the Interface page, made from `BTN_SOUND` (`shape`).
 const INTERFACE: &str = crate::screens::options::INTERFACE_BUTTON;
+/// The VR fork's button to the Virtual Reality pages, made from the
+/// Interface button (`shape`); a VR build's only.
+const VR: &str = crate::screens::options::VR_BUTTON;
 /// The box that asks before quitting, and what it quits to.
 const ASK: &str = "quit_confirm";
 const TO_MENU: &str = "menu";
@@ -53,6 +56,11 @@ impl Page for OptionsInGame {
             "BTN_QUIT" => text(strings::QUIT_TO_MENU),
             DESKTOP => text(strings::QUIT_TO_DESKTOP),
             INTERFACE => text(strings::INTERFACE),
+            VR if vm.vr => text(crate::screens::options::VR_LABEL),
+            VR => ControlState {
+                hidden: true,
+                ..ControlState::default()
+            },
             _ => ControlState::default(),
         }
     }
@@ -76,6 +84,7 @@ impl Page for OptionsInGame {
             "BTN_GRAPHICS" => out.push(Intent::Open("options_graphics")),
             "BTN_SOUND" => out.push(Intent::Open("options_sound")),
             INTERFACE => out.push(Intent::Open("options_interface")),
+            VR if vm.vr => out.push(Intent::Open("options_vr")),
             _ => {}
         }
     }
@@ -84,9 +93,18 @@ impl Page for OptionsInGame {
         Some("BTN_GAMEPLAY")
     }
 
+    /// Save Game; where the game may not be saved now, Load Game; where no
+    /// game may be loaded either, Gameplay.
+    fn first_focuses(&self, _: &ViewModel) -> Vec<String> {
+        ["BTN_SAVEGAME", "BTN_LOADGAME", "BTN_GAMEPLAY"]
+            .map(str::to_string)
+            .to_vec()
+    }
+
     /// `BTN_QUIT`'s copy one button's pitch below it (`copy_below`), and
     /// the Interface page's button under Sound, as on the main options
-    /// page. The two quit buttons move down a pitch to make room for it.
+    /// page, and the VR fork's Virtual Reality button under that. The two
+    /// quit buttons move down two pitches to make room for them.
     fn shape(&self, gui: &mut Gui) {
         crate::screens::copy_below(gui, "BTN_QUIT", DESKTOP);
         let (Some(sound), Some(graphics)) = (gui.find("BTN_SOUND"), gui.find("BTN_GRAPHICS"))
@@ -100,10 +118,11 @@ impl Page for OptionsInGame {
         );
         for control in &mut gui.controls {
             if control.extent.left == left && control.extent.top > below {
-                control.extent.top += pitch;
+                control.extent.top += 2 * pitch;
             }
         }
         crate::screens::copy_below(gui, "BTN_SOUND", INTERFACE);
+        crate::screens::copy_below(gui, INTERFACE, VR);
     }
 }
 

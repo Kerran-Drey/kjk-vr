@@ -21,6 +21,7 @@
 use std::collections::BTreeSet;
 
 use bevy::mesh::skinning::{SkinnedMesh as Skin, SkinnedMeshInverseBindposes};
+use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use ragdoll::cut::{Cut, Wound};
 
@@ -294,7 +295,7 @@ fn cut_hand(
         let Ok((mesh, skin, material, tag)) = skins.get(entity) else {
             continue;
         };
-        let Some(whole) = meshes.get(&mesh.0).and_then(crate::severing::piece) else {
+        let Some(whole) = meshes.get(&mesh.0).and_then(piece) else {
             continue;
         };
         let Some(inverse) = bindposes.get(&skin.inverse_bindposes) else {
@@ -486,7 +487,7 @@ pub(super) fn hands_only(
         let Ok((mesh, skin, material, tag)) = skins.get(entity) else {
             continue;
         };
-        let Some(mut rest) = meshes.get(&mesh.0).and_then(crate::severing::piece) else {
+        let Some(mut rest) = meshes.get(&mesh.0).and_then(piece) else {
             continue;
         };
         let Some(inverse) = bindposes.get(&skin.inverse_bindposes) else {
@@ -796,4 +797,37 @@ mod tests {
                 .is_none()
         );
     }
+}
+
+/// A skinned Bevy mesh as a cut piece; `None` if it is not one (the body's
+/// meshes that the hands are cut from).
+fn piece(mesh: &Mesh) -> Option<ragdoll::cut::SkinnedMesh> {
+    let floats3 = |attribute| match mesh.attribute(attribute)? {
+        VertexAttributeValues::Float32x3(values) => Some(values.clone()),
+        _ => None,
+    };
+    let joints = match mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)? {
+        VertexAttributeValues::Uint16x4(values) => values.clone(),
+        _ => return None,
+    };
+    let weights = match mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)? {
+        VertexAttributeValues::Float32x4(values) => values.clone(),
+        _ => return None,
+    };
+    let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+        Some(VertexAttributeValues::Float32x2(values)) => values.clone(),
+        _ => Vec::new(),
+    };
+    let indices = match mesh.indices()? {
+        Indices::U32(values) => values.clone(),
+        Indices::U16(values) => values.iter().map(|&i| u32::from(i)).collect(),
+    };
+    Some(ragdoll::cut::SkinnedMesh {
+        positions: floats3(Mesh::ATTRIBUTE_POSITION)?,
+        normals: floats3(Mesh::ATTRIBUTE_NORMAL).unwrap_or_else(Vec::new),
+        uvs,
+        joints,
+        weights,
+        indices,
+    })
 }

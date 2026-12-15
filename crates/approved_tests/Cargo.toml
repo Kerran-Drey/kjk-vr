@@ -19,19 +19,38 @@ audio = { workspace = true, features = ["probes"] }
 bink = { workspace = true, features = ["probes"] }
 bumps.workspace = true
 collision = { workspace = true, features = ["probes"] }
+combat_action = { workspace = true, features = ["probes"] }
+combat_api.workspace = true
+combat_builtin = { workspace = true, features = ["combat-action", "combat-rtwp", "probes"] }
+combat_rtwp = { workspace = true, features = ["mock-host"] }
+combat_rtwp_types.workspace = true
+# The `--cmds` script parser (`console::parse`), which builds Bevy: only
+# with `--features rig`.
+console = { workspace = true, optional = true }
 commands = { workspace = true, features = ["probes"] }
 collision_odyssey = { workspace = true, features = ["probes"] }
+fmt_ja.workspace = true
 fmt_odyssey.workspace = true
+glam.workspace = true
+level_data.workspace = true
 loose = { workspace = true, features = ["probes"] }
 loose_wear.workspace = true
-net = { workspace = true, features = ["probes"] }
+map_build.workspace = true
+# `vanilla_save_reader` builds Nintendo Switch files (zlib) and zips.
+miniz_oxide.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
+mod_abi.workspace = true
+net = { workspace = true, features = ["probes", "relay"] }
 original_find.workspace = true
 patcher.workspace = true
+# `perf_job_areas`: the perf server's area files.
+perf_job.workspace = true
 ragdoll = { workspace = true, features = ["probes"] }
 record.workspace = true
 # `replay_corpus_*`: the replay corpus's tool, without kjk or game data.
 replay_corpus.workspace = true
 rules.workspace = true
+save_import.workspace = true
 saves = { workspace = true, features = ["probes"] }
 script_ncs = { workspace = true, features = ["probes"] }
 serde_json.workspace = true
@@ -43,41 +62,72 @@ session.workspace = true
 store.workspace = true
 sim = { workspace = true, features = ["probes"] }
 sim_core.workspace = true
-ui = { workspace = true, features = ["probes"] }
+studio_core.workspace = true
+tracing.workspace = true
+ui.workspace = true
+ui_probes.workspace = true
 vfs = { workspace = true, features = ["probes"] }
+xtask = { path = "../../xtask" }
 # The WASM mod host and the adversarial modules its test builds
 # (`phase2a3_wasm_host`), a profile's WASM mods (`phase2a3_wasm_mods`,
 # `session/wasm-mods`) and the step time with WASM hooks
 # (`phase2a3_wasm_timing`): only with `--features wasm`, which the workflow
 # `wasm-determinism` passes. The `ci` tests job leaves Wasmtime out.
 wasm_host = { workspace = true, optional = true }
+script_host = { workspace = true, optional = true }
 wasm-encoder = { version = "=0.263.0", optional = true }
 # The rig's timelines live in kjk's library and the weapon holdings in the
 # game's, both of which build Bevy: only with `--features rig`
 # (timeline_jolt_ceilings, weapon_holdings), never in CI.
 launcher = { path = "../launcher", optional = true }
 game = { workspace = true, optional = true }
+game_action_hud = { workspace = true, optional = true }
+game_rtwp_hud = { workspace = true, optional = true }
 # The save editor's API: only with `--features editor` (save_edits), run by
 # editor.yml when the editor changes, never by the engine's own suite.
 edit = { workspace = true, features = ["probes"], optional = true }
 save_editor = { workspace = true, features = ["probes"], optional = true }
 
 [features]
-rig = ["dep:launcher", "dep:game"]
+rig = [
+    "dep:launcher",
+    "dep:game",
+    "dep:game_action_hud",
+    "dep:game_rtwp_hud",
+    "dep:console",
+    "launcher/probes",
+    "game/probes",
+    "game_action_hud/probes",
+    "game_rtwp_hud/probes",
+]
 editor = ["dep:edit", "dep:save_editor"]
 wasm = ["dep:wasm_host", "dep:wasm-encoder", "session/wasm-mods"]
+script-mods = ["dep:script_host", "session/script-mods"]
 
+# Each folder in `tests/` with a `main.rs` is one test binary that holds the
+# files of that folder. The WASM mod host's tests (`tests/wasm`): only with
+# `--features wasm`, which the workflow `wasm-determinism` passes.
 [[test]]
-name = "phase2a3_wasm_host"
+name = "wasm"
 required-features = ["wasm"]
 
 [[test]]
-name = "phase2a3_wasm_mods"
-required-features = ["wasm"]
+name = "phase4_script_determinism"
+required-features = ["script-mods"]
 
+# The tests of `tests/rig` read the game's library. They run by hand with
+# `--features rig`, never in CI. They are the kjk Studio port's baseline
+# probes, the look files' weather keys (`game::look_file`) and the steps of
+# a dismemberment cut.
 [[test]]
-name = "phase2a3_wasm_timing"
-required-features = ["wasm"]
+name = "rig"
+required-features = ["rig"]
+
+# The save editor's window for importing saves of the original games: only
+# with the editor's API, like `save_edits`.
+[[test]]
+name = "editor"
+required-features = ["editor"]
 
 [lints]
 workspace = true

@@ -824,8 +824,11 @@ pub fn row_clips(rows: &[(String, bool)]) -> impl Iterator<Item = (u16, &str)> {
 /// another type finds no row for these and plays nothing. The table is
 /// that mapping for the rows scripts cannot name: `Nod_No` is row 467,
 /// `nodno`; `Collapse` the collapsed loop (`Collapselp`), played once as
-/// its dialog row says.
+/// its dialog row says; and `Choked` (both games' `dialoganimations.2da`
+/// row 150, `looping = 1`) maps to `LOOPED + 72` (`20072`) because
+/// `ANIMATION_LOOPING_CHOKE` shares `116` with the fire-and-forget range.
 pub const DIALOG_CLIPS: &[(&str, u16, &str)] = &[
+    ("Choked", LOOPED + 72, "choke"),
     ("Touch_Heart", 10_462, "touchheart"),
     ("Roll_Eyes", 10_463, "rolleyes"),
     ("Use_Item_On_Other", 10_464, "itemequip"),
@@ -1192,6 +1195,17 @@ pub fn head_arc_h(appearances: &TwoDa, row: usize) -> f32 {
         Some(0) => 0.0,
         _ => appearances.float(row, "head_arc_h").unwrap_or(0.0),
     }
+}
+
+/// Whether a body of `appearance.2da` row `appearance` never stands, walks
+/// or runs with the injured clips (`DisableInjuredAnim` is 1). KOTOR reads
+/// this column into the flag that its injured test checks first. In K1 only
+/// the three Darth Malak rows set it. A blank cell counts as 0.
+pub fn injured_anim_off(source: &dyn Source, appearance: u32, tables: &mut Tables) -> bool {
+    tables
+        .get(source, "appearance")
+        .and_then(|appearances| appearances.int(appearance as usize, "disableinjuredanim"))
+        .is_some_and(|value| value != 0)
 }
 
 /// How far (degrees) a body of `appearance.2da` row `appearance` turns its

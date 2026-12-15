@@ -20,7 +20,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::material::OdysseyMaterial;
 
-use bevy::asset::{load_internal_asset, uuid_handle};
+use crate::shader_checks::load_internal_asset;
+use bevy::asset::uuid_handle;
 use bevy::camera::{MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::core_3d::{
     AlphaMask3d, Opaque3d, Transparent3d, main_opaque_pass_3d, main_transparent_pass_3d,
@@ -341,6 +342,7 @@ fn draw_after_transparent(
     world: &World,
     view: ViewQuery<DrawnView>,
     phases: Res<ViewSortedRenderPhases<Transmissive3d>>,
+    pass_times: Option<Res<crate::pass_times::PassTimes>>,
     mut ctx: RenderContext,
 ) {
     let view_entity = view.entity();
@@ -352,11 +354,17 @@ fn draw_after_transparent(
         return;
     }
     copy_frame(&mut ctx, camera, target, transmission);
+    let pairs = pass_times
+        .as_deref()
+        .and_then(|times| times.pairs("transmissive", 1));
+    if let (Some(times), Some(pairs)) = (&pass_times, &pairs) {
+        times.tie(ctx.command_encoder(), target.main_texture_view(), pairs);
+    }
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("distortions_after_transparent"),
         color_attachments: &[Some(target.get_color_attachment())],
         depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-        timestamp_writes: None,
+        timestamp_writes: pairs.as_ref().map(|pairs| pairs.render(0)),
         occlusion_query_set: None,
         multiview_mask: None,
     });
@@ -440,6 +448,7 @@ impl Material for HeatHazeMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.label = Some(crate::detail_normals::TRANSMISSIVE_LABEL.into());
         descriptor.primitive.cull_mode = None;
         if let Some(fragment) = descriptor.fragment.as_mut() {
             for target in fragment.targets.iter_mut().flatten() {

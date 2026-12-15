@@ -903,13 +903,13 @@ pub(super) fn hold(
                 sent[0].is_some(),
             );
         }
-        camera_aim.1 = sent;
+        camera_aim.2 = sent;
         // The 1:1 blades by the sim's blade slots: the right hand's first
         // blade, then a staff's other end or the left hand's blade.
         let one_to_one = settings.one_to_one >= 0.5 && !menu && taken.body.is_some();
         let [right, left] = held_blades;
         let slots = [right[0], right[1].or(left[0])];
-        camera_aim.2 = if one_to_one {
+        camera_aim.3 = if one_to_one {
             slots.map(|slot| {
                 slot.zip(crosshair)
                     .map(|((at, way), crosshair)| hand_aim(at, way, crosshair))

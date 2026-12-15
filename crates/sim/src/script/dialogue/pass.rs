@@ -79,10 +79,7 @@ pub(in crate::script) fn advance(step: &mut Step) {
             continue;
         }
         let library = step.library;
-        let skippable = now >= c.shown_ms + skip_after_ms
-            && library
-                .dialogue(&c.dialog)
-                .is_some_and(|dlg| skippable(dlg, c.entry));
+        let skippable = super::skip_ends_line(library, c, now, skip_after_ms);
         // Its listener answers as soon as replies are offered (the line
         // played, `offer_replies`); another once the replies are up
         // (one sent for the line before, arriving late, takes nothing).
@@ -116,7 +113,7 @@ pub(in crate::script) fn advance(step: &mut Step) {
                     step.mark(seat, answer.by, nth);
                 }
             }
-            Pick::Skip if !waiting && skippable && answer.by != ObjectId::INVALID => {
+            Pick::Skip if skippable && answer.by != ObjectId::INVALID => {
                 answered.push(id);
                 step.played(id);
             }
@@ -306,6 +303,16 @@ impl Engine<'_> {
                 {
                     return Value::Int(0);
                 }
+                // TSL's routine takes a fifteenth argument,
+                // `bDontClearAllActions`. Unless it is TRUE, TSL's executable
+                // clears the caller's actions as `ClearAllActions` does, at
+                // the call and before it queues the conversation. A walk, a
+                // jump or a wait the script queued on the caller just before
+                // is dropped, and the conversation begins at once. K1's
+                // routine takes eleven arguments and clears nothing here.
+                if args.len() > 14 && int(args, 14) == 0 {
+                    self.clear_all(caller);
+                }
                 let with = object(args, 0);
                 self.queue(
                     caller,
@@ -391,6 +398,7 @@ impl Engine<'_> {
                     owner: caller,
                     pc,
                     asker,
+                    partner: ObjectId::INVALID,
                     dialog,
                     bark: false,
                     cue: self.event.cue,
@@ -405,6 +413,7 @@ impl Engine<'_> {
                         owner: caller,
                         pc: view.first_main_character(&self.state.party),
                         asker: ObjectId::INVALID,
+                        partner: ObjectId::INVALID,
                         dialog,
                         bark: true,
                         cue: None,
@@ -565,6 +574,8 @@ impl Step<'_> {
     /// game]. A companion in the party is not such a one: the script
     /// passes it as the one conversed with, and the asker's DLG plays
     /// (the Endar Spire's room-3 door opened by Trask).
+    /// When neither side is a player, the side that is not the owner is its
+    /// other party (`Start::partner`), if that side is a creature.
     pub(in crate::script) fn converse(
         &mut self,
         who: ObjectId,
@@ -586,24 +597,38 @@ impl Step<'_> {
         let guests = (view.seats.iter()).filter(|(seat, _)| *seat != crate::world::LEADER_SEAT.0);
         pcs.extend(guests.map(|&(_, body)| body));
         let companion = self.state.party.creatures().any(|body| body == with.0);
+        let first = view.first_main_character(&self.state.party);
+        // The other party when no player takes part (`Conversation::partner`),
+        // if it is a creature the camera can film.
+        let partner = |other: ObjectId| match view.thing(other) {
+            Some(thing) if thing.creature() => other,
+            _ => ObjectId::INVALID,
+        };
         // A companion a guest drives asking a player's character (K1's
         // `k_trg_partyinit`: Carth's `ActionStartConversation(GetFirstPC())`)
         // owns it and says its own lines, as one no seat drives does.
-        let (owner, pc) = if characters.contains(&with) && !characters.contains(&who) {
-            (who, with)
+        let (owner, pc, partner) = if characters.contains(&with) && !characters.contains(&who) {
+            (who, with, ObjectId::INVALID)
         } else if pcs.contains(&who) && with != ObjectId::INVALID {
-            (with, who)
+            (with, who, ObjectId::INVALID)
         } else if pcs.contains(&with) {
-            (who, with)
+            (who, with, ObjectId::INVALID)
         } else if with != ObjectId::INVALID && !companion && view.thing(with).is_some() {
             // TSL's `AIActionDialogObject` signals the dialog event to the
             // one conversed with, the conversation's name with it, and its
             // `OnDialog` begins it: the owner is that one, whoever asked (a
             // scene's `a_start_miraend` runs for Visquis, naming Mira, who
-            // says the lines with no `Speaker`).
-            (with, view.first_main_character(&self.state.party))
+            // says the lines with no `Speaker`), and the other party is the
+            // one who asked (Nar Shaddaa's `ref_mira`: Mira asks the
+            // refugee, who says its first line to her).
+            (with, first, partner(who))
+        } else if companion {
+            // In TSL's `BeginConversation`, run by a creature in the party,
+            // the one who asked starts the conversation with that creature.
+            // So a companion that was asked is the other party.
+            (who, first, partner(with))
         } else {
-            (who, view.first_main_character(&self.state.party))
+            (who, first, ObjectId::INVALID)
         };
         let through =
             (dialog.is_empty() && with != ObjectId::INVALID && !pcs.contains(&with) && !companion)
@@ -623,6 +648,7 @@ impl Step<'_> {
                 owner,
                 pc,
                 asker,
+                partner,
                 dialog,
                 bark: false,
                 cue,

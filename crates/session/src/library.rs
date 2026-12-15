@@ -132,6 +132,7 @@ struct StaticLibrary {
     appearance_rates: Vec<Option<(f32, f32)>>,
     regeneration: Option<sim::script::Regeneration>,
     health_regeneration: Option<sim::script::HealthRegeneration>,
+    k1_force_regeneration: Option<sim::script::K1ForceRegeneration>,
     influence: Vec<(String, u8)>,
     presentation: sim::script::Presentation,
 }
@@ -263,9 +264,10 @@ fn regeneration_from_table(
 ) -> (
     Option<sim::script::Regeneration>,
     Option<sim::script::HealthRegeneration>,
+    Option<sim::script::K1ForceRegeneration>,
 ) {
     let Some(table) = table else {
-        return (None, None);
+        return (None, None, None);
     };
     let value = |label: &str| {
         let row = table
@@ -294,7 +296,14 @@ fn regeneration_from_table(
             out_of_combat: percent(1),
         }
     });
-    (regen, health)
+    let k1_force = table.column("forceregen").map(|_| {
+        let rate = |row: usize| table.float(row, "forceregen").unwrap_or(0.0);
+        sim::script::K1ForceRegeneration {
+            in_combat: rate(0),
+            out_of_combat: rate(1),
+        }
+    });
+    (regen, health, k1_force)
 }
 
 /// TSL's `regeneration.2da` rates (`regeneration_from_table`).
@@ -474,7 +483,8 @@ fn build_static_library(
             locked: app.locked,
         };
         let regen_table = parse_twoda(source, "regeneration");
-        let (regeneration, health_regeneration) = regeneration_from_table(regen_table.as_ref());
+        let (regeneration, health_regeneration, k1_force_regeneration) =
+            regeneration_from_table(regen_table.as_ref());
         let discharges = discharges(source);
         let influence = influence(source);
         let aliens = alien_voices(source);
@@ -487,6 +497,7 @@ fn build_static_library(
             app.appearance_rates,
             regeneration,
             health_regeneration,
+            k1_force_regeneration,
             discharges,
             influence,
             aliens,
@@ -533,6 +544,7 @@ fn build_static_library(
         appearance_rates,
         regeneration,
         health_regeneration,
+        k1_force_regeneration,
         discharges,
         influence,
         aliens,
@@ -561,6 +573,7 @@ fn build_static_library(
         appearance_rates,
         regeneration,
         health_regeneration,
+        k1_force_regeneration,
         influence,
         presentation,
     })
@@ -623,40 +636,54 @@ pub fn mod_power_shapes(source: &dyn Source) -> sim::combat::force::Shapes {
 /// (`crate::mod_hooks`), then its place among that mod's styles. A style
 /// whose base style the engine does not know is left out, and `kjk mod
 /// check` reports it.
-fn saber_styles(source: &dyn Source) -> sim::combat::saber::styles::ModStyles {
+fn saber_styles(
+    source: &dyn Source,
+    feat_labels: &[(u16, String)],
+) -> sim::combat::saber::styles::ModStyles {
     use sim::combat::saber::styles::{ModStyle, ModStyles, Who};
     let declared = source.saber_styles();
     let mut styles = Vec::new();
-    for (id, base, skeleton, [damage, swing, block], player, templates, tags, (_, mod_index)) in
-        &declared
-    {
-        let mod_index = *mod_index as usize;
+    for row in &declared {
+        let mod_index = row.load_index;
         let entry = styles
             .iter()
-            .filter(|style: &&ModStyle| style.key.mod_index == mod_index as u32)
+            .filter(|style: &&ModStyle| style.key.mod_index == mod_index)
             .count();
-        let Some(base) = sim::combat::saber::Style::named(base) else {
+        let Some(base) = sim::combat::saber::Style::named(&row.base) else {
             continue;
         };
+        let unlock_feat_rows: Vec<u16> = row
+            .unlock_feats
+            .iter()
+            .filter_map(|wanted| {
+                feat_labels
+                    .iter()
+                    .find(|(_, label)| label.eq_ignore_ascii_case(wanted))
+                    .map(|(idx, _)| *idx)
+            })
+            .collect();
         styles.push(ModStyle {
-            id: id.clone(),
+            id: row.id.clone(),
             base,
-            skeleton: skeleton.clone(),
+            skeleton: row.skeleton.clone(),
             moves: sim::hooks::MoveMod {
-                damage_permille: *damage,
-                swing_time_permille: *swing,
-                block_cost_permille: *block,
+                damage_permille: row.moves[0],
+                swing_time_permille: row.moves[1],
+                block_cost_permille: row.moves[2],
             },
             who: Who {
-                player: *player,
-                templates: templates.clone(),
-                tags: tags.clone(),
+                player: row.player,
+                templates: row.templates.clone(),
+                tags: row.tags.clone(),
             },
             key: sim::hooks::HookKey {
                 priority: 0,
-                mod_index: mod_index as u32,
+                mod_index,
                 entry: entry as u32,
             },
+            unlock_feat_rows,
+            display_name: row.display_name.clone(),
+            hud_color: row.hud_color,
         });
     }
     ModStyles::of(styles)
@@ -854,7 +881,7 @@ pub(crate) fn script_library(
         static_lib.feat_labels.clone(),
     )
     .with_shapes(power_shapes(source, &static_lib.spell_labels))
-    .with_styles(saber_styles(source))
+    .with_styles(saber_styles(source, &static_lib.feat_labels))
     .with_lent_icons(static_lib.lent_icons.clone(), lent_scripts)
     .with_dialogues(gathered.dialogues, voices)
     .with_camera_clips(clips)
@@ -872,6 +899,7 @@ pub(crate) fn script_library(
     .with_appearance_rates(static_lib.appearance_rates.clone())
     .with_regeneration(static_lib.regeneration)
     .with_health_regeneration(static_lib.health_regeneration)
+    .with_k1_force_regeneration(static_lib.k1_force_regeneration)
     .with_influence(static_lib.influence.clone())
     .with_presentation(static_lib.presentation.clone());
     Some(Library {
@@ -923,25 +951,30 @@ fn camera_clips(
 /// for, and the constant each plays: the one whose name ends with the
 /// row's (`Scratch_Head` `PAUSE_SCRATCH_HEAD`, `animations.2da`'s
 /// `Idle_Scratch_Head`; `Drunk` `PAUSE_DRUNK`), the first of the numbered
-/// ones (`Victory` `VICTORY1`, `Victory_Taunt`), the looping one a row
-/// ending `_LP` asks for (`Use_Computer_LP`, `Use_Computer_Loop`), and the
-/// choke for `Choked` (`Choke`).
-/// TSL's own rows (`Nod_No`, `Shrug`, `Point`, …) play the engine clips
-/// `asset_odyssey::creature::DIALOG_CLIPS` names.
+/// ones (`Victory` `VICTORY1`, `Victory_Taunt`), and the looping one a row
+/// ending `_LP` asks for (`Use_Computer_LP`, `Use_Computer_Loop`).
+/// `Choked` (whose `ANIMATION_LOOPING_CHOKE` constant `116` collides with
+/// the fire-and-forget range) and TSL's own rows (`Nod_No`, `Shrug`,
+/// `Point`, …) play the engine clips `asset_odyssey::creature::DIALOG_CLIPS`
+/// names.
 const DIALOG_ALIASES: &[(&str, &str)] = &[
     ("VICTORY", "ANIMATION_FIREFORGET_VICTORY1"),
     ("SCRATCH_HEAD", "ANIMATION_FIREFORGET_PAUSE_SCRATCH_HEAD"),
     ("DRUNK", "ANIMATION_LOOPING_PAUSE_DRUNK"),
     ("USE_COMPUTER_LP", "ANIMATION_LOOPING_USE_COMPUTER"),
-    ("CHOKED", "ANIMATION_LOOPING_CHOKE"),
 ];
 
 /// Each `dialoganimations.2da` row's animation: the script constant named
 /// for its `name` (`Talk_Forceful` is `ANIMATION_LOOPING_TALK_FORCEFUL`,
-/// `Bow` `ANIMATION_FIREFORGET_BOW`), else the one `DIALOG_ALIASES` gives
-/// it, else TSL's engine clip for the row (`creature::DIALOG_CLIPS`); none
-/// where the row is empty or none of them names an animation.
-fn dialog_animations(source: &dyn Source, catalog: &script_ncs::Catalog) -> Vec<Option<u16>> {
+/// `Bow` `ANIMATION_FIREFORGET_BOW`), probing `ANIMATION_FIREFORGET_` first
+/// when the row marks `fireforget = 1` and `looping = 0` (so row 125
+/// `Use_Computer` picks one-shot `113` instead of looping `15`, while row 33
+/// `Worship` falls back to looping `4` since neither game defines a
+/// fire-and-forget worship constant), else the one `DIALOG_ALIASES` gives
+/// it, else the engine clip `creature::DIALOG_CLIPS` names (`Choked` ->
+/// `LOOPED + 72` and TSL's own gesture rows); none where the row is empty
+/// or none of them names an animation.
+pub fn dialog_animations(source: &dyn Source, catalog: &script_ncs::Catalog) -> Vec<Option<u16>> {
     let Some(table) = source
         .read("dialoganimations", ResType::TWO_DA)
         .and_then(|bytes| fmt_odyssey::twoda::TwoDa::parse(&bytes).ok())
@@ -957,12 +990,19 @@ fn dialog_animations(source: &dyn Source, catalog: &script_ncs::Catalog) -> Vec<
             if name.is_empty() || name == "****" {
                 return None;
             }
+            let looping = table.flag(row, "looping");
+            let fireforget = table.flag(row, "fireforget");
+            let prefixes = if fireforget && !looping {
+                ["ANIMATION_FIREFORGET_", "ANIMATION_LOOPING_"]
+            } else {
+                ["ANIMATION_LOOPING_", "ANIMATION_FIREFORGET_"]
+            };
             let name = name.to_ascii_uppercase();
             let alias = DIALOG_ALIASES
                 .iter()
                 .find(|(row, _)| *row == name)
                 .map(|(_, constant)| constant.to_string());
-            ["ANIMATION_LOOPING_", "ANIMATION_FIREFORGET_"]
+            prefixes
                 .into_iter()
                 .map(|kind| format!("{kind}{name}"))
                 .chain(alias)
@@ -1432,12 +1472,14 @@ fn k1_clip_probes(source: &dyn Source) -> Vec<(&'static str, Result<String, Stri
     let rows = gesture_rows(source);
     let wanted = [
         (1, None),
+        (33, Some(4)),
         (44, Some(108)),
         (55, Some(102)),
         (58, Some(13)),
         (121, Some(15)),
+        (125, Some(113)),
         (148, Some(19)),
-        (150, Some(116)),
+        (150, Some(asset_odyssey::creature::LOOPED + 72)),
     ];
     let wrong: Vec<_> = wanted
         .iter()
@@ -1463,7 +1505,7 @@ fn k1_clip_probes(source: &dyn Source) -> Vec<(&'static str, Result<String, Stri
             checked(
                 wrong.is_empty() && !rows.is_empty(),
                 format!(
-                    "rows 44 Victory, 55 Scratch_Head, 58 Drunk, 121 Use_Computer_LP, 150 Choked play their aliases' constants, 148 Ready 19, the empty row 1 none (wrong: {wrong:?})"
+                    "rows 33 Worship (4), 44 Victory, 55 Scratch_Head, 58 Drunk, 121 Use_Computer_LP (15), 125 Use_Computer (113), 148 Ready (19), 150 Choked (20072), empty row 1 none (wrong: {wrong:?})"
                 ),
             ),
         ),

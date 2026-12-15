@@ -32,8 +32,9 @@
 //! `KJK_DANGLY=off` holds every danglymesh at rest for the run, as a frozen
 //! clock does, so a bench can weigh the sway against none.
 
+use crate::shader_checks::load_internal_asset;
 use asset_odyssey::model::DanglyIr;
-use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
+use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexAttributeValues};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -387,6 +388,11 @@ pub struct Dangly {
 }
 
 impl Dangly {
+    /// Latest local-space animated vertex positions (for baking into a sliced mesh).
+    pub(crate) fn shown(&self) -> &[Vec3] {
+        &self.shown
+    }
+
     pub fn new(ir: &DanglyIr, Slotted { mesh, first, shown }: Slotted) -> Dangly {
         let rest: Vec<Vec3> = ir.rest.iter().copied().map(Vec3::from_array).collect();
         Dangly {

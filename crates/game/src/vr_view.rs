@@ -140,7 +140,7 @@ impl Plugin for VrViewPlugin {
             .add_systems(
                 PreUpdate,
                 force_gestures
-                    .after(crate::bar_view::Used)
+                    .after(crate::hud_api::BarUsed)
                     .after(gestures)
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
@@ -393,7 +393,7 @@ fn into_actions(
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
     sticks: Res<vr::VrSticks>,
-    wheel: Option<ResMut<crate::wheel_view::Wheel>>,
+    wheel: Option<ResMut<crate::hud_api::ActionWheelState>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
 ) {
@@ -500,7 +500,13 @@ fn play_scheme(
     for action in &out.pressed {
         actions.set_pressed(*action);
     }
-    actions.cycle += out.cycle;
+    // The target's action stepped on or back (`target_view` reads the
+    // Next and Previous Interaction presses).
+    match out.cycle.signum() {
+        1 => actions.set_pressed(crate::settings::Action::NextInteraction),
+        -1 => actions.set_pressed(crate::settings::Action::PreviousInteraction),
+        _ => {}
+    }
     if out.stepped {
         flash.bar = settings.bar_shown;
     }
@@ -619,17 +625,18 @@ fn force_gestures(
         Res<settings::ForceGestures>,
         Res<vr::VrControls>,
     ),
-    (presented, own, swap, targeted): (
+    (presented, own, swap, targeted, gesture_cast): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::target_view::Targeted>>,
+        Option<Res<crate::hud_api::GestureCast>>,
     ),
     (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
     lefts: Query<(&Transform, &vr::Tracked), With<vr::LeftAim>>,
     eyes: Query<(&vr::XrCamera, &Transform)>,
     (mut bar_use, outgoing, mut haptics): (
-        ResMut<crate::bar_view::BarUse>,
+        ResMut<crate::hud_api::BarUse>,
         Option<ResMut<crate::loot::Outgoing>>,
         ResMut<vr::VrHaptics>,
     ),
@@ -701,17 +708,9 @@ fn force_gestures(
         return;
     };
     let snapshot = presented.0.current();
-    let foe = crate::bar_view::foe(targeted.as_deref(), snapshot);
-    let cast = crate::bar_view::with_bar(snapshot, own.0, &swap.level, |means, rules| {
-        named.rows.iter().find_map(|&row| {
-            let content = sim::combat::bar::Content::Power(row);
-            crate::bar_view::usable(content, means).then(|| {
-                let target = crate::bar_view::cast_target(rules, content, foe, means.me.0);
-                (row, means.choices.contains(&row), target)
-            })
-        })
-    })
-    .flatten();
+    let cast = gesture_cast.as_deref().and_then(|cast| {
+        (cast.0)(snapshot, own.0, &swap.level, targeted.as_deref(), &named.rows)
+    });
     let Some((row, by_button, target)) = cast else {
         info!(
             "vr: a Force gesture {}: none of {:?} usable",
@@ -997,7 +996,7 @@ fn gestures(
                 (settings.grenade_full_speed, settings.grenade_most),
             );
             if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
-                camera_aim.3 = Some(sim::Throw {
+                camera_aim.4 = Some(sim::Throw {
                     aim: hands::hand_aim(global.translation(), way, crosshair),
                     strength: (strength * 255.0).round() as u8,
                 });
@@ -1023,7 +1022,7 @@ fn gestures(
             if let (Some(mut camera_aim), Some(look)) = (camera_aim, look) {
                 let gaze = crate::scene::game_to_bevy() * Vec3::from_array(look.forward);
                 let way = lifted(gaze.normalize_or(Vec3::NEG_Z), settings.saber_throw_lift);
-                camera_aim.3 = Some(sim::Throw {
+                camera_aim.4 = Some(sim::Throw {
                     aim: hands::hand_aim(global.translation(), way, look.from),
                     strength: u8::MAX,
                 });
@@ -1041,7 +1040,7 @@ fn gestures(
         if *send_left <= 0.0
             && let Some(mut camera_aim) = camera_aim
         {
-            camera_aim.3 = None;
+            camera_aim.4 = None;
         }
     }
 }
@@ -2349,7 +2348,7 @@ fn feed_panel(
     hud: Option<Res<VrHud>>,
     (open, wheel): (
         Option<Res<crate::ui_view::UiOpen>>,
-        Option<Res<crate::wheel_view::Wheel>>,
+        Option<Res<crate::hud_api::ActionWheelState>>,
     ),
     settings: Res<VrSettings>,
     (mut ui_state, windows): (

@@ -655,6 +655,7 @@ pub fn run(setup: &Setup, ticks: u64) -> Report {
                 stances: a.world.stance_ids(),
                 power_labels: a.world.power_labels(),
                 feat_labels: a.world.feat_labels(),
+                mods: Vec::new(),
             }
             .encode();
         }

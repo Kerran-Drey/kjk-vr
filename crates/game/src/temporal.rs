@@ -44,8 +44,9 @@
 //! (`motion_debug.wesl`: grey still, red right, green down, 16 pixels a
 //! frame at the extremes; magenta where the camera has no prepass).
 
+use crate::shader_checks::load_internal_asset;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
-use bevy::asset::{load_internal_asset, uuid_handle};
+use bevy::asset::uuid_handle;
 use bevy::camera::CameraMainTextureUsages;
 use bevy::camera::Hdr;
 use bevy::camera::RenderTarget;
@@ -211,7 +212,7 @@ impl Antialias {
 
 /// The choice this run makes: `KJK_AA`'s, else the setting's.
 pub fn chosen(display: &Display) -> Antialias {
-    std::env::var("KJK_AA").map_or(display.antialias, |name| Antialias::named(&name))
+    crate::live_env::var("KJK_AA").map_or(display.antialias, |name| Antialias::named(&name))
 }
 
 /// The choices this machine offers: DLSS's where its card and build have it,

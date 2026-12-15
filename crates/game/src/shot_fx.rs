@@ -163,7 +163,7 @@ fn shoot(
             let tracked = aim
                 .as_ref()
                 .filter(|_| mine)
-                .and_then(|aim| aim.1[usize::from(hand)]);
+                .and_then(|aim| aim.2[usize::from(hand)]);
             disruptor(
                 shots,
                 (entity, gun, mine, tracked),
