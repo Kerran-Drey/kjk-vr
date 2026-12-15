@@ -52,6 +52,9 @@ pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel,
 /// (the window only). The reference space is `LOCAL`:
 /// its origin is the headset where it was when the session began (or last
 /// recentred), so the anchor is where the player's eyes are.
+/// The game's name to the OpenXR runtime (`with_xr`).
+pub const APP_NAME: &str = "kjk vr";
+
 pub fn with_xr<G: PluginGroup>(plugins: G, flat: bool) -> PluginGroupBuilder {
     let plugins = add_xr_plugins(plugins).set(OxrReferenceSpacePlugin {
         default_primary_ref_space: openxr::ReferenceSpaceType::LOCAL,
@@ -61,13 +64,25 @@ pub fn with_xr<G: PluginGroup>(plugins: G, flat: bool) -> PluginGroupBuilder {
     let mut exts = bevy_mod_openxr::init::OxrInitPlugin::default().exts;
     exts.raw_mut().ext_hp_mixed_reality_controller = true;
     exts.raw_mut().bd_controller_interaction = true;
+    // The name SteamVR, Virtual Desktop and the other runtimes show (and
+    // key their own per-game settings and controller bindings by): not
+    // bevy_oxr's "Bevy", which every Bevy game would share.
+    let app_info = bevy_mod_openxr::types::AppInfo {
+        name: APP_NAME.into(),
+        ..default()
+    };
     if !flat {
-        return plugins.set(bevy_mod_openxr::init::OxrInitPlugin { exts, ..default() });
+        return plugins.set(bevy_mod_openxr::init::OxrInitPlugin {
+            app_info,
+            exts,
+            ..default()
+        });
     }
     // No graphics backend allowed: OpenXR's start fails before it makes an
     // instance, and the game renders to its window, as with no runtime.
     info!("vr: flat (KJK_FLAT): no headset session, the window only");
     plugins.set(bevy_mod_openxr::init::OxrInitPlugin {
+        app_info,
         backends: Some(Vec::new()),
         exts,
         ..default()
