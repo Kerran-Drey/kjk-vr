@@ -1277,6 +1277,13 @@ fn encoded_into_image() -> impl Bundle {
 
 /// The headset's eyes draw as the window's cameras do, and see the panel.
 /// Each gets a panel eye beside it (`PanelEye`).
+///
+/// Like the window's camera (`scene::camera_view`), an eye has
+/// `ScreenSpaceTransmission`: heat haze, glow shells, refraction and the
+/// modern water draw in the transmissive pass. Without it Bevy draws them in
+/// the opaque pass, whose pipelines must carry the shading-normal target
+/// when the eye has the normal prepass (`detail_normals`), and theirs do
+/// not: wgpu stops the game.
 #[allow(clippy::type_complexity)]
 fn dress_eyes(
     mut commands: Commands,
@@ -1288,7 +1295,12 @@ fn dress_eyes(
     for (eye, index, target) in &eyes {
         commands
             .entity(eye)
-            .insert((crate::scene::encoded_view(), eye_layers(false)));
+            .insert((
+                crate::scene::encoded_view(),
+                eye_layers(false),
+                bevy::pbr::ScreenSpaceTransmission::default(),
+                crate::heat_haze::KeepTransmission,
+            ));
         commands.spawn((
             PanelEye,
             vr::XrCamera(index.0),
