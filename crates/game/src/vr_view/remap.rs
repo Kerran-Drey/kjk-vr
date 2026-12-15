@@ -291,7 +291,7 @@ pub(super) fn remap(
             ui.vm.setting_help.insert(
                 key,
                 format!(
-                    "{}. Choose the row, then press the control to play it (hold a grip with it to bind the pair). Left and right change how it is pressed: hold (while held), press (at once), tap, long (held half a second), double (two quick taps). The row shows the first binding; more are written by hand in vr_controllers/scheme.ini. Default puts the game's own controls back.",
+                    "{}. Choose the row, then press the intended button to assign the control (you can also assign button combinations, such as holding a grip while pressing a button). Left and right change how the assigned button fires: hold (while held), press (at once), tap, long (held half a second), double (two quick taps). Default puts the game's own controls back. You can also edit your controls in vr_controllers/scheme.ini.",
                     scheme::title_of(does)
                 ),
             );
