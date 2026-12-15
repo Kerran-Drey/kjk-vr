@@ -24,11 +24,12 @@ It is a fan project. It is not made, endorsed or supported by the kjk maintainer
 ## Installing and starting
 
 1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
+   If you update from a version before v0.25.0-vr.2: the program is now `kjk vr.exe`. Delete the old `kjk.exe` from the folder, and change any shortcut (also in SteamVR or Virtual Desktop) to `kjk vr.exe`. Your `vr.ini` stays.
 2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-3. Run `kjk.exe`. The first start asks for your game installs, as kjk does.
+3. Run `kjk vr.exe`. The first start asks for your game installs, as kjk does.
 4. Put the headset on. The menus float in front of you. Point at them with the right controller and press A to choose.
 
-kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk vr.exe`, which is written on first start.
 
 ## What it does
 
@@ -79,7 +80,7 @@ Two kjk VR players can play together with the game's own co-op (**Host** and **J
 - Everyone plays with the host's VR combat settings, so fights stay in step.
 - The game has no voice chat: use Discord or similar. With Virtual Desktop, the headset's microphone shows up in Windows as a microphone you can choose there.
 
-To try it on one PC, start a second game flat, without the headset, and join your own game from it (address `127.0.0.1`). Set `KJK_FLAT=1` for that second game, e.g. in Git Bash: `KJK_FLAT=1 ./kjk.exe`.
+To try it on one PC, start a second game flat, without the headset, and join your own game from it (address `127.0.0.1`). Set `KJK_FLAT=1` for that second game, e.g. in Git Bash: `KJK_FLAT=1 ./"kjk vr.exe"`.
 
 ## Controls (Meta Touch)
 
@@ -144,7 +145,7 @@ Controllers without buttons the game uses lose those controls by default: Vive w
 
 - **kjk** by the kjk contributors (MIT License), which this fork builds on. All of kjk's credits apply: see `NOTICE.txt`.
 - **bevy_oxr** (OpenXR for Bevy) by its contributors (MIT / Apache-2.0).
-- **The Khronos OpenXR loader**, linked into `kjk.exe` (Apache-2.0).
+- **The Khronos OpenXR loader**, linked into `kjk vr.exe` (Apache-2.0).
 - **Jedi Academy VR (JKXR)** by Team Beef was an inspiration and a reference for how VR lightsaber play and Touch controls can work. No code from it is included: see `NOTICE.txt`.
 - The VR fork's code was written with Claude (Anthropic) as the programming assistant.
 

@@ -7,7 +7,11 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy::winit::WINIT_WINDOWS;
 
+#[cfg(not(feature = "vr"))]
 const ICON: &[u8] = include_bytes!("../icon.png");
+/// The VR fork's (kjk VR): the logo with "vr" (`docs/logo/kjk-vr.jpg`).
+#[cfg(feature = "vr")]
+const ICON: &[u8] = include_bytes!("../icon-vr.png");
 
 pub struct WindowIconPlugin;
 

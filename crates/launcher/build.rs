@@ -18,10 +18,17 @@ fn main() {
         .collect();
     stamp::git_sha(&sources);
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // A `vr` build (the VR fork's, kjk VR) carries its own icon.
+        let rc = if std::env::var_os("CARGO_FEATURE_VR").is_some() {
+            "kjk-vr.rc"
+        } else {
+            "kjk.rc"
+        };
         println!("cargo:rerun-if-changed=kjk.ico");
-        embed_resource::compile("kjk.rc", embed_resource::NONE)
+        println!("cargo:rerun-if-changed=kjk-vr.ico");
+        embed_resource::compile(rc, embed_resource::NONE)
             .manifest_optional()
-            .expect("kjk.rc compiles");
+            .expect("the icon's .rc compiles");
     }
     if std::env::var_os("CARGO_FEATURE_STEAM").is_some() {
         steam_beside_binary();

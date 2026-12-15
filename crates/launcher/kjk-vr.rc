@@ -1,0 +1,3 @@
+// kjk vr.exe's icon (Explorer, the taskbar) in a `vr` build: the logo with
+// "vr" (`docs/logo/kjk-vr.jpg`), scaled to Windows' sizes.
+1 ICON "kjk-vr.ico"

@@ -538,7 +538,12 @@ static SCREENS: Mutex<Option<JoinHandle<Result<GuiAssets, String>>>> = Mutex::ne
 /// than `display::SMALLEST_WINDOW`.
 pub(crate) fn game_window() -> Window {
     Window {
-        title: "kjk".into(),
+        title: if cfg!(feature = "vr") {
+            "kjk vr"
+        } else {
+            "kjk"
+        }
+        .into(),
         resize_constraints: crate::display::window_limits(),
         ..default()
     }
