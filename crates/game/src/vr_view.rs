@@ -1393,12 +1393,14 @@ fn light_eyes(
     let enhanced = lighting
         .as_deref()
         .is_some_and(|lighting| lighting.enhanced());
-    // The shaders write linear light or gamma-encoded values for every
-    // camera at once, as the window's camera has it (`rolloff::
-    // linear_main_active`: single-sample, linear). The eyes follow that: a
-    // linear main pass is not decoded again (with MSAA it was, which
-    // darkened and saturated the headset's picture); without MSAA
-    // (`eye_msaa` 0) they blend the old transparents as the window does.
+    // The shaders write linear light when the window's camera is
+    // single-sample (`rolloff::linear_main_active`), but a multisampled
+    // view's main pass stays gamma-encoded (`odyssey`'s and `grass`'s
+    // `MULTISAMPLED`): eyes with MSAA are decoded before their bloom, as a
+    // window with MSAA is (`rolloff::mark`); left undecoded, the world went
+    // grey and washed out under Enhanced lighting (Effects off, no
+    // upscaler). Without MSAA they blend the old transparents as the
+    // window does.
     let linear = crate::rolloff::linear_main_active(lighting.as_deref(), &window);
     // The panel drawn over the finished frame under Enhanced (`PanelEye`),
     // by the eyes under Classic (their layers: `theatre`); over the frame
@@ -1501,7 +1503,7 @@ fn light_eyes(
             }
             _ => {}
         }
-        match (enhanced && multi && !linear, decoded) {
+        match (enhanced && multi, decoded) {
             (true, false) => {
                 eye.try_insert(crate::rolloff::DecodeBeforeBloom);
             }
@@ -1577,31 +1579,19 @@ fn mirror_eye_effects(
         info!("vr: effects: {report}");
         *logged = Some(report);
     }
-    // An upscaler reads the depth and the motion (`upscale_eyes`).
-    let upscaling = eye_upscaling_now.0.is_some();
     for (eye, msaa, (ao, coverage, prepasses, passes)) in &eyes {
         let single = msaa.is_some_and(|msaa| *msaa == Msaa::Off);
         let on = single && settings.eye_effects >= 0.5;
-        let (w_ao, w_passes) = match wanted.filter(|_| on) {
-            Some((ao, _, _, passes)) => (ao.cloned(), passes),
-            None => (None, (false, false, false, false)),
-        };
-        // The prepasses and their coverage: the window's while the effects
-        // are on, and under an upscaler whether they are on or not, so that
-        // `eye_effects` takes away only the passes. Under an upscaler the
-        // eyes had kept the depth and motion prepasses without the window's
-        // coverage and normals when the effects went off, and then their
-        // main pass drew without the solid surfaces' depth: the mist and
-        // the other see-through surfaces showed through everything, and the
-        // picture went grey (FSR with Effects off under Enhanced lighting).
-        let (w_coverage, w_prepasses) = match wanted.filter(|_| on || upscaling) {
-            Some((_, coverage, prepasses, _)) => (coverage.copied(), prepasses),
-            None => (None, (false, false, false)),
-        };
-        let w_coverage = if upscaling {
-            Some(crate::prepasses::DepthCoverage::Full)
-        } else {
-            w_coverage
+        let (w_ao, w_coverage, w_prepasses, w_passes) = match wanted.filter(|_| on) {
+            Some((ao, coverage, prepasses, passes)) => {
+                (ao.cloned(), coverage.copied(), prepasses, passes)
+            }
+            None => (
+                None,
+                None,
+                (false, false, false),
+                (false, false, false, false),
+            ),
         };
         let mut eye = commands.entity(eye);
         match (w_ao, ao) {
@@ -1637,6 +1627,8 @@ fn mirror_eye_effects(
             };
         }
         use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
+        // An upscaler reads the depth and the motion (`upscale_eyes`).
+        let upscaling = eye_upscaling_now.0.is_some();
         mirror!(
             w_prepasses.0 || upscaling,
             prepasses.0,

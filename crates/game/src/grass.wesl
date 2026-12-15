@@ -255,7 +255,14 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         mapped = textureSampleLevel(lightmap_texture, lightmap_sampler, in.uv_b, 0.0).rgb;
     }
     let is_linear_lightmap = has_lightmap && (flags & LINEAR_LIGHTMAP) != 0u;
+    // A multisampled view's main pass stays gamma-encoded (as `odyssey`'s
+    // `linear_output`): the headset's eyes with MSAA under a window drawn
+    // in linear light, decoded before their bloom (`vr_view::light_eyes`).
+@if(MULTISAMPLED) {
+    let linear_main = false;
+} @else {
     let linear_main = clock.z > 0.5;
+}
     // A lightning flash adds its light, as on the scene's surfaces.
     var lit = vec3<f32>(0.0);
     if grass.flash_at.w > 0.0 {
