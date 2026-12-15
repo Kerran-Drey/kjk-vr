@@ -436,6 +436,12 @@ pub(super) struct Context {
     pub pointing: bool,
     /// What each action-bar slot holds.
     pub kinds: [Option<SlotKind>; SLOTS],
+    /// The target offers more than one action to choose among (a door's
+    /// open or bash, a mine's disarm or recover): only then do
+    /// `next_action` and `previous_action` play, so their controls (the
+    /// left stick across, by default) walk otherwise, even with the grip
+    /// held for a two-handed weapon.
+    pub choices: bool,
 }
 
 /// The actions the controllers press this frame.
@@ -490,6 +496,10 @@ pub(super) struct Scheme {
     /// Taps holding their action a moment: each with its time left and
     /// whether it was pressed yet.
     pulses: Vec<(Action, f32, bool)>,
+    /// Each stick way (`SticksTaken`'s order) pushed while it walked or
+    /// turned: it keeps on until let go, though a binding wakes for it
+    /// meanwhile (a door's choice coming into the target mid-strafe).
+    walking: [bool; 3],
 }
 
 impl Scheme {
@@ -555,10 +565,15 @@ impl Scheme {
         out.layer = left_grip || right_grip;
         // Each control's grip now: one held that it has bindings for.
         let map = &self.map.0;
+        // Choosing the target's action plays only when it has a choice.
+        let awake = |binding: &Binding| {
+            context.choices || !matches!(binding.does, Does::NextAction | Does::PreviousAction)
+        };
         let grip_of = |control: Control| {
             let bound = |grip| {
-                map.iter()
-                    .any(|binding| binding.control == control && binding.grip == grip)
+                map.iter().any(|binding| {
+                    binding.control == control && binding.grip == grip && awake(binding)
+                })
             };
             if left_grip && bound(Grip::Left) {
                 Grip::Left
@@ -572,16 +587,30 @@ impl Scheme {
         let taken = |ways: [Control; 2]| {
             ways.into_iter().any(|control| {
                 map.iter().any(|binding| {
-                    binding.control == control && binding.grip == grips[control.index()]
+                    binding.control == control
+                        && binding.grip == grips[control.index()]
+                        && awake(binding)
                 })
             })
         };
+        let ways = [
+            [Control::LeftStickLeft, Control::LeftStickRight],
+            [Control::LeftStickUp, Control::LeftStickDown],
+            [Control::RightStickLeft, Control::RightStickRight],
+        ];
+        let [left_across, left_along, right_across] = std::array::from_fn(|n| {
+            let pushed = ways[n].into_iter().any(is_on);
+            let bound = taken(ways[n]);
+            self.walking[n] = pushed && (self.walking[n] || !bound);
+            bound && !self.walking[n]
+        });
         out.sticks_taken = vr::SticksTaken {
-            left_across: taken([Control::LeftStickLeft, Control::LeftStickRight]),
-            left_along: taken([Control::LeftStickUp, Control::LeftStickDown]),
-            right_across: taken([Control::RightStickLeft, Control::RightStickRight]),
+            left_across,
+            left_along,
+            right_across,
         };
-        let plays = |binding: &Binding| binding.grip == grips[binding.control.index()];
+        let plays =
+            |binding: &Binding| binding.grip == grips[binding.control.index()] && awake(binding);
         let wheeling = map.iter().any(|binding| {
             binding.does == Does::Act(Action::Wheel)
                 && binding.gesture == Gesture::Hold
@@ -631,6 +660,7 @@ impl Scheme {
                         binding.control == control
                             && binding.grip == grip
                             && binding.gesture == gesture
+                            && awake(binding)
                     })
                     .map(|binding| binding.does)
             };
@@ -799,6 +829,7 @@ mod tests {
         Context {
             pointing: false,
             kinds,
+            choices: true,
         }
     }
 
@@ -984,6 +1015,38 @@ mod tests {
         assert!(!pressed_any(&frames, BAR[3]), "the wheel, no cast");
         let frames = run(&mut scheme, &context(), &[&[Control::RightTrigger]]);
         assert!(held_at(&frames, 0, Action::Attack));
+    }
+
+    #[test]
+    fn with_nothing_to_choose_the_left_grip_leaves_the_stick_walking() {
+        let mut scheme = Scheme::default();
+        let mut controls = VrControls::default();
+        let mut step = |held: &[Control], choices: bool| {
+            let mut values = [0.0; Control::COUNT];
+            for control in held {
+                values[control.index()] = 1.0;
+            }
+            controls.read(values);
+            let context = Context {
+                choices,
+                ..context()
+            };
+            scheme.step(&controls, &context, 0.05)
+        };
+        // A two-handed weapon's grip, walking sideways: no target's choice.
+        let out = step(&[Control::LeftGrip], false);
+        assert!(!out.sticks_taken.left_across, "the stick walks across");
+        let out = step(&[Control::LeftGrip, Control::LeftStickRight], false);
+        assert!(!out.sticks_taken.left_across && out.cycle == 0);
+        // A door comes into the target, the stick still across: it walks
+        // on, it chooses nothing until pushed anew.
+        let out = step(&[Control::LeftGrip, Control::LeftStickRight], true);
+        assert!(!out.sticks_taken.left_across && out.cycle == 0);
+        let out = step(&[Control::LeftGrip], true);
+        assert!(out.sticks_taken.left_across, "let go: the door's choice");
+        step(&[Control::LeftGrip], true);
+        let out = step(&[Control::LeftGrip, Control::LeftStickRight], true);
+        assert_eq!(out.cycle, 1);
     }
 
     #[test]

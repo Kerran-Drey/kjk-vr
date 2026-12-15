@@ -97,7 +97,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Force power | left trigger: the action bar's left slot |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
-| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right; X uses it |
+| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); X uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Action bar's right slot | A (tap) |

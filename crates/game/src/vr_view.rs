@@ -430,11 +430,12 @@ fn play_scheme(
     claim: Res<vr::PointerClaim>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     settings: Res<VrSettings>,
-    (presented, own, swap, showing): (
+    (presented, own, swap, showing, ui): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::movie_view::Showing>>,
+        Option<Res<crate::ui_view::Ui>>,
     ),
     time: Res<Time>,
     (heads, right_aims): (
@@ -476,9 +477,17 @@ fn play_scheme(
         *loaded = file.changes;
         scheme.set_map(file.map.clone());
     }
+    // The target's actions to choose among (the HUD's target box).
+    let choices = ui.as_deref().is_some_and(|ui| {
+        ui.vm
+            .target
+            .as_ref()
+            .is_some_and(|target| target.actions.len() > 1 && !target.busy)
+    });
     let context = scheme::Context {
         pointing: claim.0,
         kinds,
+        choices,
     };
     let out = scheme.step(&controls, &context, dt);
     if *across != out.sticks_taken {
