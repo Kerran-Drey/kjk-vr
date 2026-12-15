@@ -15,7 +15,8 @@
 //!   the trigger let go. The swing is the fastest moment of the hand in the
 //!   `PEAK_S` before the trigger went up: a lightsaber is thrown (a staff
 //!   with both blades lit; `sim::Command::throw`) when that swing went sideways at
-//!   `saber_throw_speed` or more; a readied grenade flies the way the hand
+//!   `saber_throw_speed` or more (it flies straight where the head looks,
+//!   `saber_throw_lift` higher); a readied grenade flies the way the hand
 //!   moved as it let go (`RELEASE_S`), as high as it went (an overhead arc), its
 //!   strength in step with the hand's speed as it let go, `grenade_most`
 //!   of the game's full throw at `grenade_full_speed` or faster

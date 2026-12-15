@@ -24,11 +24,12 @@ It is a fan project. It is not made, endorsed or supported by the kjk maintainer
 ## Installing and starting
 
 1. Unpack the zip into a folder of its own, for example `C:\Games\kjk-vr`.
+   If you update from a version before v0.25.0-vr.2: the program is now `kjk vr.exe`. Delete the old `kjk.exe` from the folder, and change any shortcut (also in SteamVR or Virtual Desktop) to `kjk vr.exe`. Your `vr.ini` stays.
 2. Start your headset's PC link (Virtual Desktop, Link or SteamVR), so that its OpenXR runtime is the active one.
-3. Run `kjk.exe`. The first start asks for your game installs, as kjk does.
+3. Run `kjk vr.exe`. The first start asks for your game installs, as kjk does.
 4. Put the headset on. The menus float in front of you. Point at them with the right controller and press A to choose.
 
-kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk.exe`, which is written on first start.
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk vr.exe`, which is written on first start.
 
 ## What it does
 
@@ -69,6 +70,8 @@ Everything VR-specific (about 120 settings) can be set in the game:
 
 The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
+**Upscaling** (Headset image page) makes the headset faster on a weaker graphics card: the eyes draw smaller and an upscaler brings them back to the headset's size. **Upscaler**: Same as window (the default) follows Options → Graphics → Anti-aliasing and Upscaling: FSR there is FSR in the headset at the same size, kjk's own upscaler is kjk's own, DLSS is drawn by kjk's own (the eyes cannot use DLSS), Ultra Performance becomes Performance, and MSAA, TAA or DLAA leave the eyes at full size. Off, kjk's own or AMD FSR set the headset apart from the window, at **Eye size** (Quality two thirds of each side, Balanced 58%, Performance half). FSR falls back to kjk's own if it fails. While a headset is in use, the Graphics page's Anti-aliasing help says which of the two the headset follows (the window then shows the headset's view, so the window's own upscaling has nothing to draw). The menus and the HUD stay sharp: they draw after the upscaling. Smaller is faster but softer, and fast head turns can show faint trails.
+
 **Force gestures:** hold the left stick in and move your left hand forward, back, left, right, up or down to cast the power set for that way (Options → Gameplay → Virtual Reality → Force gestures). Your character casts the strongest of that power it knows. To cast a weaker one on purpose, write it in `vr.ini` with `exact` before its name, e.g. `gesture_forward = exact shock`.
 
 ### Co-op
@@ -77,7 +80,7 @@ Two kjk VR players can play together with the game's own co-op (**Host** and **J
 - Everyone plays with the host's VR combat settings, so fights stay in step.
 - The game has no voice chat: use Discord or similar. With Virtual Desktop, the headset's microphone shows up in Windows as a microphone you can choose there.
 
-To try it on one PC, start a second game flat, without the headset, and join your own game from it (address `127.0.0.1`). Set `KJK_FLAT=1` for that second game, e.g. in Git Bash: `KJK_FLAT=1 ./kjk.exe`.
+To try it on one PC, start a second game flat, without the headset, and join your own game from it (address `127.0.0.1`). Set `KJK_FLAT=1` for that second game, e.g. in Git Bash: `KJK_FLAT=1 ./"kjk vr.exe"`.
 
 ## Controls (Meta Touch)
 
@@ -121,9 +124,11 @@ The game binds its controls (the buttons named above as on Touch) for each kind 
 
 To change a binding, edit the file: each line is `control = input`, the input an OpenXR path of that profile; leave it empty to unbind, list several a comma apart. The end of each file lists every input its controllers have and which controls each fits (a button or analogue input fits the buttons, triggers and grips; a stick or trackpad fits walk and turn). Four spare buttons, `extra_1` to `extra_4`, are unbound: bind an input you have no use for (a trackpad press, a thumbstick touch) to one and give it an action in `scheme.ini`. A binding that does not fit, or names an input the controllers lack, is left out and the rest of the file kept; `kjk.log` says which. A file for another OpenXR profile can be added beside them (it goes to the runtime unchecked). Restart the game for changes to apply. If the runtime still refuses a file, the game's own profile is used instead, and `kjk.log` says why. Delete a file to get the game's newest version back.
 
-On SteamVR you can also rebind in SteamVR's own controller binding settings; a binding chosen there for kjk wins over the game's files, so if editing a file changes nothing on SteamVR, set kjk's binding there back to the default one.
+On SteamVR you can also rebind in SteamVR's own controller binding settings, where the game is listed as **kjk vr** (before v0.25.0-vr.2 it was "Bevy": bindings made there for "Bevy" no longer apply). A binding chosen there for kjk vr wins over the game's files, so if editing a file changes nothing on SteamVR, set kjk vr's binding there back to the default one.
 
 **The control scheme** is a file of its own in the same folder, `scheme.ini`, for every controller: which control does what in play (attack, the power wheel, the action bar's slots, feats, use, jump, the menu, the party…). Each line is `action = binding`, a binding being a control (a button, a trigger, a grip, or a stick pushed one way, such as `right_stick_left`), optionally with a grip held first (`left_grip+x`), and a gesture: `hold`, `press`, `tap`, `long` or `double`. For example `jump = a press` makes A jump, `stealth = left_grip+y long` puts stealth on a long press of Y with the left grip held. The file explains every action, control and gesture; an action you leave out keeps the game's default, and kjk.log says which lines it could not read. Menus, conversations and the minigames keep their own buttons.
+
+**The Controls page** (Options → VR → Controls) changes the scheme from the game: one row per action, showing its binding (`LG+LS< press`: left grip held, left stick pushed left, pressed; `+1` when it has more). Choose a row, let go, then press the control to use (hold a grip with it to bind the pair); nothing pressed for eight seconds keeps the old one. Left and right on the row change the gesture. Binding a row replaces all of that action's bindings with the one pressed; several bindings per action are for `scheme.ini` by hand. Each change is written into `scheme.ini` at once (its other lines and comments kept) and plays at once, no restart; the page's Defaults writes the game's own scheme back.
 
 Controllers without buttons the game uses lose those controls by default: Vive wands and Windows Mixed Reality controllers have no Y (Vive wands no stick clicks either), and Vive wands walk and turn by touching their trackpads.
 
@@ -140,7 +145,7 @@ Controllers without buttons the game uses lose those controls by default: Vive w
 
 - **kjk** by the kjk contributors (MIT License), which this fork builds on. All of kjk's credits apply: see `NOTICE.txt`.
 - **bevy_oxr** (OpenXR for Bevy) by its contributors (MIT / Apache-2.0).
-- **The Khronos OpenXR loader**, linked into `kjk.exe` (Apache-2.0).
+- **The Khronos OpenXR loader**, linked into `kjk vr.exe` (Apache-2.0).
 - **Jedi Academy VR (JKXR)** by Team Beef was an inspiration and a reference for how VR lightsaber play and Touch controls can work. No code from it is included: see `NOTICE.txt`.
 - The VR fork's code was written with Claude (Anthropic) as the programming assistant.
 

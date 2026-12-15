@@ -2,8 +2,9 @@
 // `options.rs`. Each row's help is its key's own words from vr.ini
 // (`Help::Setting`, `ViewModel::setting_help`).
 
-const VR_TITLE: [Line; 11] = [
+const VR_TITLE: [Line; 12] = [
     Line { name: Ours("Comfort"), help: Ours(""), kind: LineKind::Open("options_vr_comfort") },
+    Line { name: Ours("Controls"), help: Ours(""), kind: LineKind::Open("options_vr_controls") },
     Line { name: Ours("Body and hands"), help: Ours(""), kind: LineKind::Open("options_vr_body") },
     Line { name: Ours("Weapons"), help: Ours(""), kind: LineKind::Open("options_vr_weapons") },
     Line { name: Ours("VR combat"), help: Ours(""), kind: LineKind::Open("options_vr_blades") },
@@ -83,13 +84,14 @@ const VR_WEAPONS: [Line; 28] = [
     vr_row("Sideways", "vr.grenade_side", &[("-0.1", "-0.10 m"), ("-0.09", "-0.09 m"), ("-0.08", "-0.08 m"), ("-0.07", "-0.07 m"), ("-0.06", "-0.06 m"), ("-0.05", "-0.05 m"), ("-0.04", "-0.04 m"), ("-0.03", "-0.03 m"), ("-0.02", "-0.02 m"), ("-0.01", "-0.01 m"), ("0", "0.00 m"), ("0.01", "0.01 m"), ("0.02", "0.02 m"), ("0.03", "0.03 m"), ("0.04", "0.04 m"), ("0.05", "0.05 m"), ("0.06", "0.06 m"), ("0.07", "0.07 m"), ("0.08", "0.08 m"), ("0.09", "0.09 m"), ("0.1", "0.10 m")]),
 ];
 
-const VR_BLADES: [Line; 29] = [
+const VR_BLADES: [Line; 30] = [
     section("1:1 blades"),
     vr_row("1:1 blades", "vr.one_to_one", &[("0", "Off"), ("1", "On")]),
     vr_row("Swing (1:1 off)", "vr.swing_speed", &[("0", "0.00 m/s"), ("0.25", "0.25 m/s"), ("0.5", "0.50 m/s"), ("0.75", "0.75 m/s"), ("1", "1.00 m/s"), ("1.25", "1.25 m/s"), ("1.5", "1.50 m/s"), ("1.75", "1.75 m/s"), ("2", "2.00 m/s"), ("2.25", "2.25 m/s"), ("2.5", "2.50 m/s"), ("2.75", "2.75 m/s"), ("3", "3.00 m/s"), ("3.25", "3.25 m/s"), ("3.5", "3.50 m/s"), ("3.75", "3.75 m/s"), ("4", "4.00 m/s"), ("4.25", "4.25 m/s"), ("4.5", "4.50 m/s"), ("4.75", "4.75 m/s"), ("5", "5.00 m/s"), ("5.25", "5.25 m/s"), ("5.5", "5.50 m/s"), ("5.75", "5.75 m/s"), ("6", "6.00 m/s")]),
     vr_row("Cuts from", "vr.blade_cut_speed", &[("0.5", "0.50 m/s"), ("0.75", "0.75 m/s"), ("1", "1.00 m/s"), ("1.25", "1.25 m/s"), ("1.5", "1.50 m/s"), ("1.75", "1.75 m/s"), ("2", "2.00 m/s"), ("2.25", "2.25 m/s"), ("2.5", "2.50 m/s"), ("2.75", "2.75 m/s"), ("3", "3.00 m/s"), ("3.25", "3.25 m/s"), ("3.5", "3.50 m/s"), ("3.75", "3.75 m/s"), ("4", "4.00 m/s"), ("4.25", "4.25 m/s"), ("4.5", "4.50 m/s"), ("4.75", "4.75 m/s"), ("5", "5.00 m/s"), ("5.25", "5.25 m/s"), ("5.5", "5.50 m/s"), ("5.75", "5.75 m/s"), ("6", "6.00 m/s")]),
     vr_row("Stroke gap", "vr.blade_stroke_gap", &[("0", "0.00 s"), ("0.05", "0.05 s"), ("0.1", "0.10 s"), ("0.15", "0.15 s"), ("0.2", "0.20 s"), ("0.25", "0.25 s"), ("0.3", "0.30 s"), ("0.35", "0.35 s"), ("0.4", "0.40 s"), ("0.45", "0.45 s"), ("0.5", "0.50 s"), ("0.55", "0.55 s"), ("0.6", "0.60 s"), ("0.65", "0.65 s"), ("0.7", "0.70 s"), ("0.75", "0.75 s"), ("0.8", "0.80 s"), ("0.85", "0.85 s"), ("0.9", "0.90 s"), ("0.95", "0.95 s"), ("1", "1.00 s")]),
     vr_row("Throw swing", "vr.saber_throw_speed", &[("0", "0.00 m/s"), ("0.25", "0.25 m/s"), ("0.5", "0.50 m/s"), ("0.75", "0.75 m/s"), ("1", "1.00 m/s"), ("1.25", "1.25 m/s"), ("1.5", "1.50 m/s"), ("1.75", "1.75 m/s"), ("2", "2.00 m/s"), ("2.25", "2.25 m/s"), ("2.5", "2.50 m/s"), ("2.75", "2.75 m/s"), ("3", "3.00 m/s"), ("3.25", "3.25 m/s"), ("3.5", "3.50 m/s"), ("3.75", "3.75 m/s"), ("4", "4.00 m/s"), ("4.25", "4.25 m/s"), ("4.5", "4.50 m/s"), ("4.75", "4.75 m/s"), ("5", "5.00 m/s"), ("5.25", "5.25 m/s"), ("5.5", "5.50 m/s"), ("5.75", "5.75 m/s"), ("6", "6.00 m/s")]),
+    vr_row("Throw lift", "vr.saber_throw_lift", &[("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg")]),
     vr_row("Hit rumble", "vr.hit_rumble", &[("0", "0.0"), ("0.1", "0.1"), ("0.2", "0.2"), ("0.3", "0.3"), ("0.4", "0.4"), ("0.5", "0.5"), ("0.6", "0.6"), ("0.7", "0.7"), ("0.8", "0.8"), ("0.9", "0.9"), ("1", "1.0")]),
     vr_row("Blade sparks", "vr.blade_marks", &[("0", "Off"), ("1", "On")]),
     section("Blaster bolts"),
@@ -211,16 +213,49 @@ const VR_SCENES: [Line; 15] = [
     vr_row("HUD tilt", "vr.swoop_hud_tilt", &[("-60", "-60 deg"), ("-55", "-55 deg"), ("-50", "-50 deg"), ("-45", "-45 deg"), ("-40", "-40 deg"), ("-35", "-35 deg"), ("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg"), ("50", "50 deg"), ("55", "55 deg"), ("60", "60 deg"), ("65", "65 deg"), ("70", "70 deg"), ("75", "75 deg"), ("80", "80 deg")]),
 ];
 
-const VR_IMAGE: [Line; 5] = [
+const VR_CONTROLS: [Line; 27] = [
+    section("Fighting"),
+    bind_row("Attack", "scheme.attack"),
+    bind_row("Power wheel", "scheme.wheel"),
+    bind_row("Feat attack", "scheme.feat_attack"),
+    bind_row("Next feat", "scheme.next_feat"),
+    section("Action bar"),
+    bind_row("Left slot", "scheme.left_slot"),
+    bind_row("Step left", "scheme.step_left_slot"),
+    bind_row("Right slot", "scheme.right_slot"),
+    bind_row("Step right", "scheme.step_right_slot"),
+    section("Target"),
+    bind_row("Use", "scheme.use"),
+    bind_row("Next action", "scheme.next_action"),
+    bind_row("Prev action", "scheme.previous_action"),
+    section("Moving and view"),
+    bind_row("Jump", "scheme.jump"),
+    bind_row("Crouch", "scheme.crouch"),
+    bind_row("Menu", "scheme.menu"),
+    bind_row("1st person", "scheme.first_person"),
+    section("Party and weapons"),
+    bind_row("Leader", "scheme.leader"),
+    bind_row("Weapon sets", "scheme.switch_weapons"),
+    bind_row("Solo mode", "scheme.solo"),
+    bind_row("Stealth", "scheme.stealth"),
+    bind_row("Holster", "scheme.holster"),
+    bind_row("Saber style", "scheme.saber_style"),
+    bind_row("Right hand", "scheme.right_hand"),
+];
+
+const VR_IMAGE: [Line; 8] = [
     section("Enhanced lighting"),
     vr_row("Effects", "vr.eye_effects", &[("0", "Off"), ("1", "On")]),
     vr_row("Smooth edges", "vr.eye_msaa", &[("0", "Off"), ("1", "On")]),
+    section("Upscaling"),
+    vr_row("Upscaler", "vr.eye_upscale", &[("0", "Same as window"), ("1", "Off"), ("2", "kjk's own"), ("3", "AMD FSR")]),
+    vr_row("Eye size", "vr.eye_scale", &[("0", "Full"), ("1", "Quality"), ("2", "Balanced"), ("3", "Performance")]),
     section("Window"),
     vr_row("Window", "vr.window_mirror", &[("0", "Own view"), ("1", "Right eye")]),
 ];
 
 /// The VR fork's pages: its main page and its subpages.
-const VR_PAGES: [Spec; 12] = [
+const VR_PAGES: [Spec; 13] = [
     Spec {
         name: "options_vr",
         layout: "optfeedback",
@@ -347,6 +382,18 @@ const VR_PAGES: [Spec; 12] = [
         roles: &[
             ("LBL_TITLE", Text("VR: Scenes and minigames")),
             ("LB_OPTIONS", List(&VR_SCENES)),
+            ("BTN_DEFAULT", Defaults),
+            ("BTN_BACK", Back),
+        ],
+        first: "LB_OPTIONS",
+        help: &[],
+    },
+    Spec {
+        name: "options_vr_controls",
+        layout: "optfeedback",
+        roles: &[
+            ("LBL_TITLE", Text("VR: Controls")),
+            ("LB_OPTIONS", List(&VR_CONTROLS)),
             ("BTN_DEFAULT", Defaults),
             ("BTN_BACK", Back),
         ],

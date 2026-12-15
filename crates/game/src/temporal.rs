@@ -663,7 +663,11 @@ fn apply(
             (Some(scale), Some(fsr)) if fsr.scale == scale => {}
             (Some(scale), _) => {
                 camera.insert((
-                    Fsr { scale, reset: true },
+                    Fsr {
+                        scale,
+                        reset: true,
+                        slot: 0,
+                    },
                     TemporalJitter::default(),
                     scale.mip_bias(),
                 ));
@@ -751,7 +755,11 @@ pub(crate) fn apply_initial_to_camera(
     }
     if let Antialias::Upscale(Upscaler::Fsr, scale) = used {
         camera.insert((
-            Fsr { scale, reset: true },
+            Fsr {
+                scale,
+                reset: true,
+                slot: 0,
+            },
             TemporalJitter::default(),
             scale.mip_bias(),
         ));

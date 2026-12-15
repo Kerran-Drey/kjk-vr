@@ -36,6 +36,9 @@ use std::process::Command;
 
 use crate::{git, repo_root};
 
+/// kjk VR's program in its package (`--vr`, Windows only).
+const VR_EXE: &str = "kjk vr.exe";
+
 /// What a kjk VR package's readme says first (`--vr`).
 const VR_README: &str = "\
 kjk VR (unofficial)
@@ -183,7 +186,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     // Every package has FSR (the `fsr` feature), which needs no SDK; the
     // VR fork's adds `vr` with `--vr`.
     let kjk_features: &[&str] = match (dlss, vr) {
-        (true, true) => &["--no-default-features", "--features", "wasm-mods,dlss,fsr,vr"],
+        (true, true) => &[
+            "--no-default-features",
+            "--features",
+            "wasm-mods,dlss,fsr,vr",
+        ],
         (true, false) => &["--no-default-features", "--features", "wasm-mods,dlss,fsr"],
         (false, true) => &["--no-default-features", "--features", "wasm-mods,fsr,vr"],
         (false, false) => &["--no-default-features", "--features", "wasm-mods,fsr"],
@@ -263,7 +270,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             copy(built, &binaries.join(program.file()))?;
             sign_ad_hoc(&stage.join(program.app))?;
         } else {
-            copy(built, &stage.join(program.file()))?;
+            // kjk VR's program is `kjk vr.exe` (built as `kjk.exe`).
+            let file = if vr && program.package == KJK.package {
+                VR_EXE.to_string()
+            } else {
+                program.file()
+            };
+            copy(built, &stage.join(file))?;
         }
     }
     let readme = match &dlss_sdk {
@@ -275,7 +288,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let readme = if vr {
         copy(&root.join("VR.md"), &stage.join("README-VR.txt"))?;
-        format!("{VR_README}{readme}")
+        format!(
+            "{VR_README}{}",
+            readme.replace("run kjk.exe.", "run \"kjk vr.exe\".")
+        )
     } else {
         readme
     };

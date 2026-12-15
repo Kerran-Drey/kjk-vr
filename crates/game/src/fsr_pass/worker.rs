@@ -49,6 +49,10 @@ type Backend = Rc<RefCell<FfxWgpuBackend>>;
 /// a new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ContextKey {
+    /// Whose context: the window's scene camera (0), or a headset's eye
+    /// (1 and 2: `Fsr::slot`). Each keeps a context, and its history, of
+    /// its own.
+    pub slot: u8,
     pub max_render: UVec2,
     pub max_upscale: UVec2,
     pub flags: u32,
@@ -180,15 +184,21 @@ fn run(
         backend.borrow_mut().set_fp16_supported(false);
         info!("fsr: 16-bit shaders are off (KJK_FSR_FP16=off)");
     }
-    let mut live: Option<Live> = None;
+    // A context for each view FSR draws for (`ContextKey::slot`).
+    let mut live: Vec<Live> = Vec::new();
+    let take = |live: &mut Vec<Live>, slot: u8| {
+        live.iter()
+            .position(|made| made.key.slot == slot)
+            .map(|at| live.swap_remove(at))
+    };
     while let Ok(request) = requests.recv() {
         match request {
             Request::Context(key) => {
-                if live.as_ref().is_some_and(|live| live.key == key) {
+                if live.iter().any(|made| made.key == key) {
                     let _ = contexts.send((key, Ok(())));
                     continue;
                 }
-                if let Some(mut old) = live.take() {
+                if let Some(mut old) = take(&mut live, key.slot) {
                     old.context.destroy();
                 }
                 let made = crate::crash::catch_panic(|| create(&backend, &interface, key))
@@ -201,7 +211,7 @@ fn run(
                     .and_then(|made| made);
                 let reply = match made {
                     Ok(made) => {
-                        live = Some(made);
+                        live.push(made);
                         Ok(())
                     }
                     Err(error) => Err(error),
@@ -209,8 +219,9 @@ fn run(
                 let _ = contexts.send((key, reply));
             }
             Request::Dispatch(frame) => {
-                let reply = match live.as_mut() {
-                    Some(made) if made.key == frame.key => {
+                let slot = frame.key.slot;
+                let reply = match live.iter_mut().find(|made| made.key == frame.key) {
+                    Some(made) => {
                         let recorded =
                             crate::crash::catch_panic(|| dispatch(device, &backend, made, *frame));
                         match recorded {
@@ -218,7 +229,7 @@ fn run(
                             Err(panic) => {
                                 // A context that panicked is not trusted again; release its
                                 // backend resources so retries do not leak GPU memory.
-                                if let Some(mut old) = live.take() {
+                                if let Some(mut old) = take(&mut live, slot) {
                                     let _ = crate::crash::catch_panic(|| old.context.destroy());
                                 }
                                 Err(format!(
@@ -228,7 +239,7 @@ fn run(
                             }
                         }
                     }
-                    _ => Err("no context for this frame's sizes".into()),
+                    None => Err("no context for this frame's sizes".into()),
                 };
                 if dispatches.send(reply).is_err() {
                     break;
@@ -236,7 +247,7 @@ fn run(
             }
         }
     }
-    if let Some(mut old) = live.take() {
+    for mut old in live {
         old.context.destroy();
     }
 }

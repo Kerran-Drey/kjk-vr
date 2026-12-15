@@ -52,6 +52,9 @@ pub(crate) use render::FsrPlugin;
 pub struct Fsr {
     pub scale: Scale,
     pub reset: bool,
+    /// Whose context FSR draws with: the window's scene camera's (0), or a
+    /// headset eye's (1, 2: `vr_view::upscale_eyes`), each with its own.
+    pub slot: u8,
 }
 
 /// On a scene camera that FSR will draw for once its context is made. The

@@ -103,7 +103,19 @@ enum LineKind {
     /// A section's heading: words only, never focused (the VR fork's
     /// pages).
     Section(&'static str),
+    /// A control-scheme binding (the VR fork's Controls page,
+    /// `scheme.<action>`): the row shows what the game says the action is
+    /// bound to. Activating it asks the game to take the next control
+    /// pressed (`Intent::Setting(key, BIND_LISTEN)`); its minus and plus
+    /// arrows, and Left and Right, step the binding's gesture
+    /// (`BIND_GESTURE_BACK`, `BIND_GESTURE_ON`).
+    Bind(&'static str),
 }
+
+/// What a binding row asks of the game (`LineKind::Bind`).
+pub const BIND_LISTEN: &str = "listen";
+pub const BIND_GESTURE_BACK: &str = "gesture-";
+pub const BIND_GESTURE_ON: &str = "gesture+";
 
 /// Whether a stepped row draws minus and plus arrows at its ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -303,7 +315,9 @@ impl LineKind {
     /// The setting the row changes.
     fn key(self) -> Option<&'static str> {
         match self {
-            LineKind::Check { key, .. } | LineKind::Step(key, ..) => Some(key),
+            LineKind::Check { key, .. } | LineKind::Step(key, ..) | LineKind::Bind(key) => {
+                Some(key)
+            }
             LineKind::Section(_) | LineKind::Open(_) => None,
         }
     }
@@ -317,7 +331,7 @@ impl LineKind {
             LineKind::Step(key, values, _) => {
                 !vm.movie_duels && values.stepped(vm, key, false).is_none()
             }
-            LineKind::Section(_) | LineKind::Open(_) => false,
+            LineKind::Section(_) | LineKind::Open(_) | LineKind::Bind(_) => false,
         }
     }
 
@@ -1056,6 +1070,16 @@ const fn vr_row(
     }
 }
 
+/// A control-scheme binding's row on the VR fork's Controls page; its help
+/// the game's words for the action (`Help::Setting`).
+const fn bind_row(name: &'static str, key: &'static str) -> Line {
+    Line {
+        name: Ours(name),
+        help: Help::Setting(key),
+        kind: LineKind::Bind(key),
+    }
+}
+
 include!("options_vr.rs");
 
 /// The VR fork's pages, by name.
@@ -1233,9 +1257,18 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
 }
 
 /// The VR fork's rows greyed while what they tune is off: 1:1 blaster
-/// blocking's own rows while it is off.
+/// blocking's own rows while it is off; the eyes' size while no upscaler
+/// of the headset's own draws them (`Upscaler` Off, or Same as window,
+/// which takes the window's size).
 fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     match key {
+        "vr.eye_scale" => !matches!(
+            vm.settings
+                .get("vr.eye_upscale")
+                .and_then(|value| value.parse::<f32>().ok())
+                .map(|value| value.round() as i32),
+            Some(2 | 3)
+        ),
         "vr.bolt_any"
         | "vr.bolt_width"
         | "vr.bolt_width_adv"
@@ -1356,6 +1389,10 @@ impl Page {
                 out.push(Intent::Setting(key.into(), values.value(next).into()));
             }
             LineKind::Open(screen) if !back => out.push(Intent::Open(screen)),
+            LineKind::Bind(key) => {
+                let ask = if back { BIND_GESTURE_BACK } else { BIND_LISTEN };
+                out.push(Intent::Setting(key.into(), ask.into()));
+            }
             _ => return false,
         }
         true
@@ -1503,6 +1540,14 @@ fn list_rows(vm: &ViewModel, lines: &[Line]) -> ListView {
                 ..Look::default()
             },
             ..named(line.name, None)
+        },
+        LineKind::Bind(key) => Row {
+            look: Look {
+                unmarked: true,
+                ..Look::default()
+            },
+            arrows: true,
+            ..named(line.name, Some(setting(vm, key).to_string()))
         },
     };
     ListView {
@@ -1681,6 +1726,15 @@ impl Screen for Page {
     /// its minus arrow), and an open row opens its page. A greyed row does
     /// nothing.
     fn row(&mut self, list: &str, index: usize, vm: &ViewModel, out: &mut Vec<Intent>) {
+        // A binding row's plus arrow steps its gesture on (its minus one
+        // back, through `act`; the rest of it listens).
+        if self.part == crate::paint::ROW_PLUS
+            && let Some(List(lines)) = self.role(list)
+            && let Some(LineKind::Bind(key)) = lines.get(index).map(|line| line.kind)
+        {
+            out.push(Intent::Setting(key.into(), BIND_GESTURE_ON.into()));
+            return;
+        }
         let back = self.part == crate::paint::ROW_MINUS;
         self.act(list, index, back, vm, out);
     }
@@ -1728,6 +1782,17 @@ impl Screen for Page {
         else {
             return false;
         };
+        // A binding row: Left and Right step its gesture.
+        if let Some(LineKind::Bind(key)) = lines.get(self.row).map(|line| line.kind) {
+            let ask = if back {
+                BIND_GESTURE_BACK
+            } else {
+                BIND_GESTURE_ON
+            };
+            out.push(Intent::Sound(GuiSound::Clicked));
+            out.push(Intent::Setting(key.into(), ask.into()));
+            return true;
+        }
         let stepped = lines
             .get(self.row)
             .is_some_and(|line| matches!(line.kind, LineKind::Step(..)));
@@ -1810,10 +1875,31 @@ mod vr_tests {
     }
 
     #[test]
+    fn the_eye_size_is_greyed_unless_the_headset_upscales_itself() {
+        let mut vm = ViewModel::default();
+        // Unset: Same as window, the window's size.
+        assert!(vr_greyed(&vm, "vr.eye_scale"));
+        for (upscaler, greyed) in [
+            ("0", true),
+            ("1", true),
+            ("2", false),
+            ("3", false),
+            ("3.0", false),
+        ] {
+            vm.settings.insert("vr.eye_upscale".into(), upscaler.into());
+            assert_eq!(vr_greyed(&vm, "vr.eye_scale"), greyed, "{upscaler}");
+        }
+        assert!(!vr_greyed(&vm, "vr.eye_upscale"));
+    }
+
+    #[test]
     fn every_vr_page_opens_by_its_name() {
         let vm = ViewModel::default();
         for name in vr_pages() {
-            assert!(crate::screens::registered(name).is_some(), "{name} registered");
+            assert!(
+                crate::screens::registered(name).is_some(),
+                "{name} registered"
+            );
             assert!(crate::screens::open(name, &vm).is_some(), "{name} opens");
         }
     }

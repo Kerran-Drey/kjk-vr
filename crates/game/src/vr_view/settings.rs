@@ -119,6 +119,8 @@ pub struct VrSettings {
     pub bolt_debug: f32,
     pub own_blade_sparks: f32,
     pub eye_msaa: f32,
+    pub eye_upscale: f32,
+    pub eye_scale: f32,
     pub window_mirror: f32,
     pub eye_effects: f32,
     pub grenade_side: f32,
@@ -153,6 +155,7 @@ pub struct VrSettings {
     pub foe_rest_scale: f32,
     pub foe_rest_min: f32,
     pub saber_throw_speed: f32,
+    pub saber_throw_lift: f32,
     pub grenade_full_speed: f32,
     pub grenade_most: f32,
     pub hit_rumble: f32,
@@ -261,6 +264,8 @@ impl Default for VrSettings {
             bolt_debug: 0.0,
             own_blade_sparks: 0.0,
             eye_msaa: 0.0,
+            eye_upscale: 0.0,
+            eye_scale: 0.0,
             window_mirror: 0.0,
             eye_effects: 0.0,
             grenade_side: 0.0,
@@ -295,6 +300,7 @@ impl Default for VrSettings {
             foe_rest_scale: 0.0,
             foe_rest_min: 0.0,
             saber_throw_speed: 0.0,
+            saber_throw_lift: 0.0,
             grenade_full_speed: 0.0,
             grenade_most: 0.0,
             hit_rumble: 0.0,
@@ -323,7 +329,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 137] = [
+const KEYS: [Key; 140] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -941,6 +947,20 @@ const KEYS: [Key; 137] = [
         field: |s| &mut s.eye_msaa,
     },
     Key {
+        name: "eye_upscale",
+        about: "Your options for upscaling in the headset, which can improve your performance: each eye is drawn smaller (Eye size) and brought back up to full size. Same as window: follows how your desktop window is drawn, based on Options > Graphics > Anti-aliasing (if the window does not upscale, neither does the headset). Off: no upscaling. kjk's own: kjk's own upscaling, works on any graphics card. AMD FSR: AMD's FSR upscaling, usually sharper than kjk's own; it works on most graphics cards, NVIDIA's included, and kjk's own takes over where it cannot run. (vr.ini: 0 Same as window, 1 Off, 2 kjk's own, 3 AMD FSR.)",
+        default: 0.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.eye_upscale,
+    },
+    Key {
+        name: "eye_scale",
+        about: "How large each eye is drawn before the upscaler brings it up to the headset's full resolution. Full: no speed gain, the upscaler only smooths edges. Quality: two thirds of the width and height. Balanced: 58%. Performance: half, the fastest and softest. Only used when Upscaler is kjk's own or AMD FSR. (vr.ini: 0 Full, 1 Quality, 2 Balanced, 3 Performance.)",
+        default: 1.0,
+        range: (0.0, 3.0),
+        field: |s| &mut s.eye_scale,
+    },
+    Key {
         name: "window_mirror",
         about: "1: while a headset plays, the window shows the right eye's picture instead of drawing the world a third time (faster); 0: the window draws its own view, as without a headset.",
         default: 1.0,
@@ -1270,6 +1290,13 @@ const KEYS: [Key; 137] = [
         field: |s| &mut s.saber_throw_speed,
     },
     Key {
+        name: "saber_throw_lift",
+        about: "A thrown lightsaber flies straight where you look, aimed this many degrees higher, because you usually look a little down when you throw. Raise it if your throws hit the ground; lower it, or go below 0, if they fly too high.",
+        default: 10.0,
+        range: (-30.0, 45.0),
+        field: |s| &mut s.saber_throw_lift,
+    },
+    Key {
         name: "grenade_full_speed",
         about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as hard as your hand moved as you let go, in step with it, up to grenade_most when it moved this fast (m/s) (0 = the old way: how long the trigger is held).",
         default: 9.0,
@@ -1334,7 +1361,13 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
     ),
     (
         "Headset graphics (Enhanced lighting)",
-        &["eye_effects", "eye_msaa", "window_mirror"],
+        &[
+            "eye_effects",
+            "eye_msaa",
+            "eye_upscale",
+            "eye_scale",
+            "window_mirror",
+        ],
     ),
     (
         "Menu panel and HUD",
@@ -1466,6 +1499,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "swing_speed",
             "saber_angle",
             "saber_throw_speed",
+            "saber_throw_lift",
             "blade_cut_speed",
             "blade_stroke_gap",
             "hit_rumble",
@@ -1712,11 +1746,17 @@ impl Plugin for VrSettingsPlugin {
             .add_systems(PreUpdate, (watch, tune).chain())
             .add_systems(
                 Update,
-                menu.after(crate::ui_view::Stepped)
+                menu.in_set(Menu)
+                    .after(crate::ui_view::Stepped)
                     .before(crate::settings::apply),
             );
     }
 }
+
+/// The VR pages' menu system: what reads their intents first (the
+/// Controls page) goes before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Menu;
 
 /// The options' prefix for vr.ini's keys (`vr.<key>`), and the start of
 /// the VR pages' names (`ui::screens::options`, `options_vr*`).
