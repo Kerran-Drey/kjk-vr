@@ -150,6 +150,7 @@ impl Plugin for VrViewPlugin {
             .add_systems(Update, (immersive_talks, helmet::helmet_glass))
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
+            .init_resource::<helmet::Suit>()
             .init_resource::<ConsoleHold>()
             .insert_resource(crate::target_view::CycleHint(
                 ui::icons::VR_CYCLE.map(String::from),
@@ -208,7 +209,8 @@ impl Plugin for VrViewPlugin {
                 // which also says whose eyes it is): before it, the camera
                 // still has the free camera's turn (`scene::fly`, in
                 // `Update`), which never moves in play.
-                anchor_to_camera
+                (helmet::find_suit, anchor_to_camera)
+                    .chain()
                     .after(crate::play_view::Drawn)
                     // A minigame places the camera at its rig after the play
                     // view placed it at the parked character's eyes.
@@ -2994,10 +2996,10 @@ fn anchor_to_camera(
         Local<Option<Vec3>>,
         Local<SuitBob>,
     ),
-    (nudge, immersive, scene): (
+    (nudge, immersive, suit): (
         Res<body::LockNudge>,
         Option<Res<crate::immersive_talk::Immersive>>,
-        Option<Res<crate::scene::SceneContent>>,
+        Res<helmet::Suit>,
     ),
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     (mut recent, mut console_eye, mut console_hold): (
@@ -3059,8 +3061,9 @@ fn anchor_to_camera(
     }
     // In one of the two suits (`first_person::is_suit`) the eyes stay in
     // the helmet, however the suit leans; in anything else they stand.
-    let suit =
-        helmet::eyes(held.as_deref(), scene.as_deref(), &settings).filter(|_| anchor.first_person);
+    let in_helmet = suit
+        .eyes(&settings, |bone| placed_at(bone, &places, &parents))
+        .filter(|_| anchor.first_person);
     let body = held
         .and_then(|held| held.body)
         .filter(|_| anchor.first_person);
@@ -3119,18 +3122,15 @@ fn anchor_to_camera(
             // As high as the suit's own eyes. Across, they stay over the
             // root, and the drawn suit is moved to have its helmet round
             // them (`body::reach`): the view does not swing as it leans.
-            let height = suit
-                .filter(|_| !locked)
-                .and_then(|(bone, eyes)| placed_point(bone, eyes, &places, &parents))
-                .map(|eyes| {
-                    let up = bob.step(
-                        (body, eyes.y - root.y),
-                        settings.suit_bob,
-                        in_talk,
-                        time.delta_secs(),
-                    );
-                    up + standing.map_or(0.0, |(own, wanted)| wanted - own)
-                });
+            let height = in_helmet.filter(|_| !locked).map(|eyes| {
+                let up = bob.step(
+                    (body, eyes.y - root.y),
+                    settings.suit_bob,
+                    in_talk,
+                    time.delta_secs(),
+                );
+                up + standing.map_or(0.0, |(own, wanted)| wanted - own)
+            });
             root + Vec3::new(kept.x, height.unwrap_or(kept.y), kept.z)
         }
         None => {
@@ -3390,7 +3390,9 @@ fn mirrored_viewport(window: UVec2) -> Option<bevy::camera::Viewport> {
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD
 /// `swoop_hud_spread` times as far from the middle, and a swoop ridden from
-/// its seat (`swoop_seat`, its HUD before you, small); else as they are.
+/// its seat (`swoop_seat`, its HUD before you, small); else as they are,
+/// but that in a suit's helmet (`helmet::Suit`) the left stick's across does
+/// not walk.
 #[allow(clippy::type_complexity)]
 fn minigame_tuning(
     settings: Res<VrSettings>,
@@ -3399,9 +3401,11 @@ fn minigame_tuning(
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    (mut gain, open): (
+    (mut gain, open, suit, anchor): (
         ResMut<vr::LeftStickGain>,
         Option<Res<crate::ui_view::UiOpen>>,
+        Res<helmet::Suit>,
+        Res<vr::VrAnchor>,
     ),
     mut spread: ResMut<crate::minigame_view::HudSpread>,
     (mut seat, mut seat_at): (
@@ -3426,6 +3430,10 @@ fn minigame_tuning(
         (settings.swoop_steer, settings.swoop_seat_hud_spread)
     } else if minigame {
         (settings.swoop_steer, settings.swoop_hud_spread)
+    } else if suit.worn() && anchor.first_person && !menu {
+        // Out of a suit's helmet there are no steps aside: its body swings
+        // round them. The stick's along still walks.
+        (0.0, 1.0)
     } else {
         (1.0, 1.0)
     };
@@ -3545,23 +3553,22 @@ fn upright(off: Vec3, standing: Option<(f32, f32)>) -> Vec3 {
 /// Where `entity` stands this frame (Bevy's space), from its and its
 /// ancestors' transforms as they stand now.
 fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>) -> Option<Vec3> {
-    placed_point(entity, Vec3::ZERO, places, parents)
+    placed_at(entity, places, parents).map(|place| Vec3::from(place.translation))
 }
 
-/// Where `point` in `entity`'s own space stands so.
-fn placed_point(
+/// `entity`'s place so, with its turn.
+fn placed_at(
     entity: Entity,
-    point: Vec3,
     places: &Query<&Transform>,
     parents: &Query<&ChildOf>,
-) -> Option<Vec3> {
+) -> Option<bevy::math::Affine3A> {
     let mut place = places.get(entity).ok()?.compute_affine();
     let mut at = entity;
     while let Ok(parent) = parents.get(at) {
         at = parent.parent();
         place = places.get(at).ok()?.compute_affine() * place;
     }
-    Some(place.transform_point3(point))
+    Some(place)
 }
 
 #[cfg(test)]
@@ -3800,6 +3807,7 @@ mod piece_tests {
         check(point_and_click);
         check(free_cursor);
         check(anchor_to_camera);
+        check(helmet::find_suit);
         check(hands::hold);
         check(own_hand::own_hand::<0>);
         check(own_hand::own_hand::<1>);

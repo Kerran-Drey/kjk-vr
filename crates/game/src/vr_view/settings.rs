@@ -1278,15 +1278,15 @@ const KEYS: [Key; 144] = [
     },
     Key {
         name: "suit_helmet",
-        about: "You see the inside of the helmet when you wear a diving suit or a space suit. A low value makes the helmet more transparent. 0.3: The helmet is 70% transparent. 1: The helmet is solid, and you cannot see through it. 0: You do not see the helmet. This setting has an effect only when Body is set to Full body.",
-        default: 0.3,
+        about: "You see the inside of the helmet when you wear a diving suit or a space suit. A low value makes the helmet more transparent. 0.5: The helmet is 50% transparent. 1: The helmet is solid, and you cannot see through it. 0: You do not see the helmet. This setting has an effect only when Body is set to Full body.",
+        default: 0.5,
         range: (0.0, 1.0),
         field: |s| &mut s.suit_helmet,
     },
     Key {
         name: "suit_back",
         about: "How far back your view is in the helmet when you wear a diving suit or a space suit (metres). Use a higher value if the front of the helmet is too near. This setting has no effect in other clothes.",
-        default: 0.05,
+        default: 0.075,
         range: (-0.2, 0.3),
         field: |s| &mut s.suit_back,
     },

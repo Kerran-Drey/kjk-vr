@@ -280,26 +280,86 @@ pub(crate) fn wearer_height(body: &ModelIr) -> Option<f32> {
     headless_shoulders(body).map(|shoulders| shoulders + HEAD_M)
 }
 
-/// Where a suit's wearer has its eyes: the node its helmet goes with (the
-/// upper torso) and the place in that node's own space, `ahead` (metres)
-/// before the middle of the shoulders, its toes saying which way that is,
-/// and `share` of the wearer's height up. None for any other body.
-pub(crate) fn suit_eyes(body: &ModelIr, ahead: f32, share: f32) -> Option<(usize, Vec3)> {
-    let height = wearer_height(body)?;
+/// Where a suit's wearer has its eyes, and what its helmet goes with
+/// (`suit_eyes`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SuitEyes {
+    /// The bones the helmet hangs on: the node, its share of the helmet,
+    /// and what takes a place at rest (over the body's root) into its space.
+    pub bones: Vec<(usize, f32, Mat4)>,
+    /// The eyes at rest, over the middle of the shoulders.
+    pub eyes: Vec3,
+    /// The way it faces at rest, by its toes.
+    pub ahead: Vec2,
+}
+
+/// The eyes of the wearer of one of the two suits, `share` of its height
+/// up, and the bones its helmet is drawn by: the skin's own, as much as
+/// they have of the helmet's corners, so a place taken through them stays
+/// where it is in the drawn helmet. None for any other body.
+pub(crate) fn suit_eyes(body: &ModelIr, share: f32) -> Option<SuitEyes> {
+    let shoulders = headless_shoulders(body)?;
     let at = |name: &str| {
         let node = &body.nodes[body.node_index(name)?];
         Some(to_mat4(&node.world).w_axis.truncate())
     };
     let middle = (at("rbicep_g")? + at("lbicep_g")?) / 2.0;
     let way = |toe: &str, foot: &str| Some((at(toe)? - at(foot)?).truncate());
-    let way = way("lfoott_g", "lfoot_g")
+    let ahead = way("lfoott_g", "lfoot_g")
         .zip(way("rfoott_g", "rfoot_g"))
         .and_then(|(l, r)| (l + r).try_normalize())
         .unwrap_or(Vec2::Y);
-    let eyes = (middle.truncate() + way * ahead).extend(height * share);
-    let bone = body.node_index("torsoupr_g")?;
-    let world = to_mat4(&body.nodes[bone].world);
-    Some((bone, world.inverse().transform_point3(eyes)))
+    // A mesh that names no texture is not drawn: it counts only when the
+    // whole helmet names none.
+    let textured = |mesh: &MeshIr| mesh.texture.is_some();
+    let helmet = |mesh: &MeshIr| helmet_triangles(body, mesh, shoulders).1;
+    let any = (body.meshes.iter()).any(|mesh| textured(mesh) && !helmet(mesh).is_empty());
+    let mut bones: Vec<(usize, f32, Mat4)> = Vec::new();
+    for mesh in (body.meshes.iter()).filter(|mesh| textured(mesh) || !any) {
+        let rest = to_mat4(&body.nodes.get(mesh.node)?.world).inverse();
+        // Two meshes may bind a bone each its own way: kept apart.
+        let first = bones.len();
+        let mut add = |node: usize, weight: f32, bind: Mat4| match bones[first..]
+            .iter_mut()
+            .find(|(at, ..)| *at == node)
+        {
+            Some((_, sum, _)) => *sum += weight,
+            None => bones.push((node, weight, bind * rest)),
+        };
+        for corner in helmet(mesh) {
+            let corner = corner as usize;
+            let skin = mesh.skin.as_ref().and_then(|skin| {
+                let slots = skin.vertex_joints.get(corner)?;
+                Some((skin, slots, skin.vertex_weights.get(corner)?))
+            });
+            let Some((skin, slots, weights)) = skin else {
+                add(mesh.node, 1.0, Mat4::IDENTITY);
+                continue;
+            };
+            for (&slot, &weight) in slots.iter().zip(weights) {
+                let slot = usize::from(slot);
+                if weight > 0.0
+                    && let (Some(&node), Some(bind)) =
+                        (skin.joints.get(slot), skin.inverse_binds.get(slot))
+                {
+                    add(node, weight, to_mat4(bind));
+                }
+            }
+        }
+    }
+    let whole: f32 = bones.iter().map(|(_, weight, _)| weight).sum();
+    if whole <= 0.0 {
+        return None;
+    }
+    for (_, weight, _) in &mut bones {
+        *weight /= whole;
+    }
+    bones.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Some(SuitEyes {
+        bones,
+        eyes: (middle.truncate()).extend((shoulders + HEAD_M) * share),
+        ahead,
+    })
 }
 
 /// Where `mesh`'s vertices stand at rest (metres over the body's root).
@@ -1084,25 +1144,56 @@ mod tests {
         assert!((height - 1.8).abs() < 0.01, "{height}");
     }
 
-    /// A suit's eyes go with its chest, over the middle of its shoulders at
-    /// its wearer's height; no other body has any.
+    /// A suit's eyes go with the bones its helmet is drawn by, as much as
+    /// each has of it, not with what is below the collar; no other body has
+    /// any.
     #[test]
-    fn a_suits_eyes_go_with_its_chest() {
+    fn a_suits_eyes_go_with_its_helmets_bones() {
+        use asset_odyssey::model::SkinIr;
         let nodes = [
             ("root", None, 0.0),
-            ("torsoupr_g", Some(0), 1.2),
-            ("rbicep_g", Some(1), 1.49),
-            ("lbicep_g", Some(1), 1.49),
+            ("torso_g", Some(0), 1.0),
+            ("torsoupr_g", Some(1), 1.2),
+            ("rbicep_g", Some(2), 1.49),
+            ("lbicep_g", Some(2), 1.49),
         ];
-        let suit = body("watersuit", &nodes, &[(1, &[1.2, 1.9])]);
-        let (bone, eyes) = suit_eyes(&suit, -0.05, 0.93).expect("a suit");
-        assert_eq!(bone, 1);
-        let height = (1.49 + HEAD_M) * 0.93 - 1.2;
-        assert!(
-            eyes.distance(Vec3::new(0.0, -0.05, height)) < 1e-4,
-            "{eyes}"
-        );
-        assert!(suit_eyes(&body("pmbim", &nodes, &[]), 0.0, 0.93).is_none());
+        // One triangle on the chest, four of the helmet.
+        let mut suit = body("watersuit", &nodes, &[(0, &[1.2, 1.7, 1.8, 1.9, 1.9])]);
+        // A mesh without a skin goes with its node.
+        let rigid = suit_eyes(&suit, 0.93).expect("a suit");
+        assert_eq!(rigid.bones.len(), 1);
+        assert_eq!((rigid.bones[0].0, rigid.bones[0].1), (0, 1.0));
+        let height = (1.49 + HEAD_M) * 0.93;
+        assert!(rigid.eyes.distance(Vec3::new(0.0, 0.0, height)) < 1e-4);
+        assert_eq!(rigid.ahead, Vec2::Y);
+        // Skinned: the chest to one bone, a quarter of the helmet to
+        // another, the rest to the lower torso.
+        let down = |up: f32| {
+            let mut bind = IDENTITY;
+            bind[2][3] = -up;
+            bind
+        };
+        let joints = [2, 1, 1, 1, 0].map(|slot| [[slot, 0, 0, 0]; 3]).concat();
+        suit.meshes[0].skin = Some(SkinIr {
+            joints: vec![2, 1, 0],
+            inverse_binds: vec![down(1.2), down(1.0), down(0.0)],
+            rest_inverse_binds: vec![],
+            vertex_joints: joints,
+            vertex_weights: vec![[1.0, 0.0, 0.0, 0.0]; 15],
+        });
+        let skinned = suit_eyes(&suit, 0.93).expect("a suit");
+        let shares: Vec<(usize, f32)> = (skinned.bones.iter())
+            .map(|(node, share, _)| (*node, *share))
+            .collect();
+        assert_eq!(shares, [(1, 0.75), (2, 0.25)]);
+        // At rest the bones put the eyes where they are.
+        let there: Vec3 = (skinned.bones.iter())
+            .map(|(node, share, bind)| {
+                (to_mat4(&suit.nodes[*node].world) * *bind).transform_point3(skinned.eyes) * *share
+            })
+            .sum();
+        assert!(there.distance(skinned.eyes) < 1e-4, "{there}");
+        assert!(suit_eyes(&body("pmbim", &nodes, &[]), 0.93).is_none());
     }
 
     /// A body with a head, and one that is no person, are left as they were.

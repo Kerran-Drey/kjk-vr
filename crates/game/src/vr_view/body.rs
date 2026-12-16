@@ -557,6 +557,8 @@ fn in_lock(
 /// The farthest a suit is moved to have its helmet round the player's head
 /// (metres), over what any body is (`body_follow`): how far its walk leans.
 const SUIT_FOLLOW_M: f32 = 0.5;
+/// How often a suit's lean is logged (seconds).
+const SUIT_LOG_S: f32 = 2.0;
 
 /// The body scaled, moved under the head, its torso turned, its arms
 /// reaching for the controllers (`full_body`).
@@ -578,20 +580,21 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log): (
+    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log, mut suit_log): (
         Local<Changed>,
         Local<f32>,
         Local<[Option<Vec3>; 2]>,
         Local<f32>,
         Local<f32>,
+        Local<f32>,
     ),
     mut nudge: ResMut<LockNudge>,
-    (swap, doors, heights, console_hold, scene): (
+    (swap, doors, heights, console_hold, suit): (
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::sim_host::PresentedDoors>>,
         Option<Res<crate::cast::BodyHeights>>,
         Res<super::ConsoleHold>,
-        Option<Res<crate::scene::SceneContent>>,
+        Res<super::helmet::Suit>,
     ),
 ) {
     changed.put_back(&mut transforms);
@@ -709,15 +712,28 @@ pub(super) fn reach(
     }
     // A suit's helmet round the head, however the suit leans and twists:
     // its own eyes under the player's, where a body has its shoulders.
-    if let (Some((bone, eyes)), Some(head_at)) = (
-        super::helmet::eyes(held.as_deref(), scene.as_deref(), &settings),
+    let in_helmet = suit.eyes(&settings, |bone| world(bone, &transforms));
+    if let (Some(now), Some(head_at), Some(over)) = (
+        in_helmet,
         head_at,
-    ) && let (Some(now), Some(over)) = (
-        world(bone, &transforms).map(|place| place.transform_point3(eyes)),
         (parents.get(body).ok()).and_then(|parent| world(parent.parent(), &transforms)),
     ) {
-        let off = head_at + console_hold.0 - now;
-        let off = Vec3::new(off.x, 0.0, off.z).clamp_length_max(SUIT_FOLLOW_M);
+        let apart = head_at + console_hold.0 - now;
+        let across = Vec3::new(apart.x, 0.0, apart.z);
+        let off = across.clamp_length_max(SUIT_FOLLOW_M);
+        // Each `SUIT_LOG_S`, what it took: for tuning from a player's log.
+        *suit_log += time.delta_secs();
+        if *suit_log >= SUIT_LOG_S {
+            *suit_log = 0.0;
+            info!(
+                "vr: in a suit: the helmet leans {:.0} degrees; moved {:.2} m back and {:.2} m right to the head, {:.2} m short; the head {:.2} m over its eyes",
+                (suit.lean(|bone| world(bone, &transforms))).unwrap_or(0.0),
+                off.dot(back),
+                off.dot(right),
+                (across - off * w).length(),
+                apart.y,
+            );
+        }
         if let Ok(mut root) = transforms.get_mut(body) {
             root.translation += over.inverse().transform_vector3(off * w);
         }
