@@ -61,6 +61,7 @@ pub struct VrSettings {
     pub saber_sound_gap: f32,
     pub melee_sound_gap: f32,
     pub eye_offset: f32,
+    pub suit_bob: f32,
     pub two_hands: f32,
     pub two_hand_pivot: f32,
     pub full_body: f32,
@@ -207,6 +208,7 @@ impl Default for VrSettings {
             saber_sound_gap: 0.0,
             melee_sound_gap: 0.0,
             eye_offset: 0.0,
+            suit_bob: 0.0,
             two_hands: 0.0,
             two_hand_pivot: 0.0,
             full_body: 0.0,
@@ -331,7 +333,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 141] = [
+const KEYS: [Key; 142] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -1264,6 +1266,13 @@ const KEYS: [Key; 141] = [
         field: |s| &mut s.eye_offset,
     },
     Key {
+        name: "suit_bob",
+        about: "Your view moves up and down with the body when you walk in a diving suit or a space suit. 1: The view moves as much as the body. 0: The view stays steady. Use a lower value if you feel sick. This setting has no effect in other clothes.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.suit_bob,
+    },
+    Key {
         name: "swing_sound",
         about: "How fast (m/s) a held lightsaber's or melee weapon's tip must move for its swing to be heard (0 = off). Each swing sound plays in full: a swing made meanwhile is skipped. The faster the swing, the shorter the sound picked.",
         default: 2.0,
@@ -1346,6 +1355,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
         &[
             "eye_height",
             "eye_offset",
+            "suit_bob",
             "world_scale",
             "smooth_turn",
             "snap_degrees",

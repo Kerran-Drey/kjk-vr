@@ -2928,6 +2928,45 @@ const ACROSS_M: f32 = 0.12;
 #[derive(Default)]
 struct Steady(Option<(Entity, Vec3)>);
 
+/// The view's bob in a suit (`suit_bob`): how far its shoulders stand over
+/// or under where they stood on average lately, so the view rides each
+/// step with the helmet it looks out of and keeps its height otherwise.
+#[derive(Default)]
+struct SuitBob {
+    /// The body, its shoulders' height over its root, averaged.
+    mean: Option<(Entity, f32)>,
+    /// How much of the bob is ridden now, 0 to 1 (`BOB_IN_S`).
+    share: f32,
+}
+
+/// How long the shoulders' average height is taken over (seconds): longer
+/// than a step in a suit, so the step stands out from it.
+const BOB_MEAN_S: f32 = 2.0;
+/// How long the bob takes to come and go (seconds).
+const BOB_IN_S: f32 = 0.5;
+/// The most the view bobs either way (metres): a fall is not ridden.
+const BOB_MOST_M: f32 = 0.12;
+
+impl SuitBob {
+    /// How far up (metres) the view is this frame, the suit's body and its
+    /// shoulders' height over its root in `shoulders` (none: no suit is
+    /// worn); `walks` is false while something else has the view.
+    fn step(&mut self, shoulders: Option<(Entity, f32)>, walks: bool, dt: f32) -> f32 {
+        let Some((body, up)) = shoulders else {
+            *self = SuitBob::default();
+            return 0.0;
+        };
+        let mean = match self.mean {
+            Some((was, mean)) if was == body => mean + (up - mean) * (dt / BOB_MEAN_S).min(1.0),
+            _ => up,
+        };
+        self.mean = Some((body, mean));
+        let step = dt / BOB_IN_S;
+        self.share = (self.share + if walks { step } else { -step }).clamp(0.0, 1.0);
+        (up - mean).clamp(-BOB_MOST_M, BOB_MOST_M) * self.share
+    }
+}
+
 /// The play space's anchor: the game camera. In first person its eye is
 /// the body's head, which bobs with every swing and step of the animation;
 /// the headset's view keeps to the body's root exactly but follows the
@@ -2952,15 +2991,18 @@ fn anchor_to_camera(
     (places, parents): (Query<&Transform>, Query<&ChildOf>),
     time: Res<Time>,
     mut anchor: ResMut<vr::VrAnchor>,
-    (mut steady, mut was_first, mut in_lock, mut lock_head): (
+    (mut steady, mut was_first, mut in_lock, mut lock_head, mut bob): (
         Local<Steady>,
         Local<Option<bool>>,
         Local<f32>,
         Local<Option<Vec3>>,
+        Local<SuitBob>,
     ),
-    (nudge, immersive): (
+    (nudge, immersive, arms, scene): (
         Res<body::LockNudge>,
         Option<Res<crate::immersive_talk::Immersive>>,
+        Option<Res<body::BodyArms>>,
+        Option<Res<crate::scene::SceneContent>>,
     ),
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     (mut recent, mut console_eye, mut console_hold): (
@@ -3020,6 +3062,15 @@ fn anchor_to_camera(
         info!("vr: through the character's eyes: {}", anchor.first_person);
         *was_first = Some(anchor.first_person);
     }
+    // In one of the two suits (`first_person::is_suit`) the view bobs with
+    // the body (`SuitBob`); in anything else it never does.
+    let suited = settings.suit_bob > 0.0
+        && anchor.first_person
+        && held
+            .as_deref()
+            .and_then(|held| held.kotor.as_ref())
+            .and_then(|(model, _)| scene.as_deref()?.0.models.get(*model))
+            .is_some_and(|placed| crate::first_person::is_suit(&placed.ir));
     let body = held
         .and_then(|held| held.body)
         .filter(|_| anchor.first_person);
@@ -3075,10 +3126,24 @@ fn anchor_to_camera(
                 _ => off,
             };
             steady.0 = Some((body, kept));
-            root + kept
+            let shoulders = arms
+                .as_deref()
+                .filter(|_| suited)
+                .and_then(|arms| arms.arms)
+                .and_then(|arms| {
+                    let [right, left] = arms.map(|arm| placed(arm.bicep, &places, &parents));
+                    Some((right?.y + left?.y) / 2.0 - root.y)
+                });
+            let ridden = bob.step(
+                shoulders.map(|up| (body, up)),
+                !in_talk && !locked,
+                time.delta_secs(),
+            );
+            root + kept + Vec3::Y * ridden * settings.suit_bob
         }
         None => {
             steady.0 = None;
+            *bob = SuitBob::default();
             // The Hawk's turret: the eyes a little forward of the rig's
             // camera, past the cockpit's edges the headset's wide view
             // shows round it.
@@ -3670,6 +3735,33 @@ mod piece_tests {
         );
         let up = bars_at.rotation * Vec3::Y;
         assert!(up.z < -0.5, "{up}");
+    }
+
+    /// The view rides a suit's steps up and down, about its own height, and
+    /// not at all once something else has the view or no suit is worn.
+    #[test]
+    fn the_view_bobs_in_a_suit_only() {
+        let body = Entity::from_raw_u32(7).expect("an entity");
+        let dt = 1.0 / 72.0;
+        let mut bob = SuitBob::default();
+        let up = |n: i32| 1.45 + 0.03 * (n as f32 * dt * std::f32::consts::TAU).sin();
+        let (mut low, mut high, mut sum) = (0f32, 0f32, 0.0);
+        for n in 0..720 {
+            let at = bob.step(Some((body, up(n))), true, dt);
+            if n >= 360 {
+                (low, high, sum) = (low.min(at), high.max(at), sum + at);
+            }
+        }
+        assert!((0.025..0.032).contains(&high), "{high}");
+        assert!((-0.032..-0.025).contains(&low), "{low}");
+        assert!((sum / 360.0).abs() < 0.003, "its height stays: {sum}");
+        for n in 720..760 {
+            bob.step(Some((body, up(n))), false, dt);
+        }
+        assert_eq!(bob.step(Some((body, up(760))), false, dt), 0.0);
+        assert!(bob.step(Some((body, 0.2)), true, dt).abs() <= BOB_MOST_M);
+        assert_eq!(bob.step(None, true, dt), 0.0);
+        assert_eq!(bob.step(Some((body, up(5))), true, dt), 0.0, "afresh");
     }
 
     /// Every VR system's parameters can be taken together (a clash, as two
