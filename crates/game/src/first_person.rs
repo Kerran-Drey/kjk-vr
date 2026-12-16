@@ -78,15 +78,21 @@ pub(crate) struct HideSplitHead;
 #[derive(Component)]
 pub(crate) struct UnseenMesh;
 
+/// A see-through copy of a helmet's mesh kept from the eye (that mesh),
+/// drawn for the eye in its place (`vr_view::helmet`): never hidden itself.
+#[derive(Component)]
+pub(crate) struct HelmetGlass(pub Entity);
+
 /// Puts the meshes under each `Unseen` part (and `SplitHeadMesh` meshes under
 /// each `HideSplitHead` node) on `UNSEEN`, a mesh spawned there later too, and
 /// takes back the ones no longer hidden.
+#[allow(clippy::type_complexity)]
 pub(crate) fn unseen_layers(
     mut commands: Commands,
     parts: Query<Entity, With<Unseen>>,
     split_parents: Query<Entity, With<HideSplitHead>>,
     children: Query<&Children>,
-    meshes: Query<(Has<UnseenMesh>, Has<SplitHeadMesh>), With<Mesh3d>>,
+    meshes: Query<(Has<UnseenMesh>, Has<SplitHeadMesh>), (With<Mesh3d>, Without<HelmetGlass>)>,
     marked: Query<Entity, With<UnseenMesh>>,
 ) {
     let mut under = HashSet::new();
@@ -419,6 +425,22 @@ pub(crate) fn cut_at_collar(body: &ModelIr, mesh: &MeshIr) -> Option<MeshIr> {
     Some(out)
 }
 
+/// The helmet's least and most at rest (metres, over the body's root).
+fn helmet_reach(body: &ModelIr) -> Option<([f32; 3], [f32; 3])> {
+    let shoulders = headless_shoulders(body)?;
+    (body.meshes.iter())
+        .flat_map(|mesh| {
+            let points = rest_points(body, mesh);
+            let (_, over) = helmet_triangles(body, mesh, shoulders);
+            over.into_iter()
+                .filter_map(|at| points.get(at as usize).copied())
+                .collect::<Vec<_>>()
+        })
+        .map(|at| (at, at))
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .map(|(least, most)| (least.to_array(), most.to_array()))
+}
+
 /// The helmet of a body without a head by name (`headless_shoulders`): the
 /// nodes whose every mesh, and those under them, is over the collar, and
 /// the nodes whose mesh the collar cuts.
@@ -514,8 +536,11 @@ fn head_report(body: &ModelIr, head: Option<&Head>) -> String {
     };
     if let Some((whole, split)) = &head.helmet {
         let nodes: Vec<&str> = body.nodes.iter().map(|node| node.name.as_str()).collect();
+        // How far the helmet reaches about the body's middle: how near the
+        // eyes its see-through copy comes (`vr_view::helmet`).
+        let (least, most) = helmet_reach(body).unwrap_or(([0.0; 3], [0.0; 3]));
         return format!(
-            "first person: {} has no head by its nodes' names: a helmet over its shoulders ({:.2} m; a person's limbs: {}) kept from the eye, whole: {:?}, cut at the collar: {:?}; its other meshes (a cut one's helmet still counted): {shown:?}; its nodes: {nodes:?}",
+            "first person: {} has no head by its nodes' names: a helmet over its shoulders ({:.2} m; a person's limbs: {}) kept from the eye, whole: {:?}, cut at the collar: {:?}; its other meshes (a cut one's helmet still counted): {shown:?}; the helmet from {least:.2?} to {most:.2?} m; its nodes: {nodes:?}",
             body.name,
             headless_shoulders(body).unwrap_or(0.0),
             asset_ja::rig::is_humanoid(body),
@@ -1025,6 +1050,11 @@ mod tests {
         );
         let head = Head::of(&suit).expect("a helmet is found");
         assert_eq!(head.helmet, Some((vec![2], vec![1])));
+        let (least, most) = helmet_reach(&suit).expect("its reach");
+        assert!(
+            least[2] > 1.45 && (most[2] - 1.9).abs() < 1e-4,
+            "{least:?} {most:?}"
+        );
         let (below, over) = split_mixed_head_mesh(&suit, &suit.meshes[0]).expect("it is cut");
         assert_eq!((below.len(), over.len()), (6, 6));
         assert!(split_mixed_head_mesh(&suit, &suit.meshes[2]).is_none());

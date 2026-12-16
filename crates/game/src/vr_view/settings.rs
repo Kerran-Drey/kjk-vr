@@ -62,6 +62,7 @@ pub struct VrSettings {
     pub melee_sound_gap: f32,
     pub eye_offset: f32,
     pub suit_bob: f32,
+    pub suit_helmet: f32,
     pub two_hands: f32,
     pub two_hand_pivot: f32,
     pub full_body: f32,
@@ -209,6 +210,7 @@ impl Default for VrSettings {
             melee_sound_gap: 0.0,
             eye_offset: 0.0,
             suit_bob: 0.0,
+            suit_helmet: 0.0,
             two_hands: 0.0,
             two_hand_pivot: 0.0,
             full_body: 0.0,
@@ -333,7 +335,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 142] = [
+const KEYS: [Key; 143] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -1273,6 +1275,13 @@ const KEYS: [Key; 142] = [
         field: |s| &mut s.suit_bob,
     },
     Key {
+        name: "suit_helmet",
+        about: "You see the inside of the helmet when you wear a diving suit or a space suit. A low value makes the helmet more transparent. 0.3: The helmet is 70% transparent. 1: The helmet is solid, and you cannot see through it. 0: You do not see the helmet. This setting has an effect only when Body is set to Full body.",
+        default: 0.3,
+        range: (0.0, 1.0),
+        field: |s| &mut s.suit_helmet,
+    },
+    Key {
         name: "swing_sound",
         about: "How fast (m/s) a held lightsaber's or melee weapon's tip must move for its swing to be heard (0 = off). Each swing sound plays in full: a swing made meanwhile is skipped. The faster the swing, the shorter the sound picked.",
         default: 2.0,
@@ -1356,6 +1365,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "eye_height",
             "eye_offset",
             "suit_bob",
+            "suit_helmet",
             "world_scale",
             "smooth_turn",
             "snap_degrees",

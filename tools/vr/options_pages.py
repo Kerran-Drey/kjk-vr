@@ -76,6 +76,8 @@ PAGES = [
    x("world_scale","World scale",0.8,1.25,0.05),
    named("eye_height","Eye height",[(0,"Character's")]+[(round(v,2),f"{v:.2f} m") for v in rng(1.4,2.0,0.05)]),
    m("eye_offset","Eye offset",-0.3,0.3,0.05),
+   ("#","Diving and space suits"),
+   named("suit_helmet","Helmet",[(0,"Off"),(0.1,"90% clear"),(0.2,"80% clear"),(0.3,"70% clear"),(0.4,"60% clear"),(0.5,"50% clear"),(0.6,"40% clear"),(0.7,"30% clear")]),
    named("suit_bob","Suit view bob",[(0,"Off"),(0.25,"25%"),(0.5,"50%"),(0.75,"75%"),(1,"100%")]),
  ]),
  ("options_vr_body","VR_BODY","VR: Body and hands",[

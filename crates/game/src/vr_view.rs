@@ -69,6 +69,7 @@ mod bolt_cones;
 mod coop;
 mod gestures;
 mod hands;
+mod helmet;
 mod own_hand;
 mod powers;
 mod remap;
@@ -146,7 +147,7 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .init_resource::<crate::immersive_talk::Immersive>()
-            .add_systems(Update, immersive_talks)
+            .add_systems(Update, (immersive_talks, helmet::helmet_glass))
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
             .init_resource::<ConsoleHold>()
@@ -3066,11 +3067,7 @@ fn anchor_to_camera(
     // the body (`SuitBob`); in anything else it never does.
     let suited = settings.suit_bob > 0.0
         && anchor.first_person
-        && held
-            .as_deref()
-            .and_then(|held| held.kotor.as_ref())
-            .and_then(|(model, _)| scene.as_deref()?.0.models.get(*model))
-            .is_some_and(|placed| crate::first_person::is_suit(&placed.ir));
+        && helmet::suited(held.as_deref(), scene.as_deref());
     let body = held
         .and_then(|held| held.body)
         .filter(|_| anchor.first_person);
@@ -3779,6 +3776,7 @@ mod piece_tests {
         check(gestures);
         check(coop::tune_combat);
         check(immersive_talks);
+        check(helmet::helmet_glass);
         check(bolt_cones::bolt_cones);
         check(coop::own_pose);
         check(coop::others_logged);
