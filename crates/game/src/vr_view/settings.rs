@@ -406,7 +406,7 @@ const KEYS: [Key; 144] = [
     Key {
         name: "talk_column",
         about: "How wide a conversation's text column is, in the game's conversation pixels (narrower is squarer and wraps sooner; a 16:9 window's own layout runs the replies about 1600 across and the spoken line at most 680).",
-        default: 440.0,
+        default: 480.0,
         range: (200.0, 1600.0),
         field: |s| &mut s.talk_column,
     },
@@ -420,21 +420,21 @@ const KEYS: [Key; 144] = [
     Key {
         name: "talk_right",
         about: "Where the conversation box's right edge stands, right of the panel's middle (share of the panel's width).",
-        default: 0.7,
+        default: 0.45,
         range: (-1.5, 1.5),
         field: |s| &mut s.talk_right,
     },
     Key {
         name: "talk_down",
         about: "How far below the panel's middle the conversation box's middle is (share of the panel's height).",
-        default: 0.2,
+        default: 0.05,
         range: (-1.0, 1.0),
         field: |s| &mut s.talk_down,
     },
     Key {
         name: "talk_turn",
         about: "How far the conversation box is turned about its upright middle toward you (degrees; 0 = flat on the panel; more turns its face left, toward you while it stands right of the middle; less turns it right).",
-        default: 40.0,
+        default: 20.0,
         range: (-80.0, 80.0),
         field: |s| &mut s.talk_turn,
     },
