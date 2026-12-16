@@ -69,6 +69,7 @@ mod bolt_cones;
 mod coop;
 mod gestures;
 mod hands;
+mod helmet;
 mod own_hand;
 mod powers;
 mod remap;
@@ -145,8 +146,11 @@ impl Plugin for VrViewPlugin {
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
+            .init_resource::<crate::immersive_talk::Immersive>()
+            .add_systems(Update, (immersive_talks, helmet::helmet_glass))
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
+            .init_resource::<helmet::Suit>()
             .init_resource::<ConsoleHold>()
             .insert_resource(crate::target_view::CycleHint(
                 ui::icons::VR_CYCLE.map(String::from),
@@ -205,7 +209,8 @@ impl Plugin for VrViewPlugin {
                 // which also says whose eyes it is): before it, the camera
                 // still has the free camera's turn (`scene::fly`, in
                 // `Update`), which never moves in play.
-                anchor_to_camera
+                (helmet::find_suit, anchor_to_camera)
+                    .chain()
                     .after(crate::play_view::Drawn)
                     // A minigame places the camera at its rig after the play
                     // view placed it at the parked character's eyes.
@@ -2926,6 +2931,40 @@ const ACROSS_M: f32 = 0.12;
 #[derive(Default)]
 struct Steady(Option<(Entity, Vec3)>);
 
+/// How high the eyes stand in a suit: with the suit's own (`helmet::eyes`),
+/// which go down as it leans forward and up and down with its steps. Of
+/// the steps, only `suit_bob` is ridden: the rest is left about the height
+/// averaged over `BOB_MEAN_S`.
+#[derive(Default)]
+struct SuitBob {
+    /// The body, its eyes' height over its root averaged, and the height
+    /// last given.
+    mean: Option<(Entity, f32, f32)>,
+}
+
+/// How long the eyes' average height is taken over (seconds): longer than
+/// a step in a suit, so the step stands out from it.
+const BOB_MEAN_S: f32 = 2.0;
+
+impl SuitBob {
+    /// The eyes' height (metres) over the root of `body` this frame, the
+    /// suit's own at `up`; held where it was while `held` (a conversation).
+    fn step(&mut self, (body, up): (Entity, f32), bob: f32, held: bool, dt: f32) -> f32 {
+        let (mean, last) = match self.mean {
+            Some((was, mean, last)) if was == body => (mean, last),
+            _ => (up, up),
+        };
+        if held {
+            self.mean = Some((body, mean, last));
+            return last;
+        }
+        let mean = mean + (up - mean) * (dt / BOB_MEAN_S).min(1.0);
+        let height = mean + (up - mean) * bob;
+        self.mean = Some((body, mean, height));
+        height
+    }
+}
+
 /// The play space's anchor: the game camera. In first person its eye is
 /// the body's head, which bobs with every swing and step of the animation;
 /// the headset's view keeps to the body's root exactly but follows the
@@ -2950,13 +2989,18 @@ fn anchor_to_camera(
     (places, parents): (Query<&Transform>, Query<&ChildOf>),
     time: Res<Time>,
     mut anchor: ResMut<vr::VrAnchor>,
-    (mut steady, mut was_first, mut in_lock, mut lock_head): (
+    (mut steady, mut was_first, mut in_lock, mut lock_head, mut bob): (
         Local<Steady>,
         Local<Option<bool>>,
         Local<f32>,
         Local<Option<Vec3>>,
+        Local<SuitBob>,
     ),
-    nudge: Res<body::LockNudge>,
+    (nudge, immersive, suit): (
+        Res<body::LockNudge>,
+        Option<Res<crate::immersive_talk::Immersive>>,
+        Res<helmet::Suit>,
+    ),
     swap: Option<Res<crate::sim_host::SceneSwap>>,
     (mut recent, mut console_eye, mut console_hold): (
         Local<std::collections::VecDeque<(f32, Vec3)>>,
@@ -2990,8 +3034,13 @@ fn anchor_to_camera(
                 .is_some_and(|f| f.saber.lock.is_some())
         });
     let console = ui.as_deref().is_some_and(|ui| ui.vm.computer.is_some());
+    // A conversation seen through the character's eyes: its lines turn the
+    // character about, not the view.
+    let in_talk = immersive.is_some_and(|immersive| immersive.on);
+    anchor.turned_about = in_talk;
     anchor.held = open.is_some_and(|open| open.0)
         || locked
+        || in_talk
         || ui.is_some_and(|ui| {
             ui.vm.computer.is_some() || ui.vm.camera_feed || ui.vm.pazaak.is_some()
         });
@@ -3010,6 +3059,11 @@ fn anchor_to_camera(
         info!("vr: through the character's eyes: {}", anchor.first_person);
         *was_first = Some(anchor.first_person);
     }
+    // In one of the two suits (`first_person::is_suit`) the eyes stay in
+    // the helmet, however the suit leans; in anything else they stand.
+    let in_helmet = suit
+        .eyes(&settings, |bone| placed_at(bone, &places, &parents))
+        .filter(|_| anchor.first_person);
     let body = held
         .and_then(|held| held.body)
         .filter(|_| anchor.first_person);
@@ -3017,17 +3071,7 @@ fn anchor_to_camera(
     // The character's own standing eye height (it crouches below a share
     // of it), and where the view stands instead: a height of its own set,
     // and the offset.
-    let standing = who
-        .and_then(|who| heights.as_deref()?.0.get(&who).copied())
-        .map(|height| height * EYE_SHARE)
-        .map(|own| {
-            let wanted = if settings.eye_height > 0.0 {
-                settings.eye_height
-            } else {
-                own
-            };
-            (own, (wanted + settings.eye_offset).max(0.1))
-        });
+    let standing = standing_eyes(heights.as_deref(), who, &settings);
     // In a lock (`lock_view`, with the body the game's, `lock_pose`), the
     // eyes go where the lock's animation has the head (and the body's
     // nudge), not kept standing: else the body leans out before them.
@@ -3052,16 +3096,36 @@ fn anchor_to_camera(
             *lock_head = Some(head);
             let off = upright(raw, standing).lerp(head + nudge.0, *in_lock);
             let kept = match steady.0 {
+                // In a conversation the eyes keep their place over the body,
+                // whatever it plays and however it turns; only a crouch or
+                // getting up moves them, up and down.
+                Some((was, kept)) if was == body && in_talk => {
+                    let off = Vec3::new(kept.x, off.y, kept.z);
+                    kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
+                }
                 Some((was, kept)) if was == body && kept.distance(off) < STEADY_JUMP_M => {
                     kept.lerp(off, (time.delta_secs() / STEADY_S).min(1.0))
                 }
                 _ => off,
             };
             steady.0 = Some((body, kept));
-            root + kept
+            // As high as the suit's own eyes. Across, they stay over the
+            // root, and the drawn suit is moved to have its helmet round
+            // them (`body::reach`): the view does not swing as it leans.
+            let height = in_helmet.filter(|_| !locked).map(|eyes| {
+                let up = bob.step(
+                    (body, eyes.y - root.y),
+                    settings.suit_bob,
+                    in_talk,
+                    time.delta_secs(),
+                );
+                up + standing.map_or(0.0, |(own, wanted)| wanted - own)
+            });
+            root + Vec3::new(kept.x, height.unwrap_or(kept.y), kept.z)
         }
         None => {
             steady.0 = None;
+            *bob = SuitBob::default();
             // The Hawk's turret: the eyes a little forward of the rig's
             // camera, past the cockpit's edges the headset's wide view
             // shows round it.
@@ -3108,6 +3172,28 @@ fn anchor_to_camera(
     let offset = anchor.eye - actual;
     if console_hold.0 != offset {
         console_hold.0 = offset;
+    }
+}
+
+/// First-person conversations (`talk_first_person`, `immersive_talk`): told
+/// whether the player wants them, and where the headset's eyes are, which
+/// those in the conversation look at.
+fn immersive_talks(
+    settings: Res<VrSettings>,
+    eyes: Query<&GlobalTransform, With<vr::XrCamera>>,
+    mut immersive: ResMut<crate::immersive_talk::Immersive>,
+) {
+    let wanted = settings.own_eyes_talk();
+    if immersive.wanted != wanted {
+        immersive.wanted = wanted;
+    }
+    let (sum, count) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), eye| {
+        (sum + eye.translation(), n + 1.0)
+    });
+    let between = (immersive.on && count > 0.0)
+        .then(|| crate::scene::game_to_bevy().inverse() * (sum / count));
+    if immersive.eyes != between {
+        immersive.eyes = between;
     }
 }
 
@@ -3294,7 +3380,9 @@ fn mirrored_viewport(window: UVec2) -> Option<bevy::camera::Viewport> {
 /// A minigame's controls and its HUD for a headset: the left stick's
 /// across `swoop_steer` times (a swoop's steering), the rig's HUD
 /// `swoop_hud_spread` times as far from the middle, and a swoop ridden from
-/// its seat (`swoop_seat`, its HUD before you, small); else as they are.
+/// its seat (`swoop_seat`, its HUD before you, small); else as they are,
+/// but that in a suit's helmet (`helmet::Suit`) the left stick's across does
+/// not walk.
 #[allow(clippy::type_complexity)]
 fn minigame_tuning(
     settings: Res<VrSettings>,
@@ -3303,9 +3391,11 @@ fn minigame_tuning(
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    (mut gain, open): (
+    (mut gain, open, suit, anchor): (
         ResMut<vr::LeftStickGain>,
         Option<Res<crate::ui_view::UiOpen>>,
+        Res<helmet::Suit>,
+        Res<vr::VrAnchor>,
     ),
     mut spread: ResMut<crate::minigame_view::HudSpread>,
     (mut seat, mut seat_at): (
@@ -3330,6 +3420,10 @@ fn minigame_tuning(
         (settings.swoop_steer, settings.swoop_seat_hud_spread)
     } else if minigame {
         (settings.swoop_steer, settings.swoop_hud_spread)
+    } else if suit.worn() && anchor.first_person && !menu {
+        // Out of a suit's helmet there are no steps aside: its body swings
+        // round them. The stick's along still walks.
+        (0.0, 1.0)
     } else {
         (1.0, 1.0)
     };
@@ -3446,16 +3540,41 @@ fn upright(off: Vec3, standing: Option<(f32, f32)>) -> Vec3 {
     Vec3::new(across.x, up, across.z)
 }
 
+/// `who`'s own standing eye height, and the one asked for (`eye_height`,
+/// `eye_offset`).
+fn standing_eyes(
+    heights: Option<&crate::cast::BodyHeights>,
+    who: Option<sim::SimId>,
+    settings: &VrSettings,
+) -> Option<(f32, f32)> {
+    let own = heights?.0.get(&who?).copied()? * EYE_SHARE;
+    let wanted = if settings.eye_height > 0.0 {
+        settings.eye_height
+    } else {
+        own
+    };
+    Some((own, (wanted + settings.eye_offset).max(0.1)))
+}
+
 /// Where `entity` stands this frame (Bevy's space), from its and its
 /// ancestors' transforms as they stand now.
 fn placed(entity: Entity, places: &Query<&Transform>, parents: &Query<&ChildOf>) -> Option<Vec3> {
+    placed_at(entity, places, parents).map(|place| Vec3::from(place.translation))
+}
+
+/// `entity`'s place so, with its turn.
+fn placed_at(
+    entity: Entity,
+    places: &Query<&Transform>,
+    parents: &Query<&ChildOf>,
+) -> Option<bevy::math::Affine3A> {
     let mut place = places.get(entity).ok()?.compute_affine();
     let mut at = entity;
     while let Ok(parent) = parents.get(at) {
         at = parent.parent();
         place = places.get(at).ok()?.compute_affine() * place;
     }
-    Some(place.translation.into())
+    Some(place)
 }
 
 #[cfg(test)]
@@ -3633,6 +3752,35 @@ mod piece_tests {
         assert!(up.z < -0.5, "{up}");
     }
 
+    /// The eyes go down with a suit that leans, ride its steps as far as
+    /// asked, and stay where they are through a conversation.
+    #[test]
+    fn the_eyes_go_with_the_suit() {
+        let body = Entity::from_raw_u32(7).expect("an entity");
+        let dt = 1.0 / 72.0;
+        let step = |n: i32| 0.03 * (n as f32 * dt * std::f32::consts::TAU).sin();
+        // All of it: exactly the suit's own, with no lag.
+        let mut bob = SuitBob::default();
+        for n in 0..300 {
+            let up = if n < 100 { 1.71 } else { 1.5 } + step(n);
+            assert!((bob.step((body, up), 1.0, false, dt) - up).abs() < 1e-5);
+        }
+        let last = bob.step((body, 1.5), 1.0, false, dt);
+        assert_eq!(bob.step((body, 1.2), 1.0, true, dt), last, "held");
+        // None of it: the lean is followed, the steps are not.
+        let mut steady = SuitBob::default();
+        steady.step((body, 1.71), 0.0, false, dt);
+        let (mut low, mut high) = (f32::MAX, f32::MIN);
+        for n in 0..1440 {
+            let at = steady.step((body, 1.5 + step(n)), 0.0, false, dt);
+            if n >= 1080 {
+                (low, high) = (low.min(at), high.max(at));
+            }
+        }
+        assert!(high - low < 0.008, "{low} to {high}");
+        assert!((low - 1.5).abs() < 0.01, "{low}");
+    }
+
     /// Every VR system's parameters can be taken together (a clash, as two
     /// queries of `Transform` one of them writes, stops the app at start).
     #[test]
@@ -3647,6 +3795,8 @@ mod piece_tests {
         check(play_scheme);
         check(gestures);
         check(coop::tune_combat);
+        check(immersive_talks);
+        check(helmet::helmet_glass);
         check(bolt_cones::bolt_cones);
         check(coop::own_pose);
         check(coop::others_logged);
@@ -3663,6 +3813,7 @@ mod piece_tests {
         check(point_and_click);
         check(free_cursor);
         check(anchor_to_camera);
+        check(helmet::find_suit);
         check(hands::hold);
         check(own_hand::own_hand::<0>);
         check(own_hand::own_hand::<1>);

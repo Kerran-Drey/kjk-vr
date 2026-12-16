@@ -104,6 +104,11 @@ pub struct VrAnchor {
     /// The character's look is held (a menu, a computer's screen): a look
     /// that does not follow the head then is no fault to heal (`HEAL_S`).
     pub held: bool,
+    /// The game turns the character about while the view stays (a
+    /// conversation through its own eyes): once let go, the character is
+    /// brought round to where the head looks at once (`CatchUp`), not only
+    /// when the head next holds still.
+    pub turned_about: bool,
 }
 
 /// A camera moving farther than this (metres) in one frame cut: the play
@@ -287,6 +292,32 @@ fn keep_up(head: f32, camera: f32, settled: bool, head_pitch: f32, camera_pitch:
     Vec2::new(-yaw.to_degrees(), (head_pitch - camera_pitch) * PITCH_GAIN)
 }
 
+/// The longest the character is brought round for (seconds): one whose look
+/// does not follow by then is left to `HEAL_S`.
+const CATCH_UP_S: f32 = 2.0;
+
+/// The character brought round to the head after the game turned it about
+/// (`VrAnchor::turned_about`): the seconds left for it, 0 when it is done.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct CatchUp(f32);
+
+impl CatchUp {
+    /// Whether the character is brought round this frame, `apart` (radians)
+    /// from the head.
+    fn step(&mut self, turned_about: bool, held: bool, apart: f32, dt: f32) -> bool {
+        if turned_about {
+            self.0 = CATCH_UP_S;
+        } else if !held && self.0 > 0.0 {
+            self.0 = if apart.abs() > APART {
+                (self.0 - dt).max(0.0)
+            } else {
+                0.0
+            };
+        }
+        !turned_about && !held && self.0 > 0.0
+    }
+}
+
 /// `angle` (radians) brought into -π..=π.
 fn wrapped(angle: f32) -> f32 {
     let turns = (angle / std::f32::consts::TAU).round();
@@ -361,7 +392,7 @@ fn turn(
     mut still: Local<f32>,
     mut last_facing: Local<Option<f32>>,
     (tuning, hold): (Res<VrTuning>, Res<HoldSpace>),
-    (mut was_first, mut astray): (Local<Option<bool>>, Local<f32>),
+    (mut was_first, mut astray, mut catch_up): (Local<Option<bool>>, Local<f32>, Local<CatchUp>),
 ) {
     let eye = anchor.present.then_some(anchor.eye);
     // Not through the character's eyes, a jump of the camera that hardly
@@ -479,10 +510,16 @@ fn turn(
                 "the character's look did not follow the head: aligning again"
             );
         }
+        let catching = catch_up.step(
+            anchor.turned_about,
+            anchor.held,
+            apart,
+            time.delta_secs(),
+        );
         turned.0 += keep_up(
             wrapped(space.yaw + head),
             facing,
-            *still > SETTLED,
+            *still > SETTLED || catching,
             pitch_down(head_rotation),
             pitch_down(anchor.rotation),
         );
@@ -549,6 +586,32 @@ mod tests {
     use super::*;
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 
+    /// After a conversation turned the character 88 degrees from the head,
+    /// it is brought round within half a second though the head never holds
+    /// still; a head turning in plain play starts nothing.
+    #[test]
+    fn the_character_comes_round_after_a_conversation() {
+        let dt = 1.0 / 72.0;
+        let mut catch_up = CatchUp::default();
+        assert!(!catch_up.step(false, false, 1.5, dt), "plain play");
+        assert!(!catch_up.step(true, true, 1.5, dt), "the conversation");
+        assert!(!catch_up.step(false, true, 1.5, dt), "a menu straight after");
+        let (mut head, mut facing) = (88f32.to_radians(), 0.0);
+        let mut frames = 0;
+        while catch_up.step(false, false, wrapped(head - facing), dt) {
+            // The head turns on at 60 degrees a second; the character is
+            // handed as much, and what `keep_up` adds.
+            let turn = keep_up(head, facing, true, 0.0, 0.0).x;
+            head += 1f32.to_radians() * 60.0 * dt;
+            facing += 1f32.to_radians() * 60.0 * dt - turn.to_radians();
+            frames += 1;
+            assert!(frames < 200);
+        }
+        assert!(wrapped(head - facing).abs() <= APART);
+        assert!((frames as f32 * dt) < 0.5, "{frames} frames");
+        assert!(!catch_up.step(false, false, 1.5, dt), "done: plain play again");
+    }
+
     const ALIGNED: PlaySpace = PlaySpace {
         yaw: 0.0,
         head: Vec3::ZERO,
@@ -572,6 +635,7 @@ mod tests {
             present: true,
             first_person: true,
             held: false,
+            turned_about: false,
         };
         let place = origin(
             &anchor,
@@ -594,6 +658,7 @@ mod tests {
             present: true,
             first_person: true,
             held: false,
+            turned_about: false,
         };
         // Sat down and stepped half a metre right of where VR began.
         let space = PlaySpace {
@@ -614,6 +679,7 @@ mod tests {
             present: true,
             first_person: true,
             held: false,
+            turned_about: false,
         };
         let space = PlaySpace {
             yaw: 0.4,

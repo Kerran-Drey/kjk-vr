@@ -35,6 +35,7 @@ pub struct VrSettings {
     pub talk_down: f32,
     pub talk_turn: f32,
     pub talk_alpha: f32,
+    pub talk_first_person: f32,
     pub talk_column: f32,
     pub bark_height: f32,
     pub panel_distance: f32,
@@ -60,6 +61,9 @@ pub struct VrSettings {
     pub saber_sound_gap: f32,
     pub melee_sound_gap: f32,
     pub eye_offset: f32,
+    pub suit_bob: f32,
+    pub suit_helmet: f32,
+    pub suit_back: f32,
     pub two_hands: f32,
     pub two_hand_pivot: f32,
     pub full_body: f32,
@@ -169,6 +173,15 @@ pub struct VrSettings {
     pub vitals_roll: f32,
 }
 
+impl VrSettings {
+    /// Whether conversations show through the character's eyes
+    /// (`talk_first_person`): not for a player who has scenes on the flat
+    /// panel (`flat_scenes`), conversations with them.
+    pub(crate) fn own_eyes_talk(&self) -> bool {
+        self.talk_first_person >= 0.5 && self.flat_scenes < 0.5
+    }
+}
+
 impl Default for VrSettings {
     fn default() -> Self {
         let mut settings = VrSettings {
@@ -180,6 +193,7 @@ impl Default for VrSettings {
             talk_down: 0.0,
             talk_turn: 0.0,
             talk_alpha: 0.0,
+            talk_first_person: 0.0,
             talk_column: 0.0,
             bark_height: 0.0,
             panel_distance: 0.0,
@@ -205,6 +219,9 @@ impl Default for VrSettings {
             saber_sound_gap: 0.0,
             melee_sound_gap: 0.0,
             eye_offset: 0.0,
+            suit_bob: 0.0,
+            suit_helmet: 0.0,
+            suit_back: 0.0,
             two_hands: 0.0,
             two_hand_pivot: 0.0,
             full_body: 0.0,
@@ -329,7 +346,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 140] = [
+const KEYS: [Key; 144] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -380,9 +397,16 @@ const KEYS: [Key; 140] = [
         field: |s| &mut s.hud_scale,
     },
     Key {
+        name: "talk_first_person",
+        about: "1: You keep your own view during a conversation. The people in the conversation look at you. This also occurs when a person speaks to you and you cannot reply. The people turn back when the conversation ends. The game's cameras show the scenes that you are not in. 0: The game's cameras show all conversations. This setting has an effect only in first person, and only when Cutscenes is set to Around you.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.talk_first_person,
+    },
+    Key {
         name: "talk_column",
         about: "How wide a conversation's text column is, in the game's conversation pixels (narrower is squarer and wraps sooner; a 16:9 window's own layout runs the replies about 1600 across and the spoken line at most 680).",
-        default: 440.0,
+        default: 480.0,
         range: (200.0, 1600.0),
         field: |s| &mut s.talk_column,
     },
@@ -396,21 +420,21 @@ const KEYS: [Key; 140] = [
     Key {
         name: "talk_right",
         about: "Where the conversation box's right edge stands, right of the panel's middle (share of the panel's width).",
-        default: 0.7,
+        default: 0.45,
         range: (-1.5, 1.5),
         field: |s| &mut s.talk_right,
     },
     Key {
         name: "talk_down",
         about: "How far below the panel's middle the conversation box's middle is (share of the panel's height).",
-        default: 0.2,
+        default: 0.05,
         range: (-1.0, 1.0),
         field: |s| &mut s.talk_down,
     },
     Key {
         name: "talk_turn",
         about: "How far the conversation box is turned about its upright middle toward you (degrees; 0 = flat on the panel; more turns its face left, toward you while it stands right of the middle; less turns it right).",
-        default: 40.0,
+        default: 20.0,
         range: (-80.0, 80.0),
         field: |s| &mut s.talk_turn,
     },
@@ -1255,6 +1279,27 @@ const KEYS: [Key; 140] = [
         field: |s| &mut s.eye_offset,
     },
     Key {
+        name: "suit_bob",
+        about: "Your view moves up and down with the body when you walk in a diving suit or a space suit. 1: The view moves as much as the body. 0: The view stays steady. Use a lower value if you feel sick. This setting has no effect in other clothes.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.suit_bob,
+    },
+    Key {
+        name: "suit_helmet",
+        about: "You see the inside of the helmet when you wear a diving suit or a space suit. A low value makes the helmet more transparent. 0.5: The helmet is 50% transparent. 1: The helmet is solid, and you cannot see through it. 0: You do not see the helmet. This setting has an effect only when Body is set to Full body.",
+        default: 0.5,
+        range: (0.0, 1.0),
+        field: |s| &mut s.suit_helmet,
+    },
+    Key {
+        name: "suit_back",
+        about: "How far back your view is in the helmet when you wear a diving suit or a space suit (metres). Use a higher value if the front of the helmet is too near. This setting has an effect only when Body is set to Full body.",
+        default: 0.075,
+        range: (-0.2, 0.3),
+        field: |s| &mut s.suit_back,
+    },
+    Key {
         name: "swing_sound",
         about: "How fast (m/s) a held lightsaber's or melee weapon's tip must move for its swing to be heard (0 = off). Each swing sound plays in full: a swing made meanwhile is skipped. The faster the swing, the shorter the sound picked.",
         default: 2.0,
@@ -1337,6 +1382,9 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
         &[
             "eye_height",
             "eye_offset",
+            "suit_bob",
+            "suit_helmet",
+            "suit_back",
             "world_scale",
             "smooth_turn",
             "snap_degrees",
@@ -1420,6 +1468,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
     (
         "Conversations (with flat_scenes = 0)",
         &[
+            "talk_first_person",
             "talk_column",
             "talk_scale",
             "talk_right",
