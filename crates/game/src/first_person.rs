@@ -280,6 +280,28 @@ pub(crate) fn wearer_height(body: &ModelIr) -> Option<f32> {
     headless_shoulders(body).map(|shoulders| shoulders + HEAD_M)
 }
 
+/// Where a suit's wearer has its eyes: the node its helmet goes with (the
+/// upper torso) and the place in that node's own space, `ahead` (metres)
+/// before the middle of the shoulders, its toes saying which way that is,
+/// and `share` of the wearer's height up. None for any other body.
+pub(crate) fn suit_eyes(body: &ModelIr, ahead: f32, share: f32) -> Option<(usize, Vec3)> {
+    let height = wearer_height(body)?;
+    let at = |name: &str| {
+        let node = &body.nodes[body.node_index(name)?];
+        Some(to_mat4(&node.world).w_axis.truncate())
+    };
+    let middle = (at("rbicep_g")? + at("lbicep_g")?) / 2.0;
+    let way = |toe: &str, foot: &str| Some((at(toe)? - at(foot)?).truncate());
+    let way = way("lfoott_g", "lfoot_g")
+        .zip(way("rfoott_g", "rfoot_g"))
+        .and_then(|(l, r)| (l + r).try_normalize())
+        .unwrap_or(Vec2::Y);
+    let eyes = (middle.truncate() + way * ahead).extend(height * share);
+    let bone = body.node_index("torsoupr_g")?;
+    let world = to_mat4(&body.nodes[bone].world);
+    Some((bone, world.inverse().transform_point3(eyes)))
+}
+
 /// Where `mesh`'s vertices stand at rest (metres over the body's root).
 fn rest_points(body: &ModelIr, mesh: &MeshIr) -> Vec<Vec3> {
     let Some(node) = body.nodes.get(mesh.node) else {
@@ -1060,6 +1082,27 @@ mod tests {
         assert!(split_mixed_head_mesh(&suit, &suit.meshes[2]).is_none());
         let height = wearer_height(&suit).expect("a height");
         assert!((height - 1.8).abs() < 0.01, "{height}");
+    }
+
+    /// A suit's eyes go with its chest, over the middle of its shoulders at
+    /// its wearer's height; no other body has any.
+    #[test]
+    fn a_suits_eyes_go_with_its_chest() {
+        let nodes = [
+            ("root", None, 0.0),
+            ("torsoupr_g", Some(0), 1.2),
+            ("rbicep_g", Some(1), 1.49),
+            ("lbicep_g", Some(1), 1.49),
+        ];
+        let suit = body("watersuit", &nodes, &[(1, &[1.2, 1.9])]);
+        let (bone, eyes) = suit_eyes(&suit, -0.05, 0.93).expect("a suit");
+        assert_eq!(bone, 1);
+        let height = (1.49 + HEAD_M) * 0.93 - 1.2;
+        assert!(
+            eyes.distance(Vec3::new(0.0, -0.05, height)) < 1e-4,
+            "{eyes}"
+        );
+        assert!(suit_eyes(&body("pmbim", &nodes, &[]), 0.0, 0.93).is_none());
     }
 
     /// A body with a head, and one that is no person, are left as they were.

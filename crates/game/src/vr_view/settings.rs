@@ -63,6 +63,7 @@ pub struct VrSettings {
     pub eye_offset: f32,
     pub suit_bob: f32,
     pub suit_helmet: f32,
+    pub suit_back: f32,
     pub two_hands: f32,
     pub two_hand_pivot: f32,
     pub full_body: f32,
@@ -211,6 +212,7 @@ impl Default for VrSettings {
             eye_offset: 0.0,
             suit_bob: 0.0,
             suit_helmet: 0.0,
+            suit_back: 0.0,
             two_hands: 0.0,
             two_hand_pivot: 0.0,
             full_body: 0.0,
@@ -335,7 +337,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 143] = [
+const KEYS: [Key; 144] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -1282,6 +1284,13 @@ const KEYS: [Key; 143] = [
         field: |s| &mut s.suit_helmet,
     },
     Key {
+        name: "suit_back",
+        about: "How far back your view is in the helmet when you wear a diving suit or a space suit (metres). Use a higher value if the front of the helmet is too near. This setting has no effect in other clothes.",
+        default: 0.05,
+        range: (-0.2, 0.3),
+        field: |s| &mut s.suit_back,
+    },
+    Key {
         name: "swing_sound",
         about: "How fast (m/s) a held lightsaber's or melee weapon's tip must move for its swing to be heard (0 = off). Each swing sound plays in full: a swing made meanwhile is skipped. The faster the swing, the shorter the sound picked.",
         default: 2.0,
@@ -1366,6 +1375,7 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "eye_offset",
             "suit_bob",
             "suit_helmet",
+            "suit_back",
             "world_scale",
             "smooth_turn",
             "snap_degrees",

@@ -15,12 +15,16 @@ use bevy::prelude::*;
 
 use super::VrSettings;
 use crate::first_person::{HelmetGlass, UnseenMesh};
-use crate::material::OdysseyMaterial;
+use crate::material::{OdysseyMaterial, Surface};
 use crate::play_view::OwnHeld;
 
 /// `material` as see-through as asked: `solid` of it is left.
+///
+/// All of its old surface's flags go: a shiny one's (an env map masked by
+/// its texture's alpha, `OpaqueEnvMasked`) says its
+/// alpha is 1 whatever its tint's is.
 fn glass(material: &OdysseyMaterial, solid: f32) -> OdysseyMaterial {
-    let mut glass = crate::going_view::blended(material);
+    let mut glass = material.clone().as_surface(Surface::Blend);
     glass.params.tint.w *= solid.clamp(0.0, 1.0);
     glass
 }
@@ -30,6 +34,25 @@ pub(super) fn suited(held: Option<&OwnHeld>, scene: Option<&crate::scene::SceneC
     held.and_then(|held| held.kotor.as_ref())
         .and_then(|(model, _)| scene?.0.models.get(*model))
         .is_some_and(|placed| crate::first_person::is_suit(&placed.ir))
+}
+
+/// The eyes of the suit the player looks out of, if it does: the node they
+/// go with, and their place in its space (`first_person::suit_eyes`): where
+/// the body stands before the head as in any other (`body_back`), and
+/// `suit_back` further back.
+pub(super) fn eyes(
+    held: Option<&OwnHeld>,
+    scene: Option<&crate::scene::SceneContent>,
+    settings: &VrSettings,
+) -> Option<(Entity, Vec3)> {
+    if !suited(held, scene) {
+        return None;
+    }
+    let (model, nodes) = held?.kotor.as_ref()?;
+    let ahead = settings.body_back - settings.suit_back;
+    let ir = &scene?.0.models.get(*model)?.ir;
+    let (bone, place) = crate::first_person::suit_eyes(ir, ahead, super::EYE_SHARE)?;
+    Some((*nodes.get(bone)?, place))
 }
 
 /// Keeps a see-through copy of each mesh of the helmet the suit's wearer
@@ -121,7 +144,7 @@ pub(super) fn helmet_glass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{AreaLight, Lighting, Surface};
+    use crate::material::{AreaLight, Lighting};
 
     /// The copy is blended, as solid as asked, and the helmet's own
     /// material is left alone.
@@ -137,21 +160,39 @@ mod tests {
             room_flat: false,
             fogged: true,
         };
-        let of = OdysseyMaterial::new(
-            Vec4::ONE,
-            None,
-            None,
-            None,
+        // A plain one, one with alpha, and a shiny one.
+        for surface in [
             Surface::Opaque,
-            &lighting,
-            &AreaLight::ambient([1.0; 3]),
-        );
-        let was = of.params.tint.w;
-        let made = glass(&of, 0.3);
-        assert_eq!(made.surface, Surface::Blend);
-        assert!((made.params.tint.w - was * 0.3).abs() < 1e-6);
-        assert_eq!((of.surface, of.params.tint.w), (Surface::Opaque, was));
-        assert!(was > 0.0);
+            Surface::OpaqueAlpha,
+            Surface::OpaqueEnvMasked,
+            Surface::Cutout,
+        ] {
+            let of = OdysseyMaterial::new(
+                Vec4::ONE,
+                None,
+                None,
+                None,
+                surface,
+                &lighting,
+                &AreaLight::ambient([1.0; 3]),
+            );
+            let was = of.params.tint.w;
+            let made = glass(&of, 0.3);
+            assert_eq!(made.surface, Surface::Blend);
+            assert!(was > 0.0 && (made.params.tint.w - was * 0.3).abs() < 1e-6);
+            assert_eq!((of.surface, of.params.tint.w), (surface, was));
+            // No flag of the old surface says how solid it is.
+            let blend = OdysseyMaterial::new(
+                Vec4::ONE,
+                None,
+                None,
+                None,
+                Surface::Blend,
+                &lighting,
+                &AreaLight::ambient([1.0; 3]),
+            );
+            assert_eq!(made.params.flags, blend.params.flags, "{surface:?}");
+        }
     }
 
     /// A copy comes for a hidden mesh of a suit's only, and goes when the

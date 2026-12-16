@@ -17,7 +17,7 @@ const VR_TITLE: [Line; 12] = [
     Line { name: Ours("Headset image"), help: Ours(""), kind: LineKind::Open("options_vr_image") },
 ];
 
-const VR_COMFORT: [Line; 10] = [
+const VR_COMFORT: [Line; 11] = [
     section("Turning"),
     vr_row("Turning", "vr.smooth_turn", &[("0", "Snap"), ("45", "45 deg/s"), ("60", "60 deg/s"), ("90", "90 deg/s"), ("120", "120 deg/s"), ("180", "180 deg/s"), ("240", "240 deg/s"), ("360", "360 deg/s")]),
     vr_row("Snap", "vr.snap_degrees", &[("15", "15 deg"), ("22.5", "22.5 deg"), ("30", "30 deg"), ("45", "45 deg"), ("60", "60 deg"), ("90", "90 deg")]),
@@ -27,6 +27,7 @@ const VR_COMFORT: [Line; 10] = [
     vr_row("Eye offset", "vr.eye_offset", &[("-0.3", "-0.30 m"), ("-0.25", "-0.25 m"), ("-0.2", "-0.20 m"), ("-0.15", "-0.15 m"), ("-0.1", "-0.10 m"), ("-0.05", "-0.05 m"), ("0", "0.00 m"), ("0.05", "0.05 m"), ("0.1", "0.10 m"), ("0.15", "0.15 m"), ("0.2", "0.20 m"), ("0.25", "0.25 m"), ("0.3", "0.30 m")]),
     section("Diving and space suits"),
     vr_row("Helmet", "vr.suit_helmet", &[("0", "Off"), ("0.1", "90% clear"), ("0.2", "80% clear"), ("0.3", "70% clear"), ("0.4", "60% clear"), ("0.5", "50% clear"), ("0.6", "40% clear"), ("0.7", "30% clear")]),
+    vr_row("View back", "vr.suit_back", &[("-0.05", "-5 cm"), ("0", "0 cm"), ("0.025", "2.5 cm"), ("0.05", "5 cm"), ("0.075", "7.5 cm"), ("0.1", "10 cm"), ("0.125", "12.5 cm"), ("0.15", "15 cm"), ("0.2", "20 cm")]),
     vr_row("Suit view bob", "vr.suit_bob", &[("0", "Off"), ("0.25", "25%"), ("0.5", "50%"), ("0.75", "75%"), ("1", "100%")]),
 ];
 
