@@ -34,7 +34,15 @@
 //! While a menu or a conversation has the pointer nothing of this plays:
 //! A selects, B goes back, the right trigger clicks (`vr_view::layered`);
 //! a control held then plays nothing until let go.
+//!
+//! **Classic KOTOR combat** (`Context::classic`) plays its own bindings
+//! instead (`classic_*`: buttons of the virtual pad, KOTOR's pad layout,
+//! `Does::Pad`), and of the others only those KOTOR keeps
+//! (`CLASSIC_KEEPS`: the menu, use, the party, the weapon sets, solo
+//! mode, stealth). The right trigger is the pointer then (`vr_view::classic`),
+//! so nothing bound to it plays.
 
+use bevy::input::gamepad::GamepadButton;
 use bevy::prelude::*;
 use sim::combat::bar::{Content, SLOTS};
 use vr::{Control, VrControls};
@@ -92,10 +100,35 @@ pub(super) enum Does {
     Menu,
     NextAction,
     PreviousAction,
+    /// Classic KOTOR combat's: a button of the virtual pad held (KOTOR's
+    /// pad layout: `game_rtwp_hud`, `combat_modes::classic_controls`).
+    Pad(GamepadButton),
 }
 
+impl Does {
+    /// Whether it plays in Classic KOTOR combat (`Context::classic`): the
+    /// pad's buttons and what KOTOR keeps (`CLASSIC_KEEPS`); and only then
+    /// for the pad's.
+    fn plays_in(self, classic: bool) -> bool {
+        match self {
+            Does::Pad(_) => classic,
+            does => !classic || CLASSIC_KEEPS.contains(&does),
+        }
+    }
+}
+
+/// What still plays in Classic KOTOR combat of the scheme's own actions.
+const CLASSIC_KEEPS: [Does; 6] = [
+    Does::Menu,
+    Does::Act(Action::Use),
+    Does::Act(Action::Leader),
+    Does::Act(Action::SwitchWeapons),
+    Does::Act(Action::Solo),
+    Does::Act(Action::Stealth),
+];
+
 /// Every action's name in the scheme's file.
-pub(super) const NAMES: [(&str, Does); 22] = [
+pub(super) const NAMES: [(&str, Does); 32] = [
     ("attack", Does::Act(Action::Attack)),
     ("wheel", Does::Act(Action::Wheel)),
     ("left_slot", Does::LeftSlot),
@@ -118,6 +151,25 @@ pub(super) const NAMES: [(&str, Does); 22] = [
     ("holster", Does::Act(Action::Holster)),
     ("saber_style", Does::Act(Action::SaberStyle)),
     ("right_hand", Does::Act(Action::RightHand)),
+    // Classic KOTOR combat: KOTOR's pad layout. RB pauses, RT and LT step
+    // through the targets, B cancels the last action queued, X clears the
+    // queue, A takes the target menu's choice, the D-pad moves in it.
+    ("classic_pause", Does::Pad(GamepadButton::RightTrigger)),
+    (
+        "classic_next_target",
+        Does::Pad(GamepadButton::RightTrigger2),
+    ),
+    (
+        "classic_previous_target",
+        Does::Pad(GamepadButton::LeftTrigger2),
+    ),
+    ("classic_cancel", Does::Pad(GamepadButton::East)),
+    ("classic_clear", Does::Pad(GamepadButton::West)),
+    ("classic_confirm", Does::Pad(GamepadButton::South)),
+    ("classic_menu_left", Does::Pad(GamepadButton::DPadLeft)),
+    ("classic_menu_right", Does::Pad(GamepadButton::DPadRight)),
+    ("classic_menu_up", Does::Pad(GamepadButton::DPadUp)),
+    ("classic_menu_down", Does::Pad(GamepadButton::DPadDown)),
 ];
 
 /// How a binding's control plays it.
@@ -442,6 +494,9 @@ pub(super) struct Context {
     /// left stick across, by default) walk otherwise, even with the grip
     /// held for a two-handed weapon.
     pub choices: bool,
+    /// Classic KOTOR combat plays (`Does::plays_in`): the right trigger is
+    /// the pointer, nothing bound to it plays.
+    pub classic: bool,
 }
 
 /// The actions the controllers press this frame.
@@ -462,6 +517,9 @@ pub(super) struct Out {
     /// are): the left stick does not walk that way, the right stick does
     /// not turn (`vr::SticksTaken`).
     pub sticks_taken: vr::SticksTaken,
+    /// The virtual pad's buttons to hold this frame (Classic KOTOR
+    /// combat's, `Does::Pad`): a press or a tap held a moment.
+    pub pad: Vec<GamepadButton>,
 }
 
 /// The controls a held wheel keeps to itself: the wheel's own bindings
@@ -496,6 +554,9 @@ pub(super) struct Scheme {
     /// Taps holding their action a moment: each with its time left and
     /// whether it was pressed yet.
     pulses: Vec<(Action, f32, bool)>,
+    /// The pad's buttons pressed or tapped, held a moment: each with its
+    /// time left.
+    pad_pulses: Vec<(GamepadButton, f32)>,
     /// Each stick way (`SticksTaken`'s order) pushed while it walked or
     /// turned: it keeps on until let go, though a binding wakes for it
     /// meanwhile (a door's choice coming into the target mid-strafe).
@@ -554,6 +615,7 @@ impl Scheme {
             self.waits = [None; Control::COUNT];
             self.holding.iter_mut().for_each(|on| *on = false);
             self.pulses.clear();
+            self.pad_pulses.clear();
             return out;
         }
         for (blocked, &held) in self.blocked.iter_mut().zip(&down) {
@@ -567,7 +629,9 @@ impl Scheme {
         let map = &self.map.0;
         // Choosing the target's action plays only when it has a choice.
         let awake = |binding: &Binding| {
-            context.choices || !matches!(binding.does, Does::NextAction | Does::PreviousAction)
+            (context.choices || !matches!(binding.does, Does::NextAction | Does::PreviousAction))
+                && binding.does.plays_in(context.classic)
+                && !(context.classic && binding.control == Control::RightTrigger)
         };
         let grip_of = |control: Control| {
             let bound = |grip| {
@@ -713,6 +777,7 @@ impl Scheme {
                 Does::Menu => out.menu = true,
                 Does::NextAction => out.cycle += 1,
                 Does::PreviousAction => out.cycle -= 1,
+                Does::Pad(button) => self.pad_pulses.push((button, PULSE_S)),
             }
         }
         for does in held {
@@ -729,6 +794,7 @@ impl Scheme {
                 Does::LeftSlot => out.held.extend(self.slots[0].map(|at| BAR[at])),
                 Does::RightSlot => out.held.extend(self.slots[1].map(|at| BAR[at])),
                 Does::FeatAttack => out.held.push(Action::DuelAltAttack),
+                Does::Pad(button) if !out.pad.contains(&button) => out.pad.push(button),
                 _ => {}
             }
         }
@@ -745,6 +811,13 @@ impl Scheme {
             *left -= dt;
         }
         self.pulses.retain(|(_, left, _)| *left > 0.0);
+        for (button, left) in &mut self.pad_pulses {
+            if !out.pad.contains(button) {
+                out.pad.push(*button);
+            }
+            *left -= dt;
+        }
+        self.pad_pulses.retain(|(_, left)| *left > 0.0);
         out
     }
 }
@@ -830,6 +903,7 @@ mod tests {
             pointing: false,
             kinds,
             choices: true,
+            classic: false,
         }
     }
 
@@ -1287,5 +1361,104 @@ mod tests {
         assert_eq!(labels.0[&BAR[3]].as_ref().unwrap().words, b"LT");
         assert_eq!(labels.0[&BAR[1]].as_ref().unwrap().words, b"A");
         assert_eq!(labels.0[&BAR[0]], None);
+    }
+
+    /// Steps `scheme` through `frames` of 50 ms, each the controls held then,
+    /// with `context`: each frame's whole output.
+    fn outs(scheme: &mut Scheme, context: &Context, frames: &[&[Control]]) -> Vec<Out> {
+        let mut controls = VrControls::default();
+        frames
+            .iter()
+            .map(|held| {
+                let mut values = [0.0; Control::COUNT];
+                for control in held.iter() {
+                    values[control.index()] = 1.0;
+                }
+                controls.read(values);
+                scheme.step(&controls, context, 0.05)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn classic_combat_plays_kotors_pad_and_keeps_only_what_kotor_keeps() {
+        let classic = Context {
+            classic: true,
+            ..context()
+        };
+        let mut scheme = Scheme::default();
+        // The left stick click pauses (the pad's RB), at once.
+        let paused = outs(&mut scheme, &classic, &[&[Control::LeftStickClick], &[]]);
+        assert!(paused[0].pad.contains(&GamepadButton::RightTrigger));
+        // The left trigger steps to the next target (the pad's RT), and
+        // casts no left slot.
+        let next = outs(&mut scheme, &classic, &[&[Control::LeftTrigger], &[]]);
+        assert!(next[0].pad.contains(&GamepadButton::RightTrigger2));
+        assert!(next[0].held.is_empty());
+        // The right trigger is the pointer's: no attack.
+        let pulled = outs(
+            &mut Scheme::default(),
+            &classic,
+            &[&[Control::RightTrigger], &[]],
+        );
+        assert!(!pulled[0].held.contains(&Action::Attack));
+        assert!(pulled[0].pad.is_empty());
+        // X still uses the target.
+        let used = outs(&mut scheme, &classic, &[&[Control::X], &[]]);
+        assert!(used[0].pressed.contains(&Action::Use));
+        // B cancels (the pad's B), with the right grip it clears (X).
+        let cancel = outs(&mut scheme, &classic, &[&[Control::B], &[]]);
+        assert!(cancel[0].pad.contains(&GamepadButton::East));
+        assert!(!cancel[0].held.contains(&Action::DuelAltAttack));
+        let clear = outs(
+            &mut scheme,
+            &classic,
+            &[
+                &[Control::RightGrip],
+                &[Control::RightGrip, Control::B],
+                &[],
+            ],
+        );
+        assert!(clear[1].pad.contains(&GamepadButton::West));
+        // The left grip and the left stick move in the target menu, and the
+        // stick does not walk that way meanwhile.
+        let menu = outs(
+            &mut scheme,
+            &classic,
+            &[
+                &[Control::LeftGrip],
+                &[Control::LeftGrip, Control::LeftStickLeft],
+            ],
+        );
+        assert!(menu[1].pad.contains(&GamepadButton::DPadLeft));
+        assert!(menu[1].sticks_taken.left_across);
+    }
+
+    #[test]
+    fn jedi_academy_combat_plays_no_pad_buttons() {
+        let mut scheme = Scheme::default();
+        let frames = outs(
+            &mut scheme,
+            &context(),
+            &[
+                &[Control::LeftStickClick],
+                &[Control::LeftTrigger],
+                &[Control::B],
+                &[],
+            ],
+        );
+        assert!(frames.iter().all(|out| out.pad.is_empty()));
+        assert!(frames[1].held.iter().any(|action| BAR.contains(action)));
+        assert!(frames[2].held.contains(&Action::DuelAltAttack));
+    }
+
+    #[test]
+    fn every_classic_action_has_a_default_binding() {
+        let map = Map::default();
+        for (name, does) in NAMES {
+            if matches!(does, Does::Pad(_)) {
+                assert!(map.of(does).next().is_some(), "{name}");
+            }
+        }
     }
 }

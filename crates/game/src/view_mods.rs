@@ -174,6 +174,17 @@ pub struct PendingWorldMarker {
 #[derive(Resource, Default, Debug, Clone)]
 pub struct ModWorldMarkers(pub Vec<PendingWorldMarker>);
 
+/// The VR fork's: the ray a headset's right hand points along (game
+/// space, metres: where it starts and its direction), set while Classic
+/// KOTOR combat plays in a headset (`vr_view::classic`). A world pick
+/// (`FrameWorld::pick_world`) follows it in place of the camera's ray
+/// through the cursor: the hand, not the window, points at the world.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct PointerRay(pub Option<Ray>);
+
+/// A ray in the game's space (metres): where it starts and its direction.
+pub type Ray = ([f32; 3], [f32; 3]);
+
 /// Snapshot of the previous frame's active `SceneCamera` pose and viewport
 /// size, captured in `PostUpdate` and exposed via `ViewInputState` in `Update`.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -873,6 +884,7 @@ impl Plugin for ViewModPlugin {
             .init_resource::<ModLookSteer>()
             .init_resource::<ModWorldMarkers>()
             .init_resource::<LastSceneCamera>()
+            .init_resource::<PointerRay>()
             .init_resource::<ViewInputTracker>()
             .init_resource::<HudEvents>()
             .init_resource::<ModCursor>()
@@ -1441,9 +1453,18 @@ pub struct FrameWorld {
     door_states: Option<Vec<u8>>,
     sight_states: OnceLock<Option<Vec<u8>>>,
     held_hover: Option<u32>,
+    /// A ray the world picks follow in place of the camera's through the
+    /// cursor (`PointerRay`).
+    pick_ray: Option<Ray>,
 }
 
 impl FrameWorld {
+    /// World picks follow `ray` in place of the camera's ray through the
+    /// cursor (`PointerRay`); none, the camera's again.
+    pub fn set_pick_ray(&mut self, ray: Option<Ray>) {
+        self.pick_ray = ray;
+    }
+
     pub fn entities(&self) -> &[ViewEntity] {
         &self.entities
     }
@@ -1476,7 +1497,7 @@ impl FrameWorld {
     pub fn pick_world(&self, x: f32, y: f32, max_m: f32) -> Option<mod_abi::view::WorldPickResult> {
         let camera = self.camera?;
         Some(pick_world_with(
-            camera,
+            (camera, self.pick_ray),
             self.level.as_ref(),
             self.door_states.as_deref(),
             &self.pick_targets,
@@ -1491,7 +1512,7 @@ impl FrameWorld {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pick_world_with(
-    camera: session::view_rig::ViewCamera,
+    (camera, pick_ray): (session::view_rig::ViewCamera, Option<Ray>),
     level: Option<&sim::Level>,
     door_states: Option<&[u8]>,
     pick_targets: &[session::view_rig::PickTarget],
@@ -1501,7 +1522,7 @@ pub(crate) fn pick_world_with(
     y: f32,
     max_m: f32,
 ) -> mod_abi::view::WorldPickResult {
-    let Some((origin, dir)) = camera.ray([x, y]) else {
+    let Some((origin, dir)) = pick_ray.or_else(|| camera.ray([x, y])) else {
         return mod_abi::view::WorldPickResult {
             entity_id: mod_abi::NO_ID,
             ..Default::default()
@@ -1962,6 +1983,7 @@ pub fn build_frame_world(args: FrameWorldArgs<'_>) -> FrameWorld {
         door_states,
         sight_states: OnceLock::new(),
         held_hover,
+        pick_ray: None,
     }
 }
 
@@ -2054,7 +2076,7 @@ pub fn build_frame_input(args: FrameInputArgs<'_>) -> Arc<wasm_host::ViewFrameIn
         let held_hover = world.held_hover;
         Arc::new(move |x: f32, y: f32, max_m: f32| {
             pick_world_with(
-                camera,
+                (camera, None),
                 level.as_ref(),
                 door_states.as_deref(),
                 &pick_targets,

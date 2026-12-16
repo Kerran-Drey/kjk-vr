@@ -1226,13 +1226,14 @@ pub(crate) fn advance(
     };
     let command = crate::target_view::steer(autopilot.as_deref_mut(), command, &mut joined.look);
     // Its shots go where the middle of its screen looks.
+    let (hands, blades, throw) = camera_aim.tracked();
     let command = sim::Command {
         aim: camera_aim.0,
         holds: command.holds | camera_aim.1,
-        hand: camera_aim.2[0],
-        left_hand: camera_aim.2[1],
-        blades: camera_aim.3,
-        throw: camera_aim.4,
+        hand: hands[0],
+        left_hand: hands[1],
+        blades,
+        throw,
         ..command
     };
     // Wait for any background rebuild / step / initial rewind OUTSIDE

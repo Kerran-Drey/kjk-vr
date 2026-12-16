@@ -2555,12 +2555,21 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
     })
 }
 
+/// The Classic KOTOR combat mode's id (`combat_rtwp_types::MOD_ID`), as
+/// the Combat Mode setting holds it.
+const CLASSIC_MODE: &str = "kjk.kotor.classic_rtwp";
+
 /// The VR fork's rows greyed while what they tune is off: 1:1 blaster
 /// blocking's own rows while it is off; the eyes' size while no upscaler
 /// of the headset's own draws them (`Upscaler` Off, or Same as window,
-/// which takes the window's size).
+/// which takes the window's size); the Classic HUD's while the Combat Mode
+/// is not Classic KOTOR.
 fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     match key {
+        "vr.classic_hud_scale" | "vr.classic_hud_down" => !vm
+            .settings
+            .get(crate::screens::combat_options::COMBAT_MODE_KEY)
+            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case(CLASSIC_MODE)),
         "vr.eye_scale" => !matches!(
             vm.settings
                 .get("vr.eye_upscale")
@@ -3380,6 +3389,26 @@ mod vr_tests {
             assert_eq!(vr_greyed(&vm, "vr.eye_scale"), greyed, "{upscaler}");
         }
         assert!(!vr_greyed(&vm, "vr.eye_upscale"));
+    }
+
+    #[test]
+    fn the_classic_huds_rows_are_greyed_unless_classic_kotor_is_the_combat_mode() {
+        let mut vm = ViewModel::default();
+        for key in ["vr.classic_hud_scale", "vr.classic_hud_down"] {
+            assert!(vr_greyed(&vm, key), "{key}");
+        }
+        vm.settings.insert(
+            crate::screens::combat_options::COMBAT_MODE_KEY.into(),
+            CLASSIC_MODE.into(),
+        );
+        for key in ["vr.classic_hud_scale", "vr.classic_hud_down"] {
+            assert!(!vr_greyed(&vm, key), "{key}");
+        }
+        vm.settings.insert(
+            crate::screens::combat_options::COMBAT_MODE_KEY.into(),
+            "ja".into(),
+        );
+        assert!(vr_greyed(&vm, "vr.classic_hud_scale"));
     }
 
     #[test]

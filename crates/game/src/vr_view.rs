@@ -66,6 +66,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 mod body;
 mod bolt_cones;
+mod classic;
 mod coop;
 mod gestures;
 mod hands;
@@ -113,6 +114,8 @@ impl Plugin for VrViewPlugin {
                     feed_panel,
                 ),
             )
+            .init_resource::<classic::ClassicVr>()
+            .add_systems(PreUpdate, classic::watch.before(point_and_click))
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<EyeUpscaling>()
@@ -281,7 +284,7 @@ const GOING_BACK: [vr::Control; 2] = [vr::Control::Menu, vr::Control::B];
 /// `layered`, kept up every frame; for `MENU_GRACE_S` after a menu opens
 /// the going-back controls press nothing, nor after until let go.
 fn layer_buttons(
-    claim: Res<vr::PointerClaim>,
+    (claim, classic): (Res<vr::PointerClaim>, Res<classic::ClassicVr>),
     listening: Res<remap::Listening>,
     open: Option<Res<crate::ui_view::UiOpen>>,
     controls: Res<vr::VrControls>,
@@ -294,7 +297,9 @@ fn layer_buttons(
     let mut wanted = if listening.on() {
         vr::VrBindings([None; vr::Control::COUNT])
     } else {
-        layered(claim.0)
+        // In Classic KOTOR combat's play the pointer is the right hand's,
+        // and A and B are the scheme's (`classic`).
+        layered(claim.0 && !classic.play)
     };
     for control in grace.step(
         open.is_some_and(|open| open.0),
@@ -456,8 +461,14 @@ fn play_scheme(
         ResMut<TriggerHeld>,
         Res<hands::TwoHanded>,
     ),
+    (classic, open): (Res<classic::ClassicVr>, Option<Res<crate::ui_view::UiOpen>>),
 ) {
     let dt = time.delta_secs();
+    // Classic KOTOR combat in play: the right hand points (`classic`), and
+    // the rest of the scheme plays all the same.
+    let menu = open.is_some_and(|open| open.0);
+    let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
+    let classic_play = classic.on && !menu && !talking;
     // No game yet (the main menu): no bar.
     let kinds = presented
         .as_deref()
@@ -485,9 +496,10 @@ fn play_scheme(
             .is_some_and(|target| target.actions.len() > 1 && !target.busy)
     });
     let context = scheme::Context {
-        pointing: claim.0,
+        pointing: claim.0 && !classic_play,
         kinds,
         choices,
+        classic: classic.on,
     };
     let out = scheme.step(&controls, &context, dt);
     if *across != out.sticks_taken {
@@ -537,20 +549,30 @@ fn play_scheme(
     }
     let skip = *skip_left > 0.0;
     *skip_left -= dt;
-    let wanted: &[GamepadButton] = match (start, skip) {
-        (true, true) => &[GamepadButton::Start, GamepadButton::South],
-        (true, false) => &[GamepadButton::Start],
-        (false, true) => &[GamepadButton::South],
-        (false, false) => &[],
+    let mut wanted: Vec<GamepadButton> = match (start, skip) {
+        (true, true) => vec![GamepadButton::Start, GamepadButton::South],
+        (true, false) => vec![GamepadButton::Start],
+        (false, true) => vec![GamepadButton::South],
+        (false, false) => Vec::new(),
     };
+    // Classic KOTOR combat's buttons (`scheme::Does::Pad`).
+    for button in &out.pad {
+        if !wanted.contains(button) {
+            wanted.push(*button);
+        }
+    }
     if pad_held.0 != wanted {
-        pad_held.0 = wanted.to_vec();
+        pad_held.0 = wanted;
     }
     let labels = scheme::slot_labels(scheme.slots, &scheme.map);
     if shown.0 != labels.0 {
         *shown = labels;
     }
 
+    // Classic KOTOR combat: no blade's rules, no swings (the dice decide).
+    if classic.on {
+        return;
+    }
     // A minigame: the right trigger (as the scheme has it) and A fire, a
     // swoop's gear shift; no blade's rules.
     if in_minigame(presented.as_deref(), own.as_deref()) {
@@ -632,7 +654,11 @@ fn force_gestures(
         Option<Res<crate::target_view::Targeted>>,
         Option<Res<crate::hud_api::GestureCast>>,
     ),
-    (claim, open): (Res<vr::PointerClaim>, Option<Res<crate::ui_view::UiOpen>>),
+    (claim, open, classic): (
+        Res<vr::PointerClaim>,
+        Option<Res<crate::ui_view::UiOpen>>,
+        Res<classic::ClassicVr>,
+    ),
     lefts: Query<(&Transform, &vr::Tracked), With<vr::LeftAim>>,
     eyes: Query<(&vr::XrCamera, &Transform)>,
     (mut bar_use, outgoing, mut haptics): (
@@ -653,7 +679,8 @@ fn force_gestures(
         bar_use.buttons |= sim::buttons::FORCE_POWER;
         *holding = (left > dt).then_some((row, left - dt));
     }
-    let menu = claim.0 || open.is_some_and(|open| open.0);
+    // Classic KOTOR combat: no gestures (its left stick click pauses).
+    let menu = claim.0 || open.is_some_and(|open| open.0) || classic.on;
     let hand = lefts
         .iter()
         .next()
@@ -2358,9 +2385,10 @@ fn feed_panel(
     >,
     mut copies: Query<(&mut Projection, &mut Transform, &mut RenderLayers), With<VrHudCamera>>,
     hud: Option<Res<VrHud>>,
-    (open, wheel): (
+    (open, wheel, classic): (
         Option<Res<crate::ui_view::UiOpen>>,
         Option<Res<crate::hud_api::ActionWheelState>>,
+        Res<classic::ClassicVr>,
     ),
     settings: Res<VrSettings>,
     (mut ui_state, windows): (
@@ -2637,6 +2665,10 @@ fn feed_panel(
             [said && answering, said || answering],
             &settings,
         )
+    } else if classic.on {
+        // Classic KOTOR combat: KOTOR's HUD whole, low in play, full while
+        // paused (`classic::pieces`).
+        classic::pieces(&images, &settings, classic.paused)
     } else {
         // The crosshair along the right hand; the quick menu's buttons
         // nowhere (the menu button opens them all); the portraits, the
@@ -2818,13 +2850,21 @@ const LET_GO_AT: f32 = 0.4;
 /// mouse: the cursor goes where its beam meets the panel (`vr::VrPointer`,
 /// in the screens' image, which is laid out as the window is), and the
 /// right trigger is the left button (the pad does not see it then:
-/// `vr::PointerClaim`). The beam shows meanwhile.
-#[allow(clippy::too_many_arguments)]
+/// `vr::PointerClaim`). The beam shows meanwhile. So too in Classic KOTOR
+/// combat's play (`classic`), but there the cursor follows the beam to
+/// the world wherever it is not on the HUD.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn point_and_click(
     pointer: Res<vr::VrPointer>,
     triggers: Res<vr::VrTriggers>,
     open: Option<Res<crate::ui_view::UiOpen>>,
-    ui: Option<Res<crate::ui_view::Ui>>,
+    mut ui: Option<ResMut<crate::ui_view::Ui>>,
+    (mut classic, right_aims, last_camera, pointer_ray): (
+        ResMut<classic::ClassicVr>,
+        Query<(&GlobalTransform, &vr::Tracked), With<vr::RightAim>>,
+        Option<Res<crate::hud_api::LastSceneCamera>>,
+        Option<ResMut<crate::hud_api::PointerRay>>,
+    ),
     mut claim: ResMut<vr::PointerClaim>,
     mut laser: ResMut<vr::VrLaser>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
@@ -2835,7 +2875,23 @@ fn point_and_click(
 ) {
     let menu = open.is_some_and(|open| open.0);
     let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
-    let wanted = menu || talking;
+    // Classic KOTOR combat in play: the right hand is the pointer (`classic`).
+    let classic_play = classic.on && !menu && !talking;
+    if classic.play != classic_play {
+        classic.play = classic_play;
+    }
+    let wanted = menu || talking || classic_play;
+    // The world picks follow the right hand's beam then.
+    let beam = right_aims
+        .iter()
+        .find(|(_, tracked)| tracked.0)
+        .map(|(aim, _)| classic::game_ray(aim))
+        .filter(|_| classic_play);
+    if let Some(mut pointer_ray) = pointer_ray
+        && pointer_ray.0 != beam
+    {
+        pointer_ray.0 = beam;
+    }
     if claim.0 != wanted {
         claim.0 = wanted;
     }
@@ -2862,13 +2918,31 @@ fn point_and_click(
         *still = None;
         *nav_from = None;
     }
+    // Where the cursor goes: where the beam meets the panel; in Classic
+    // play only there on the HUD, else where the window's camera sees what
+    // the beam aims at.
+    let size = windows.single().map(|window| window.size()).ok();
+    let aimed = size.and_then(|size| {
+        let on_panel = pointer.at.map(|at| at * size);
+        if !classic_play {
+            return on_panel;
+        }
+        let on_hud = on_panel.filter(|point| {
+            ui.as_deref_mut()
+                .is_some_and(|ui| ui.captures_hud_point(point.to_array()))
+        });
+        on_hud.or_else(|| {
+            let camera = crate::hud_api::view_camera_of(last_camera.as_deref()?)?;
+            classic::cursor_along(&camera, beam?, size)
+        })
+    });
     if wanted
-        && let Some(at) = pointer.at
+        && let Some(point) = aimed
         && let Ok(mut window) = windows.single_mut()
     {
-        let point = at * window.size();
         let height = window.height().max(1.0);
-        if sticks.left.length() > NAV_STICK || sticks.right.length() > NAV_STICK {
+        if !classic_play && (sticks.left.length() > NAV_STICK || sticks.right.length() > NAV_STICK)
+        {
             *nav_from = Some(point);
         }
         if nav_from.is_some_and(|from| from.distance(point) > NAV_SHARE * height) {
@@ -2888,10 +2962,9 @@ fn point_and_click(
         wanted && !listening.on() && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
     if pulled && !*held {
         // A click is where the beam is, still or not.
-        if let Some(at) = pointer.at
+        if let Some(point) = aimed
             && let Ok(mut window) = windows.single_mut()
         {
-            let point = at * window.size();
             *still = Some(point);
             *nav_from = None;
             if window.cursor_position() != Some(point) {

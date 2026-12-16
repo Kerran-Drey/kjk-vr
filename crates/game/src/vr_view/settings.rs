@@ -167,6 +167,8 @@ pub struct VrSettings {
     pub vitals_length: f32,
     pub vitals_turn: f32,
     pub vitals_roll: f32,
+    pub classic_hud_scale: f32,
+    pub classic_hud_down: f32,
 }
 
 impl Default for VrSettings {
@@ -312,6 +314,8 @@ impl Default for VrSettings {
             vitals_length: 0.0,
             vitals_turn: 0.0,
             vitals_roll: 0.0,
+            classic_hud_scale: 0.0,
+            classic_hud_down: 0.0,
         };
         for key in KEYS {
             *(key.field)(&mut settings) = key.default;
@@ -329,7 +333,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 140] = [
+const KEYS: [Key; 142] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -539,6 +543,20 @@ const KEYS: [Key; 140] = [
         default: 0.08,
         range: (0.02, 0.4),
         field: |s| &mut s.vitals_length,
+    },
+    Key {
+        name: "classic_hud_scale",
+        about: "Classic KOTOR combat: the size of the HUD in play (1 = the size of the menus). When you pause the game, the HUD is full size.",
+        default: 0.8,
+        range: (0.3, 1.5),
+        field: |s| &mut s.classic_hud_scale,
+    },
+    Key {
+        name: "classic_hud_down",
+        about: "Classic KOTOR combat: how much lower the HUD is in play (a part of the panel height; 0 = in the middle). When you pause the game, the HUD is in the middle.",
+        default: 0.15,
+        range: (0.0, 0.5),
+        field: |s| &mut s.classic_hud_down,
     },
     Key {
         name: "bar_shown",
@@ -1384,6 +1402,8 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "bar_shown",
             "map_scale",
             "enemy_bars",
+            "classic_hud_scale",
+            "classic_hud_down",
         ],
     ),
     (

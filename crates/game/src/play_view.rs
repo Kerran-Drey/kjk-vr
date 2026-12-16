@@ -103,6 +103,13 @@ const REWRITES_KEPT: usize = 64;
 /// step's travel (units, the sim's `NEAR`).
 const CONTACT_NEAR: f32 = 192.0;
 
+/// The VR fork's: while set, the camera stays in the third person and the
+/// player's own choice of first person is kept for later (`view_keys`):
+/// Classic KOTOR combat in a headset (`vr_view::classic`), which plays in
+/// the third person as KOTOR does.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThirdOnly(pub bool);
+
 /// Where the camera goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CameraMode {
@@ -1145,6 +1152,7 @@ impl Plugin for PlayViewPlugin {
             .init_resource::<CameraTaken>()
             .init_resource::<crate::camera_tune::OwnNear>()
             .init_resource::<first_person::Eyes>()
+            .init_resource::<ThirdOnly>()
             .add_systems(Update, own_body.run_if(resource_exists::<View>))
             .add_systems(Update, stance_picks.run_if(resource_exists::<View>))
             .add_systems(
@@ -2512,6 +2520,7 @@ fn view_keys(
     mut view: ResMut<View>,
     lock: Option<Res<crate::hud_api::ActionLockState>>,
     modes: Option<Res<crate::combat_modes::ActiveModeCapabilities>>,
+    (third_only, mut was_third_only): (Option<Res<ThirdOnly>>, Local<bool>),
 ) {
     if let Some(tune) = tune.as_deref().filter(|_| view.tuned) {
         view.tune = *tune;
@@ -2597,6 +2606,17 @@ fn view_keys(
             _ => first,
         };
     }
+    // The VR fork's: held in the third person (`ThirdOnly`), the player's
+    // choice kept; let go, that choice again.
+    let third_only = third_only.is_some_and(|only| only.0);
+    if third_only {
+        first = false;
+    } else if std::mem::take(&mut *was_third_only) {
+        first = settings
+            .as_deref()
+            .is_some_and(crate::settings::Settings::first_person);
+    }
+    *was_third_only = third_only;
     // Kept at once (the view runs after the screens' settings are taken),
     // the camera and the screens' copy brought up to date.
     if let (Some(share), Some(settings)) = (ranged, settings.as_mut()) {
@@ -2616,7 +2636,7 @@ fn view_keys(
     };
     if mode != view.camera_mode {
         view.camera_mode = mode;
-        if let Some(settings) = settings.as_mut() {
+        if let Some(settings) = settings.as_mut().filter(|_| !third_only) {
             settings.keep_first_person(first);
         }
     }

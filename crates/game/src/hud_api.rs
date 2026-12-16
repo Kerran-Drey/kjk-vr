@@ -151,9 +151,9 @@ pub use crate::ui_view::{
 };
 pub use crate::view_mods::{
     FrameWorld, FrameWorldArgs, HudEvents, IncomingModNotices, LastSceneCamera, ModCursor,
-    ViewInputTracker, ViewModRuntime, ViewModsBaseStepped, ViewModsStepped, active_native_hud_mod,
-    build_frame_world, pointer_state, resolve_targeted_object, sample_held_view_inputs,
-    view_camera_of,
+    PointerRay, ViewInputTracker, ViewModRuntime, ViewModsBaseStepped, ViewModsStepped,
+    active_native_hud_mod, build_frame_world, pointer_state, resolve_targeted_object,
+    sample_held_view_inputs, view_camera_of,
 };
 
 // --- game_action_hud ---

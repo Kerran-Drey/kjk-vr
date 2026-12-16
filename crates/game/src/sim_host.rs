@@ -2164,7 +2164,9 @@ impl Controls {
 /// tracked hands' blades (`Command::blades`), by blade slot, set by the VR
 /// view while its 1:1 blades are on. The fifth is a gesture throw
 /// (`Command::throw`), set by the VR view a moment as a swing lets a
-/// grenade or a lightsaber go.
+/// grenade or a lightsaber go. The sixth, set by the VR view while Classic
+/// KOTOR combat plays (`vr_view::classic`), sends none of those three: the
+/// dice decide its blows, not the hands (`CameraAim::tracked`).
 #[derive(Resource, Default)]
 pub struct CameraAim(
     pub [i8; 3],
@@ -2172,7 +2174,26 @@ pub struct CameraAim(
     pub [Option<sim::HandAim>; 2],
     pub [Option<sim::HandAim>; 2],
     pub Option<sim::Throw>,
+    pub bool,
 );
+
+impl CameraAim {
+    /// The tracked hands, the tracked blades and the gesture throw a
+    /// command carries: none of them while the sixth is set.
+    pub fn tracked(
+        &self,
+    ) -> (
+        [Option<sim::HandAim>; 2],
+        [Option<sim::HandAim>; 2],
+        Option<sim::Throw>,
+    ) {
+        if self.5 {
+            ([None; 2], [None; 2], None)
+        } else {
+            (self.2, self.3, self.4)
+        }
+    }
+}
 
 /// The player's command in `kjk play`: the mouse looks, WASD moves (or the
 /// pad's stick, as far as it is pushed: `pad::step`), space
@@ -4366,15 +4387,18 @@ fn advance(
         };
         // The player's shots go where the middle of its screen looks.
         let own = match (&authority.source, &authority.driver, own) {
-            (Source::Live { .. }, Driver::Player(_), Some(command)) => Some(Command {
-                aim: camera_aim.0,
-                holds: command.holds | camera_aim.1,
-                hand: camera_aim.2[0],
-                left_hand: camera_aim.2[1],
-                blades: camera_aim.3,
-                throw: camera_aim.4,
-                ..command
-            }),
+            (Source::Live { .. }, Driver::Player(_), Some(command)) => {
+                let (hands, blades, throw) = camera_aim.tracked();
+                Some(Command {
+                    aim: camera_aim.0,
+                    holds: command.holds | camera_aim.1,
+                    hand: hands[0],
+                    left_hand: hands[1],
+                    blades,
+                    throw,
+                    ..command
+                })
+            }
             (_, _, own) => own,
         };
         authority.solo.command(tick, own);
