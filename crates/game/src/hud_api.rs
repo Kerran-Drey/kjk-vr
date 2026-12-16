@@ -150,10 +150,10 @@ pub use crate::ui_view::{
     Floated as UiFloated, HudEventsDispatched, Stepped as UiStepped, Ui, register_builtin_ui_layer,
 };
 pub use crate::view_mods::{
-    FrameWorld, FrameWorldArgs, HudEvents, IncomingModNotices, LastSceneCamera, ModCursor,
-    PointerRay, ViewInputTracker, ViewModRuntime, ViewModsBaseStepped, ViewModsStepped,
-    active_native_hud_mod, build_frame_world, pointer_state, resolve_targeted_object,
-    sample_held_view_inputs, view_camera_of,
+    FrameWorld, FrameWorldArgs, HeadSight, HudEvents, IncomingModNotices, LastSceneCamera,
+    ModCursor, PointerRay, SightMap, ViewInputTracker, ViewModRuntime, ViewModsBaseStepped,
+    ViewModsStepped, active_native_hud_mod, build_frame_world, pointer_state,
+    resolve_targeted_object, sample_held_view_inputs, view_camera_of,
 };
 
 // --- game_action_hud ---

@@ -261,12 +261,15 @@ pub(crate) fn step_classic_hud(
     time: Res<Time>,
     mut state: ResMut<RtwpHudState>,
     mut notices: ResMut<IncomingModNotices>,
-    (mut input_tracker, last_cam, mut hud_events, mut mod_cursor, pointer_ray): (
+    (mut input_tracker, last_cam, mut hud_events, mut mod_cursor, (pointer_ray, sight)): (
         ResMut<ViewInputTracker>,
         Res<LastSceneCamera>,
         ResMut<HudEvents>,
         ResMut<ModCursor>,
-        Option<Res<kjk_game::hud_api::PointerRay>>,
+        (
+            Option<Res<kjk_game::hud_api::PointerRay>>,
+            Option<Res<kjk_game::hud_api::HeadSight>>,
+        ),
     ),
     (presented, own_seat, swap, targeted, drawn): (
         Option<Res<PresentedSnapshot>>,
@@ -436,6 +439,8 @@ pub(crate) fn step_classic_hud(
     });
     // The VR fork's: a headset's hand points at the world (`PointerRay`).
     world.set_pick_ray(pointer_ray.as_deref().and_then(|ray| ray.0));
+    // ... and its eyes see the world through the panel (`HeadSight`).
+    world.set_sight(sight.as_deref().and_then(|sight| sight.0));
     if let Some(id) = classic_target.as_deref().and_then(|ct| ct.entity_id)
         && world.target_entity == mod_abi::NO_ID
         && world.entity(id).is_some()

@@ -116,6 +116,12 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<classic::ClassicVr>()
             .add_systems(PreUpdate, classic::watch.before(point_and_click))
+            .add_systems(
+                PostUpdate,
+                classic::sight
+                    .after(vr::PanelPointed)
+                    .before(crate::target_view::TargetViewProjected),
+            )
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<EyeUpscaling>()
@@ -401,7 +407,24 @@ fn into_actions(
     wheel: Option<ResMut<crate::hud_api::ActionWheelState>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
+    (classic, rig_turn): (
+        Res<classic::ClassicVr>,
+        Option<ResMut<crate::combat_modes::VrRigTurn>>,
+    ),
 ) {
+    // Classic KOTOR combat: the right stick's turn orbits KOTOR's camera
+    // rig (`combat_modes::VrRigTurn`), which the game's turn does not.
+    let orbit = if classic.on { turn.0.x } else { 0.0 };
+    if let Some(mut rig_turn) = rig_turn
+        && rig_turn.0 != orbit
+    {
+        rig_turn.0 = orbit;
+    }
+    if classic.on {
+        hold.0 = false;
+        actions.set_held(crate::settings::Action::Aim, false);
+        return;
+    }
     actions.turn += turn.0 + aimed.0;
     // The Hawk's turret: the right stick turns and tilts the guns (the
     // view, which the turret follows), no snap turn meanwhile.
@@ -2665,19 +2688,23 @@ fn feed_panel(
             [said && answering, said || answering],
             &settings,
         )
-    } else if classic.on {
-        // Classic KOTOR combat: KOTOR's HUD whole, low in play, full while
-        // paused (`classic::pieces`).
-        classic::pieces(&images, &settings, classic.paused)
     } else {
         // The crosshair along the right hand; the quick menu's buttons
         // nowhere (the menu button opens them all); the portraits, the
         // action bar and the minimap where they were, only a while; the
         // own bars also copied on the left forearm.
         // Off (`crosshair` 0): the middle cut out all the same, shown nowhere.
-        let shows_crosshair = settings.crosshair >= 0.5;
-        let crosshair = (settings.crosshair_distance > 0.0 || !shows_crosshair)
+        // Classic KOTOR combat: no crosshair (the pointer aims), the
+        // portraits, the bar and the minimap always shown (`classic`).
+        let shows_crosshair = settings.crosshair >= 0.5 && !classic.on;
+        let crosshair = (!classic.on
+            && (settings.crosshair_distance > 0.0 || !shows_crosshair))
             .then(|| crosshair_rect(aspect, settings.crosshair_size));
+        let (portraits_alpha, bar_alpha, map_alpha) = if classic.on {
+            (1.0, 1.0, 1.0)
+        } else {
+            (portraits_alpha, bar_alpha, map_alpha)
+        };
         let holes: Vec<Rect> = [map, bar, portraits, quick]
             .into_iter()
             .flatten()
@@ -2859,11 +2886,12 @@ fn point_and_click(
     triggers: Res<vr::VrTriggers>,
     open: Option<Res<crate::ui_view::UiOpen>>,
     mut ui: Option<ResMut<crate::ui_view::Ui>>,
-    (mut classic, right_aims, last_camera, pointer_ray): (
+    (mut classic, right_aims, last_camera, pointer_ray, sight): (
         ResMut<classic::ClassicVr>,
         Query<(&GlobalTransform, &vr::Tracked), With<vr::RightAim>>,
         Option<Res<crate::hud_api::LastSceneCamera>>,
         Option<ResMut<crate::hud_api::PointerRay>>,
+        Option<Res<crate::hud_api::HeadSight>>,
     ),
     mut claim: ResMut<vr::PointerClaim>,
     mut laser: ResMut<vr::VrLaser>,
@@ -2922,20 +2950,30 @@ fn point_and_click(
     // play only there on the HUD, else where the window's camera sees what
     // the beam aims at.
     let size = windows.single().map(|window| window.size()).ok();
+    let mut on_hud = false;
     let aimed = size.and_then(|size| {
         let on_panel = pointer.at.map(|at| at * size);
         if !classic_play {
             return on_panel;
         }
-        let on_hud = on_panel.filter(|point| {
+        let hud = on_panel.filter(|point| {
             ui.as_deref_mut()
                 .is_some_and(|ui| ui.captures_hud_point(point.to_array()))
         });
-        on_hud.or_else(|| {
-            let camera = crate::hud_api::view_camera_of(last_camera.as_deref()?)?;
-            classic::cursor_along(&camera, beam?, size)
+        on_hud = hud.is_some();
+        hud.or_else(|| {
+            let camera = last_camera
+                .as_deref()
+                .and_then(crate::hud_api::view_camera_of);
+            let sight = sight.as_deref().and_then(|sight| sight.0);
+            classic::cursor_along((camera.as_ref(), sight.as_ref()), beam?, size)
         })
     });
+    // Off the HUD the beam passes the panel into the world.
+    let through = classic_play && !on_hud;
+    if laser.through != through {
+        laser.through = through;
+    }
     if wanted
         && let Some(point) = aimed
         && let Ok(mut window) = windows.single_mut()

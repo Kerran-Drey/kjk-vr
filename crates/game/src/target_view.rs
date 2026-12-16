@@ -958,10 +958,11 @@ fn model_root(
 /// KOTOR 2's keeps its place.
 #[allow(clippy::type_complexity)]
 pub(crate) fn project(
-    (mut targeted, mut look_turn, mut glow): (
+    (mut targeted, mut look_turn, mut glow, sight): (
         ResMut<Targeted>,
         ResMut<LookTurn>,
         ResMut<crate::target_glow::GlowTarget>,
+        Option<Res<crate::view_mods::HeadSight>>,
     ),
     cameras: Query<(&GlobalTransform, &Camera), crate::lifecycle_view::SceneCamera>,
     (scene, made, roots): (
@@ -1222,7 +1223,12 @@ pub(crate) fn project(
             }),
         );
     }
-    let projected = on_screen(&targeted, drawn, &cameras);
+    // The VR fork's: as a headset's eyes see it through the panel, while
+    // they do (`view_mods::HeadSight`).
+    let projected = match sight.as_deref().and_then(|sight| sight.0) {
+        Some(sight) => on_sight(&targeted, drawn, &sight),
+        None => on_screen(&targeted, drawn, &cameras),
+    };
     if projected.is_some() {
         *last = projected;
     }
@@ -1554,6 +1560,22 @@ fn on_screen(
     Some(ui::vm::TargetPoint {
         at: [(ndc.x + 1.0) / 2.0, (1.0 - ndc.y) / 2.0],
         behind: seen.z > 0.0,
+    })
+}
+
+/// `on_screen`, as a headset's eyes see the point through the panel
+/// (`view_mods::HeadSight`). None behind the eyes.
+fn on_sight(
+    targeted: &Targeted,
+    drawn: Option<Vec3>,
+    sight: &crate::view_mods::SightMap,
+) -> Option<ui::vm::TargetPoint> {
+    let menu = targeted.menu?;
+    let at = drawn.unwrap_or(crate::scene::game_to_bevy() * Vec3::from_array(menu));
+    let share = sight.share(at)?;
+    Some(ui::vm::TargetPoint {
+        at: share.to_array(),
+        behind: false,
     })
 }
 

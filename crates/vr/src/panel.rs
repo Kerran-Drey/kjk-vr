@@ -291,6 +291,18 @@ pub struct VrPointer {
     pub distance: Option<f32>,
 }
 
+/// Where the panel's root stands in the world this frame (after the
+/// transforms are propagated: `PanelPointed`), while it shows: a piece's
+/// `at` and `size` are in its local measure (its quads under it). None
+/// while it is hidden.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct PanelRoot(pub Option<GlobalTransform>);
+
+/// The panel's pointer and root found for the frame (`VrPointer`,
+/// `PanelRoot`): after the transforms are propagated.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PanelPointed;
+
 /// Where a ray (`from`, `toward`, world space) meets a unit quad placed by
 /// `place` (its local x and y from -0.5 to 0.5, facing +z): the point on
 /// it (local x, y) and how far along the ray; none past its edges or
@@ -411,6 +423,7 @@ impl Plugin for PanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrPanel>()
             .init_resource::<VrPointer>()
+            .init_resource::<PanelRoot>()
             .add_plugins(MaterialPlugin::<PanelMaterial>::default())
             .add_systems(
                 PostUpdate,
@@ -421,7 +434,12 @@ impl Plugin for PanelPlugin {
             )
             .init_resource::<Steady>()
             .add_systems(Update, steady)
-            .add_systems(PostUpdate, point.after(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                point
+                    .in_set(PanelPointed)
+                    .after(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -731,18 +749,27 @@ pub(crate) fn steady(
 
 /// Where the right controller points on the panel (`VrPointer`): the
 /// nearest piece of the pointer image its steadied ray (`Steady`) meets.
+#[allow(clippy::type_complexity)]
 fn point(
     wanted: Res<VrPanel>,
     aims: Query<(&GlobalTransform, &crate::controls::Tracked), With<crate::controls::RightAim>>,
-    panels: Query<(&Panel, &InheritedVisibility)>,
+    panels: Query<(&Panel, &InheritedVisibility, &GlobalTransform)>,
     quads: Query<&GlobalTransform>,
     steady: Res<Steady>,
-    mut pointer: ResMut<VrPointer>,
+    (mut pointer, mut root): (ResMut<VrPointer>, ResMut<PanelRoot>),
 ) {
+    let placed = panels
+        .single()
+        .ok()
+        .filter(|(_, shown, _)| shown.get())
+        .map(|(_, _, place)| *place);
+    if root.0 != placed {
+        root.0 = placed;
+    }
     let found = (|| {
         let image = wanted.pointer_image.as_ref()?;
         let (aim, _) = aims.iter().find(|(_, tracked)| tracked.0)?;
-        let (panel, shown) = panels.single().ok()?;
+        let (panel, shown, _) = panels.single().ok()?;
         if !shown.get() {
             return None;
         }

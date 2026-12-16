@@ -45,7 +45,10 @@ pub use controls::{
 };
 pub use laser::VrLaser;
 pub use mirror::{Mirroring, WindowMirror};
-pub use panel::{Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, Piece, VrPanel, VrPointer};
+pub use panel::{
+    Console, Mount, PANEL_LAYER, PANEL_TESTED_LAYER, PanelPointed, PanelRoot, Piece, VrPanel,
+    VrPointer,
+};
 
 /// `plugins` (the game's `DefaultPlugins`, window and log already set) with
 /// OpenXR's in place of the render plugin; `flat`, OpenXR's start skipped

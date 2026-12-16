@@ -185,6 +185,58 @@ pub struct PointerRay(pub Option<Ray>);
 /// A ray in the game's space (metres): where it starts and its direction.
 pub type Ray = ([f32; 3], [f32; 3]);
 
+/// The VR fork's: where a headset's eyes see the world's points on the
+/// HUD's image (`SightMap`), set while Classic KOTOR combat plays in a
+/// headset (`vr_view::classic`). What floats over the world on the HUD
+/// (the target block, Classic's reticles, the floating words) is placed
+/// with it in place of the window's camera, which the eyes do not share:
+/// so it stands over its point in the headset.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct HeadSight(pub Option<SightMap>);
+
+/// A projection of Bevy's world space onto the window's image as the
+/// headset's eyes see it through the panel: each row, dotted with a point
+/// (x, y, z, 1), gives the share across and down times `w` (the third row),
+/// which is above 0 for a point in front.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SightMap(pub [Vec4; 3]);
+
+impl SightMap {
+    /// Where `at` (Bevy's world space) shows on the window, in shares
+    /// across and down (outside 0 to 1 off it); none behind the eyes.
+    pub fn share(&self, at: Vec3) -> Option<Vec2> {
+        let point = at.extend(1.0);
+        let w = self.0[2].dot(point);
+        (w > 1e-5).then(|| Vec2::new(self.0[0].dot(point) / w, self.0[1].dot(point) / w))
+    }
+
+    /// `share` for a point in the game's space (metres), as a view mod
+    /// takes it (`ViewCamera::project`'s fields, `viewport` pixels).
+    pub fn screen_point(
+        &self,
+        point: [f32; 3],
+        viewport: [f32; 2],
+    ) -> mod_abi::view::ViewScreenPoint {
+        use mod_abi::view::screen_flags;
+        let at = crate::scene::game_to_bevy() * Vec3::from_array(point);
+        let Some(share) = self.share(at) else {
+            return mod_abi::view::ViewScreenPoint::default();
+        };
+        let mut flags = screen_flags::IN_FRONT;
+        if (0.0..=1.0).contains(&share.x) && (0.0..=1.0).contains(&share.y) {
+            flags |= screen_flags::ON_SCREEN;
+        }
+        mod_abi::view::ViewScreenPoint {
+            x: share.x * viewport[0],
+            y: share.y * viewport[1],
+            nx: share.x,
+            ny: share.y,
+            depth: self.0[2].dot(at.extend(1.0)),
+            flags,
+        }
+    }
+}
+
 /// Snapshot of the previous frame's active `SceneCamera` pose and viewport
 /// size, captured in `PostUpdate` and exposed via `ViewInputState` in `Update`.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -885,6 +937,7 @@ impl Plugin for ViewModPlugin {
             .init_resource::<ModWorldMarkers>()
             .init_resource::<LastSceneCamera>()
             .init_resource::<PointerRay>()
+            .init_resource::<HeadSight>()
             .init_resource::<ViewInputTracker>()
             .init_resource::<HudEvents>()
             .init_resource::<ModCursor>()
@@ -1456,6 +1509,9 @@ pub struct FrameWorld {
     /// A ray the world picks follow in place of the camera's through the
     /// cursor (`PointerRay`).
     pick_ray: Option<Ray>,
+    /// The headset's eyes' projection, used in place of the camera's
+    /// (`HeadSight`).
+    sight: Option<SightMap>,
 }
 
 impl FrameWorld {
@@ -1463,6 +1519,12 @@ impl FrameWorld {
     /// cursor (`PointerRay`); none, the camera's again.
     pub fn set_pick_ray(&mut self, ray: Option<Ray>) {
         self.pick_ray = ray;
+    }
+
+    /// Points project as the headset's eyes see them (`HeadSight`) in
+    /// place of the camera; none, the camera again.
+    pub fn set_sight(&mut self, sight: Option<SightMap>) {
+        self.sight = sight;
     }
 
     pub fn entities(&self) -> &[ViewEntity] {
@@ -1479,7 +1541,11 @@ impl FrameWorld {
     }
 
     pub fn project(&self, point: [f32; 3]) -> Option<mod_abi::view::ViewScreenPoint> {
-        self.camera?.project(point)
+        let camera = self.camera?;
+        match self.sight {
+            Some(sight) => Some(sight.screen_point(point, camera.viewport)),
+            None => camera.project(point),
+        }
     }
 
     pub fn has_los(&self, a: [f32; 3], b: [f32; 3]) -> bool {
@@ -1984,6 +2050,7 @@ pub fn build_frame_world(args: FrameWorldArgs<'_>) -> FrameWorld {
         sight_states: OnceLock::new(),
         held_hover,
         pick_ray: None,
+        sight: None,
     }
 }
 

@@ -226,6 +226,13 @@ pub struct HostCameraRig {
     last_feet: Option<[f32; 3]>,
 }
 
+/// The VR fork's: how far a headset's right stick turns the rig this frame
+/// (degrees; more turns the view right), set by the VR view while Classic
+/// KOTOR combat plays (`vr_view::classic`): its snap or smooth turn orbits
+/// the rig as the mouse would.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct VrRigTurn(pub f32);
+
 /// Maximum steady keyboard (`A`/`D`) orbit speed in Classic KOTOR mode
 /// (degrees/sec), matching KOTOR's damped `90 deg/s` camera stick rather than
 /// raw `camerastyle.2da` `180–280 deg/s` snaps.
@@ -602,6 +609,7 @@ impl Plugin for CombatModesPlugin {
             .init_resource::<ActiveModeCapabilities>()
             .init_resource::<ModeGeneration>()
             .init_resource::<HostCameraRig>()
+            .init_resource::<VrRigTurn>()
             .init_resource::<ClassicTarget>()
             .init_resource::<StealthToggleLatch>()
             .init_resource::<crate::hud_api::BarUse>()
@@ -1595,7 +1603,7 @@ fn cycle_classic_target(
 /// cursor is in `FREE_RMB_ORBIT` mode (`session::view_rig::rmb_orbits`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn read_rig_input(
-    caps: Res<ActiveModeCapabilities>,
+    (caps, vr_turn): (Res<ActiveModeCapabilities>, Option<Res<VrRigTurn>>),
     mut rig: ResMut<HostCameraRig>,
     time: Res<Time<Real>>,
     (scroll, motion, buttons, feel, actions): (
@@ -1654,7 +1662,7 @@ fn read_rig_input(
         .map_or(0.0, |scroll| crate::view_mods::wheel_notches(&scroll).y);
     let feel = feel.as_deref().copied().unwrap_or_else(Default::default);
     let y_sign = if feel.invert { -1.0 } else { 1.0 };
-    let orbit = motion
+    let mut orbit = motion
         .filter(|_| session::view_rig::rmb_orbits(context))
         .map_or([0.0; 2], |motion| {
             [
@@ -1662,6 +1670,11 @@ fn read_rig_input(
                 motion.delta.y * y_sign * feel.scale,
             ]
         });
+    // The VR fork's: a headset's right stick (`VrRigTurn`), outside the
+    // menus and conversations.
+    if let Some(turn) = vr_turn.filter(|turn| turn.0 != 0.0 && !ui_open && !talking) {
+        orbit[0] += turn.0 / session::view_rig::ORBIT_DEG_PER_PIXEL;
+    }
     let auto_follow = preset == session::view_rig::ControlsPreset::Classic
         && actions.as_deref().is_some_and(|a| {
             a.held(crate::settings::Action::Forward)

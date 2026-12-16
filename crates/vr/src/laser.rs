@@ -29,6 +29,9 @@ pub struct VrLaser {
     /// The pointer's colour, as the eyes draw it (gamma-encoded values, as
     /// the screens' images hold theirs): the game's own screens' colour.
     pub tint: Option<[f32; 3]>,
+    /// The right beam goes its whole length, through the panel: it points
+    /// past the HUD into the world.
+    pub through: bool,
 }
 
 /// The pointer's colour without a game's.
@@ -145,6 +148,7 @@ fn show(
         // play space, drawn at 1 / `world_scale`.
         let reach = pointer
             .distance
+            .filter(|_| !wanted.through)
             .map_or(LENGTH, |distance| distance * tuning.world_scale.max(0.1));
         // Along the steadied aim (`panel::Steady`), as the pointer meets.
         let turn = steady.local.map_or(Quat::IDENTITY, |local| {
