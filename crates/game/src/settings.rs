@@ -1436,8 +1436,8 @@ const DEFAULTS: [(&str, &str); 92] = [
     (DUEL_WARNING, "false"),
     (DUEL_SLOW_MOTION, "true"),
     (DISMEMBERMENT, "full"),
-    (DISMEMBER_HITSTOP, "true"),
-    (CAMERA_SHAKE, "true"),
+    (DISMEMBER_HITSTOP, FLAT_ONLY),
+    (CAMERA_SHAKE, FLAT_ONLY),
     (AIM_SIGHTS, "true"),
     (PISTOL_GRIP, "two"),
     (LOW_READY_AUTO, "4"),
@@ -1506,6 +1506,11 @@ const DUEL_SLOW_MOTION: &str = "game.duel_slow_motion";
 const DISMEMBERMENT: &str = "game.dismemberment";
 const DISMEMBER_HITSTOP: &str = "game.dismember_hitstop";
 const CAMERA_SHAKE: &str = "game.camera_shake";
+/// The VR fork's: the dismemberment hit-stop and the combat camera shake
+/// are off by default in a VR build. In the headset the hit-stop slows the
+/// world while the hands move on, and the shake moves the player's view:
+/// both feel like lag. A flat build keeps kjk's default, on.
+const FLAT_ONLY: &str = if cfg!(feature = "vr") { "false" } else { "true" };
 
 /// How often slashing killing blows dismember enemies.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

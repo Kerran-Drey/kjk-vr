@@ -1038,6 +1038,10 @@ enum Reshape {
     Unlinked,
     /// A copy of a control, one button's pitch below it (`copy_below`).
     Below(&'static str, &'static str),
+    /// A copy of a control (the first), named the second, one button's
+    /// pitch below it, the controls listed moved down a pitch to make room
+    /// (`insert_below`).
+    Insert(&'static str, &'static str, &'static [&'static str]),
 }
 
 /// Each page's changes to its layout. The camera page has nine buttons
@@ -1050,13 +1054,10 @@ enum Reshape {
 /// boxes. Its Invert camera box is hidden (the Mouse Settings page has it),
 /// and its Controller Settings button stands outside the box, under Mouse
 /// Settings.
-/// The VR fork's: the main options page's button to the Virtual Reality
-/// pages, under Interface (`VR_BUTTON`).
+/// The VR fork's: the gameplay page's framed button to the Virtual Reality
+/// pages, between Camera and Combat (`VR_BUTTON`).
 const RESHAPED: [(&str, Reshape); 41] = [
     ("options", Reshape::Below("BTN_SOUND", INTERFACE_BUTTON)),
-    // The VR fork's: the button to the Virtual Reality pages, under
-    // Interface (`VR_BUTTON`).
-    ("options", Reshape::Below(INTERFACE_BUTTON, VR_BUTTON)),
     (
         "options_camera",
         Reshape::Stack(("BTN_ADVANCED", "SLI_MOVIE"), CAMERA_BUTTONS),
@@ -1122,6 +1123,16 @@ const RESHAPED: [(&str, Reshape); 41] = [
         Reshape::Like("CB_REVERSE_INGAME", "BTN_MOUSE"),
     ),
     ("options_gameplay", Reshape::Like("CB_REVERSE", "BTN_MOUSE")),
+    // The VR fork's: a framed button to the Virtual Reality pages, a copy
+    // of the camera's, under it; Combat and Collision move down a row.
+    (
+        "options_gameplay",
+        Reshape::Insert(
+            "CB_REVERSE_INGAME",
+            VR_BUTTON,
+            &["CB_REVERSE", "CB_DISABLEMOVE"],
+        ),
+    ),
     // The rows under the hidden Invert camera move up into its place, and
     // all of them into the Controller button's.
     (
@@ -1202,6 +1213,7 @@ const RESHAPED: [(&str, Reshape); 41] = [
 const GAMEPLAY_UNDER_INVERT: &[&str] = &[
     "CB_AUTOSAVE",
     "CB_REVERSE_INGAME",
+    VR_BUTTON,
     "CB_REVERSE",
     "CB_DISABLEMOVE",
 ];
@@ -1210,6 +1222,7 @@ const GAMEPLAY_ROWS: &[&str] = &[
     "CB_LEVELUP",
     "CB_AUTOSAVE",
     "CB_REVERSE_INGAME",
+    VR_BUTTON,
     "CB_REVERSE",
     "CB_DISABLEMOVE",
 ];
@@ -1226,15 +1239,16 @@ const CONTROLLER_CROUCH: &[&str] = &["CB_CROUCH"];
 /// under Sound, during play as well (`options_in_game`).
 pub const INTERFACE_BUTTON: &str = "BTN_INTERFACE";
 
-/// The VR fork's way to its pages: a button "Virtual Reality" under
-/// Interface on the main options page, and on the in-game options
-/// (`options_in_game`), made from the Interface button. Only a VR build
-/// (`vm.vr`) shows it. (Up to 0.25 it was the gameplay page's level-up
+/// The VR fork's way to its pages: a framed button "Virtual Reality" on
+/// the gameplay page, between Camera and Combat, a copy of the camera's
+/// (`RESHAPED`). From the main menu and in play alike, as the gameplay page
+/// is. Only a VR build (`vm.vr`) shows it. (Up to 0.25 it was the level-up
 /// box, which kjk 0.26 makes its Combat Mode button.)
-pub const VR_BUTTON: &str = "BTN_VR";
+const VR_BUTTON: &str = "BTN_VR";
 
-/// The VR button's words.
-pub const VR_LABEL: &str = "Virtual Reality";
+/// The VR button's words and help.
+const VR_LABEL: &str = "Virtual Reality";
+const VR_HELP: &str = "Virtual Reality: the headset, the controllers, the body and hands, the panels, VR combat, Force gestures, and more.";
 
 /// The gap between a moved or added control and the one above it (pixels).
 const RESHAPE_GAP: i32 = 5;
@@ -2211,7 +2225,8 @@ pub const LOW_READY_TIMES: &[(&str, &str)] = &[
 /// the low ready by itself. Each one is off or at its first value while its
 /// setting is unset, the damage rows at 100%. Joining nearby conversations,
 /// the stances, the dismemberment hit-stop, the camera shake and aiming down
-/// the sights are on. All fifteen are kjk's own. KOTOR 2 has no such options. The rows with choices of Movie
+/// the sights are on (the hit-stop and the shake off in the VR fork's VR
+/// build). All fifteen are kjk's own. KOTOR 2 has no such options. The rows with choices of Movie
 /// Duels' own are greyed or offer fewer values without it installed
 /// (`JA_OWN`). The combat rules' row is greyed while a session runs
 /// (`FIXED_IN_SESSION`). Targeted blocks are switched off, so the page has
@@ -2604,10 +2619,10 @@ impl Page {
         })
     }
 
-    /// Whether `tag` is the main options page's VR button (`VR_BUTTON`) in
-    /// a VR build: elsewhere it is hidden.
+    /// Whether `tag` is the gameplay page's VR button (`VR_BUTTON`) in a
+    /// VR build: elsewhere it is hidden.
     fn vr_button(&self, tag: &str, vm: &ViewModel) -> bool {
-        vm.vr && tag == VR_BUTTON && self.spec.name == "options"
+        vm.vr && tag == VR_BUTTON && self.spec.name == "options_gameplay"
     }
 
     /// The description box's words for the focused control. On a page with
@@ -2633,6 +2648,12 @@ impl Page {
             return line.help.state_after(needs, vm);
         }
         let focus = self.focus.as_deref();
+        if self.vr_button(focus.unwrap_or(""), vm) {
+            return ControlState {
+                text: Some(strings::bytes(VR_HELP)),
+                ..ControlState::default()
+            };
+        }
         self.spec
             .help
             .iter()
@@ -3048,6 +3069,9 @@ impl Screen for Page {
                 }
                 Reshape::Unlinked => crate::screens::unlink(gui),
                 Reshape::Below(from, tag) => crate::screens::copy_below(gui, from, tag),
+                Reshape::Insert(from, tag, under) => {
+                    crate::screens::insert_below(gui, from, tag, under)
+                }
             }
         }
     }
@@ -3219,11 +3243,11 @@ mod vr_tests {
     use super::*;
 
     #[test]
-    fn the_main_options_pages_vr_button_opens_the_vr_pages_in_a_vr_build() {
+    fn the_gameplay_pages_vr_button_opens_the_vr_pages_in_a_vr_build() {
         let spec = PAGES
             .iter()
-            .find(|spec| spec.name == "options")
-            .expect("the main options page");
+            .find(|spec| spec.name == "options_gameplay")
+            .expect("the gameplay page");
         let mut page = Page {
             spec,
             focus: None,
@@ -3247,6 +3271,76 @@ mod vr_tests {
         assert_eq!(shown.text, Some(strings::bytes(VR_LABEL)));
         page.press(VR_BUTTON, &vm, &mut out);
         assert!(matches!(out.as_slice(), [Intent::Open("options_vr")]));
+    }
+
+    #[test]
+    fn the_gameplay_pages_vr_button_stands_between_camera_and_combat() {
+        use fmt_odyssey::gui::{Control as Shaped, Gui, Rect};
+        let at = |id: i32, tag: &str, left: i32, top: i32, height: i32| Shaped {
+            id,
+            tag: tag.into(),
+            extent: Rect {
+                left,
+                top,
+                width: 200,
+                height,
+            },
+            ..Shaped::default()
+        };
+        // KOTOR's box rows, 40 apart, and the buttons outside it.
+        let mut gui = Gui {
+            tag: "optgameplay".into(),
+            extent: Rect::default(),
+            border: None,
+            color: None,
+            alpha: None,
+            controls: vec![
+                at(0, "CB_LEVELUP", 20, 100, 30),
+                at(1, "CB_INVERTCAM", 20, 140, 30),
+                at(2, "CB_AUTOSAVE", 20, 180, 30),
+                at(3, "CB_REVERSE_INGAME", 20, 220, 30),
+                at(4, "CB_REVERSE", 20, 260, 30),
+                at(5, "CB_DISABLEMOVE", 20, 300, 30),
+                at(6, "LBL_BAR4", 10, 90, 260),
+                at(7, "BTN_DIFFICULTY", 20, 60, 30),
+                at(8, "BTN_MOUSE", 10, 360, 30),
+                at(9, "BTN_KEYMAP", 10, 400, 30),
+            ],
+            unread: Vec::new(),
+        };
+        let page = Page {
+            spec: PAGES
+                .iter()
+                .find(|spec| spec.name == "options_gameplay")
+                .expect("the gameplay page"),
+            focus: None,
+            row: 0,
+            part: 0,
+        };
+        page.shape(&mut gui);
+        let top = |tag: &str| gui.find(tag).expect(tag).extent.top;
+        let rows = [
+            "CB_LEVELUP",
+            "CB_AUTOSAVE",
+            "CB_REVERSE_INGAME",
+            VR_BUTTON,
+            "CB_REVERSE",
+            "CB_DISABLEMOVE",
+        ]
+        .map(top);
+        let pitch = rows[1] - rows[0];
+        assert!(pitch > 0);
+        assert!(
+            rows.windows(2).all(|two| two[1] - two[0] == pitch),
+            "{rows:?}"
+        );
+        // Drawn as the camera's framed button is.
+        let camera = gui.find("CB_REVERSE_INGAME").expect("camera").clone();
+        let vr = gui.find(VR_BUTTON).expect("vr").clone();
+        assert_eq!(
+            (vr.kind, vr.extent.left, vr.extent.height),
+            (camera.kind, camera.extent.left, camera.extent.height)
+        );
     }
 
     #[test]

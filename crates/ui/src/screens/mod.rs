@@ -449,6 +449,30 @@ pub(crate) fn stack_under(
 
 /// `gui`'s controls `tags` moved up or down together, so that the first of
 /// them starts where the control `to` starts. Nothing without both.
+/// A copy of `gui`'s control `from`, named `tag`, one pitch below it
+/// (`copy_below`), and the controls `under` moved down by that pitch to
+/// make room for it: a row put in between others.
+pub(crate) fn insert_below(
+    gui: &mut fmt_odyssey::gui::Gui,
+    from: &str,
+    tag: &str,
+    under: &[&str],
+) {
+    let Some(original) = gui.find(from).cloned() else {
+        return;
+    };
+    let above = gui
+        .controls
+        .iter()
+        .filter(|control| control.extent.left == original.extent.left)
+        .map(|control| control.extent.top)
+        .filter(|top| *top < original.extent.top)
+        .max();
+    let pitch = above.map_or(original.extent.height, |top| original.extent.top - top);
+    shift(gui, under, pitch);
+    copy_below(gui, from, tag);
+}
+
 pub(crate) fn raise_to(gui: &mut fmt_odyssey::gui::Gui, tags: &[&str], to: &str) {
     let (Some(first), Some(to)) = (tags.first().and_then(|tag| gui.find(tag)), gui.find(to)) else {
         return;
