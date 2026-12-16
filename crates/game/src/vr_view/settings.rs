@@ -173,6 +173,15 @@ pub struct VrSettings {
     pub vitals_roll: f32,
 }
 
+impl VrSettings {
+    /// Whether conversations show through the character's eyes
+    /// (`talk_first_person`): not for a player who has scenes on the flat
+    /// panel (`flat_scenes`), conversations with them.
+    pub(crate) fn own_eyes_talk(&self) -> bool {
+        self.talk_first_person >= 0.5 && self.flat_scenes < 0.5
+    }
+}
+
 impl Default for VrSettings {
     fn default() -> Self {
         let mut settings = VrSettings {
@@ -389,8 +398,8 @@ const KEYS: [Key; 144] = [
     },
     Key {
         name: "talk_first_person",
-        about: "1: You keep your own view during a conversation. The people in the conversation look at you. This also occurs when a person speaks to you and you cannot reply. The people turn back when the conversation ends. The game's cameras show the scenes that you are not in. 0: The game's cameras show all conversations. This setting has an effect only in first person.",
-        default: 0.0,
+        about: "1: You keep your own view during a conversation. The people in the conversation look at you. This also occurs when a person speaks to you and you cannot reply. The people turn back when the conversation ends. The game's cameras show the scenes that you are not in. 0: The game's cameras show all conversations. This setting has an effect only in first person, and only when Cutscenes is set to Around you.",
+        default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.talk_first_person,
     },
@@ -1285,7 +1294,7 @@ const KEYS: [Key; 144] = [
     },
     Key {
         name: "suit_back",
-        about: "How far back your view is in the helmet when you wear a diving suit or a space suit (metres). Use a higher value if the front of the helmet is too near. This setting has no effect in other clothes.",
+        about: "How far back your view is in the helmet when you wear a diving suit or a space suit (metres). Use a higher value if the front of the helmet is too near. This setting has an effect only when Body is set to Full body.",
         default: 0.075,
         range: (-0.2, 0.3),
         field: |s| &mut s.suit_back,

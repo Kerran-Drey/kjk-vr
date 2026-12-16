@@ -3071,17 +3071,7 @@ fn anchor_to_camera(
     // The character's own standing eye height (it crouches below a share
     // of it), and where the view stands instead: a height of its own set,
     // and the offset.
-    let standing = who
-        .and_then(|who| heights.as_deref()?.0.get(&who).copied())
-        .map(|height| height * EYE_SHARE)
-        .map(|own| {
-            let wanted = if settings.eye_height > 0.0 {
-                settings.eye_height
-            } else {
-                own
-            };
-            (own, (wanted + settings.eye_offset).max(0.1))
-        });
+    let standing = standing_eyes(heights.as_deref(), who, &settings);
     // In a lock (`lock_view`, with the body the game's, `lock_pose`), the
     // eyes go where the lock's animation has the head (and the body's
     // nudge), not kept standing: else the body leans out before them.
@@ -3193,7 +3183,7 @@ fn immersive_talks(
     eyes: Query<&GlobalTransform, With<vr::XrCamera>>,
     mut immersive: ResMut<crate::immersive_talk::Immersive>,
 ) {
-    let wanted = settings.talk_first_person >= 0.5;
+    let wanted = settings.own_eyes_talk();
     if immersive.wanted != wanted {
         immersive.wanted = wanted;
     }
@@ -3548,6 +3538,22 @@ fn upright(off: Vec3, standing: Option<(f32, f32)>) -> Vec3 {
         wanted
     };
     Vec3::new(across.x, up, across.z)
+}
+
+/// `who`'s own standing eye height, and the one asked for (`eye_height`,
+/// `eye_offset`).
+fn standing_eyes(
+    heights: Option<&crate::cast::BodyHeights>,
+    who: Option<sim::SimId>,
+    settings: &VrSettings,
+) -> Option<(f32, f32)> {
+    let own = heights?.0.get(&who?).copied()? * EYE_SHARE;
+    let wanted = if settings.eye_height > 0.0 {
+        settings.eye_height
+    } else {
+        own
+    };
+    Some((own, (wanted + settings.eye_offset).max(0.1)))
 }
 
 /// Where `entity` stands this frame (Bevy's space), from its and its

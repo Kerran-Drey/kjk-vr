@@ -721,6 +721,10 @@ pub(super) fn reach(
         let apart = head_at + console_hold.0 - now;
         let across = Vec3::new(apart.x, 0.0, apart.z);
         let off = across.clamp_length_max(SUIT_FOLLOW_M);
+        // Up or down as far as the player's eye height is set off the
+        // character's (`eye_height`, `eye_offset`): the helmet goes with it.
+        let lift = super::standing_eyes(heights.as_deref(), who, &settings)
+            .map_or(0.0, |(own, wanted)| wanted - own);
         // Each `SUIT_LOG_S`, what it took: for tuning from a player's log.
         *suit_log += time.delta_secs();
         if *suit_log >= SUIT_LOG_S {
@@ -731,11 +735,11 @@ pub(super) fn reach(
                 off.dot(back),
                 off.dot(right),
                 (across - off * w).length(),
-                apart.y,
+                apart.y - lift,
             );
         }
         if let Ok(mut root) = transforms.get_mut(body) {
-            root.translation += over.inverse().transform_vector3(off * w);
+            root.translation += over.inverse().transform_vector3((off + up * lift) * w);
         }
     }
     // The shoulders as far apart as asked.

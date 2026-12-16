@@ -93,7 +93,7 @@ pub(super) fn combat_tuning(settings: &VrSettings) -> sim::vr_tuning::VrTuning {
         rest_scale: settings.foe_rest_scale,
         rest_ms: ms(settings.foe_rest_min),
         own_idle: settings.own_idle >= 0.5,
-        talk_turns_back: settings.talk_first_person >= 0.5,
+        talk_turns_back: settings.own_eyes_talk(),
         bolt_blocking: settings.bolt_blocking >= 0.5,
         bolt_width: settings.bolt_width / asset_ja::UNIT,
         bolt_below: settings.bolt_below / asset_ja::UNIT,
