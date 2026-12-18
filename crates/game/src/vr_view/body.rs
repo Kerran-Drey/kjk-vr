@@ -156,13 +156,46 @@ const NAMES: [[&[&str]; 3]; 2] = [
 /// weapon hangs from, its ready pose's turns under each hand.
 type RigidLogged = (usize, Option<String>, Option<[usize; 2]>);
 
-/// The own body's arms found (by the model's node names, kept per model).
+/// What was read of each body's model, kept by its model's index and its
+/// first node. The index alone says nothing: each area's scene counts its
+/// models anew, so one index is a companion here and the player there, and
+/// what was kept for the one gave the other wrong bones (arms torn from
+/// their shoulders, a saber that did not follow its hand).
+pub(super) struct ByBody<T>(HashMap<(usize, Entity), T>);
+
+impl<T> Default for ByBody<T> {
+    fn default() -> Self {
+        ByBody(HashMap::new())
+    }
+}
+
+/// Over this many bodies kept, those of scenes long gone are let go.
+const BODIES_KEPT: usize = 64;
+
+impl<T> ByBody<T> {
+    /// What is kept of the body of model `model` drawn by `nodes`, `read`
+    /// the first time.
+    pub(super) fn of(
+        &mut self,
+        model: usize,
+        nodes: &[Entity],
+        read: impl FnOnce() -> T,
+    ) -> Option<&mut T> {
+        let body = (model, *nodes.first()?);
+        if self.0.len() >= BODIES_KEPT && !self.0.contains_key(&body) {
+            self.0.clear();
+        }
+        Some(self.0.entry(body).or_insert_with(read))
+    }
+}
+
+/// The own body's arms found (by the model's node names, kept per body).
 pub(super) fn find_arms(
     held: Option<Res<OwnHeld>>,
     scene: Option<Res<crate::scene::SceneContent>>,
     settings: Res<super::VrSettings>,
     mut arms: ResMut<BodyArms>,
-    mut by_model: Local<HashMap<usize, Option<BodyIr>>>,
+    mut by_body: Local<ByBody<Option<BodyIr>>>,
     mut logged: Local<Option<RigidLogged>>,
 ) {
     let found = held
@@ -170,9 +203,8 @@ pub(super) fn find_arms(
         .and_then(|held| held.kotor.as_ref())
         .and_then(|(model, nodes)| {
             let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
-            let found = by_model
-                .entry(*model)
-                .or_insert_with(|| {
+            let found = by_body
+                .of(*model, nodes, || {
                     let Some(arms) = arms_of(ir) else {
                         // What it has instead, to name them by.
                         let armish: Vec<&str> = (ir.nodes.iter())
@@ -206,7 +238,7 @@ pub(super) fn find_arms(
                                 .collect()
                         }),
                     })
-                })
+                })?
                 .clone();
             let found = found?;
             let both = found.arms;
@@ -1731,6 +1763,91 @@ pub(super) fn reach_other(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asset_odyssey::model::ModelIr;
+
+    /// A person's arms after `before` other nodes: where its arms stand in
+    /// the node list is its own.
+    fn person(name: &str, before: usize) -> ModelIr {
+        use asset_odyssey::model::{IDENTITY, NodeIr};
+        let node = |name: String, parent: Option<usize>, at: [f32; 3]| {
+            let mut world = IDENTITY;
+            for (row, at) in at.into_iter().enumerate() {
+                world[row][3] = at;
+            }
+            NodeIr {
+                name,
+                parent,
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                world,
+                animated: true,
+            }
+        };
+        let mut nodes = vec![node("root".into(), None, [0.0; 3])];
+        for n in 0..before {
+            nodes.push(node(format!("other{n}"), Some(0), [0.0; 3]));
+        }
+        for (side, x) in [("r", 0.2), ("l", -0.2)] {
+            for (part, (bone, up)) in [("bicep_g", 1.4), ("forearm_g", 1.1), ("hand_g", 0.9)]
+                .into_iter()
+                .enumerate()
+            {
+                let parent = if part == 0 { 0 } else { nodes.len() - 1 };
+                nodes.push(node(format!("{side}{bone}"), Some(parent), [x, 0.0, up]));
+            }
+        }
+        ModelIr {
+            name: name.into(),
+            supermodel: None,
+            nodes,
+            meshes: vec![],
+            lights: vec![],
+            emitters: vec![],
+            animations: vec![],
+            animation_scale: 1.0,
+            affected_by_fog: true,
+            refusals: vec![],
+            folded: vec![],
+        }
+    }
+
+    /// A scene with `ir` as its one model.
+    fn scene_of(ir: ModelIr) -> crate::scene::SceneContent {
+        crate::scene::SceneContent(Box::new(crate::viewer::LoadedScene {
+            models: vec![crate::viewer::Placed::at(ir, [0.0; 3])],
+            ..default()
+        }))
+    }
+
+    /// Another area's scene has another body under the same model index: the
+    /// arms are that body's, not those of the one before.
+    #[test]
+    fn the_arms_are_the_body_s_in_each_scene() {
+        let mut app = App::new();
+        app.init_resource::<BodyArms>()
+            .init_resource::<super::super::VrSettings>()
+            .add_systems(Update, find_arms);
+        for (name, before) in [("pfbim", 2), ("pmbim", 7), ("pfbim", 2)] {
+            let ir = person(name, before);
+            let nodes: Vec<Entity> = (ir.nodes.iter())
+                .map(|_| app.world_mut().spawn_empty().id())
+                .collect();
+            let at = |bone: &str| nodes[ir.node_index(bone).expect(bone)];
+            let wanted = [
+                ["rbicep_g", "rforearm_g", "rhand_g"].map(at),
+                ["lbicep_g", "lforearm_g", "lhand_g"].map(at),
+            ];
+            app.insert_resource(scene_of(ir)).insert_resource(OwnHeld {
+                kotor: Some((0, nodes)),
+                ..default()
+            });
+            app.update();
+            let arms = app.world().resource::<BodyArms>().arms.clone();
+            let found = arms.expect("a person's arms");
+            let found = [0, 1].map(|n| [found[n].bicep, found[n].forearm, found[n].hand]);
+            assert_eq!(found, wanted, "{name}");
+        }
+    }
 
     #[test]
     fn an_arm_out_of_reach_stretches_to_the_hand() {
