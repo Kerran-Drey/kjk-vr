@@ -135,7 +135,16 @@ impl Install {
         if !self.workshop || !self.game.reads_workshop() {
             return WorkshopItems::default();
         }
-        self.workshop_installed()
+        self.workshop_installed(&steam_roots())
+    }
+
+    /// Probe-only lookup confined to the install's temporary library.
+    #[cfg(feature = "probes")]
+    pub(crate) fn workshop_items_for_probe(&self) -> WorkshopItems {
+        if !self.workshop || !self.game.reads_workshop() {
+            return WorkshopItems::default();
+        }
+        self.workshop_installed(&[])
     }
 
     /// The Workshop items installed for this game in the library the
@@ -150,7 +159,7 @@ impl Install {
     /// chronological order (oldest first, newest last, matching
     /// `GetSubscribedItems`), leaving out items disabled locally. Without
     /// the list, the installed items are taken in id order.
-    fn workshop_installed(&self) -> WorkshopItems {
+    fn workshop_installed(&self, os_roots: &[PathBuf]) -> WorkshopItems {
         let Some(library) = self.steam_library() else {
             return WorkshopItems::default();
         };
@@ -164,7 +173,7 @@ impl Install {
                 .is_ok_and(|mut dir| dir.next().is_some())
                 .then_some(WorkshopItem { id, folder })
         };
-        let (ids, order_from) = match subscriptions(&library, app) {
+        let (ids, order_from) = match subscriptions(&library, app, os_roots) {
             Some((list, subscribed)) => (subscribed, Some(list)),
             None => {
                 let mut ids: Vec<u64> = std::fs::read_dir(&content)
@@ -382,7 +391,17 @@ impl Install {
     /// game: the items played, in load order (the last one wins), or why
     /// they are not.
     pub fn workshop_note(&self) -> Option<String> {
-        let installed = self.workshop_installed();
+        self.workshop_note_with_roots(&steam_roots())
+    }
+
+    /// Probe-only note confined to the install's temporary library.
+    #[cfg(feature = "probes")]
+    pub(crate) fn workshop_note_for_probe(&self) -> Option<String> {
+        self.workshop_note_with_roots(&[])
+    }
+
+    fn workshop_note_with_roots(&self, os_roots: &[PathBuf]) -> Option<String> {
+        let installed = self.workshop_installed(os_roots);
         let ids: Vec<String> = installed
             .items
             .iter()
@@ -431,7 +450,7 @@ impl Install {
 /// Steam keeps the lists in its own folder (`userdata/`): the library
 /// itself when it has one, else one of this OS's Steam folders (the
 /// library is a second one).
-fn subscriptions(library: &Path, app: u32) -> Option<(PathBuf, Vec<u64>)> {
+fn subscriptions(library: &Path, app: u32, os_roots: &[PathBuf]) -> Option<(PathBuf, Vec<u64>)> {
     let acf = library.join(format!("steamapps/workshop/appworkshop_{app}.acf"));
     let subscriber = std::fs::read_to_string(acf).ok().and_then(|text| {
         let tree = keyvalues(&text);
@@ -448,9 +467,9 @@ fn subscriptions(library: &Path, app: u32) -> Option<(PathBuf, Vec<u64>)> {
     if library.join("userdata").is_dir() {
         roots.push(library.to_path_buf());
     }
-    for root in steam_roots() {
-        if !roots.iter().any(|known| same_dir(known, &root)) {
-            roots.push(root);
+    for root in os_roots {
+        if !roots.iter().any(|known| same_dir(known, root)) {
+            roots.push(root.clone());
         }
     }
     let mut lists: Vec<(PathBuf, String)> = roots

@@ -1101,11 +1101,13 @@ fn workshop_subscriptions() -> Result<String, String> {
         let library = folder(name, &refs)?;
         let found = crate::install_at(game, &library.join(rel)).map(|mut install| {
             install.workshop = on;
-            let items = install.workshop_items().items;
+            let items = install.workshop_items_for_probe().items;
             let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
             (
                 ids,
-                install.workshop_note().unwrap_or_else(|| "no note".into()),
+                install
+                    .workshop_note_for_probe()
+                    .unwrap_or_else(|| "no note".into()),
             )
         });
         let _ = std::fs::remove_dir_all(&library);
