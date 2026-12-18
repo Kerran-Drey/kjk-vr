@@ -83,9 +83,26 @@ use settings::VrSettings;
 use crate::lifecycle_view::SceneCamera;
 use crate::pad::Actions;
 
-pub struct VrViewPlugin;
+/// The rendering hub's material as the headset draws it: the own hands'
+/// copies (`own_hand`) and the suit's see-through helmet (`helmet`). The
+/// hub (`game_render`) gives it, as it gives the other views theirs
+/// (`model_spawn::RenderHub`).
+pub trait VrMaterial: crate::view_material::ViewMaterial {
+    /// A see-through copy, `solid` of its alpha left: blended, with none of
+    /// its old surface's flags (a shiny one's says its alpha is 1).
+    fn glass(&self, solid: f32) -> Self;
+}
 
-impl Plugin for VrViewPlugin {
+/// The headset's view, drawn with the hub's material `M` (`VrMaterial`).
+pub struct VrViewPlugin<M: VrMaterial>(std::marker::PhantomData<M>);
+
+impl<M: VrMaterial> Default for VrViewPlugin<M> {
+    fn default() -> Self {
+        VrViewPlugin(std::marker::PhantomData)
+    }
+}
+
+impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
     fn build(&self, app: &mut App) {
         app.add_plugins((vr::VrPlugin, settings::VrSettingsPlugin))
             .add_systems(
@@ -143,7 +160,7 @@ impl Plugin for VrViewPlugin {
             .init_resource::<body::BodyArms>()
             .init_resource::<body::LockNudge>()
             .init_resource::<hands::OwnClash>()
-            .init_resource::<crate::stealth_view::HeldAway>()
+            .init_resource::<crate::cast::HeldAway>()
             .insert_resource(crate::minigame_view::HudSpread(1.0))
             .init_resource::<crate::minigame_view::SwoopSeat>()
             .init_resource::<crate::minigame_view::SeatAt>()
@@ -156,7 +173,7 @@ impl Plugin for VrViewPlugin {
             )
             .init_resource::<crate::dialogue_view::ComputersKeepTheEyes>()
             .init_resource::<crate::immersive_talk::Immersive>()
-            .add_systems(Update, (immersive_talks, helmet::helmet_glass))
+            .add_systems(Update, (immersive_talks, helmet::helmet_glass::<M>))
             .init_resource::<crate::target_view::UseWhereStanding>()
             .init_resource::<crate::target_view::UsesLogged>()
             .init_resource::<helmet::Suit>()
@@ -246,14 +263,14 @@ impl Plugin for VrViewPlugin {
                     body::find_arms.before(hands::hold),
                     hands::hold,
                     hands::own_clash_fx.after(hands::hold),
-                    own_hand::own_hand::<0>,
-                    own_hand::own_hand::<1>,
-                    own_hand::hands_only.after(body::find_arms),
+                    own_hand::own_hand::<M, 0>,
+                    own_hand::own_hand::<M, 1>,
+                    own_hand::hands_only::<M>.after(body::find_arms),
                     hands::feedback,
                     body::reach
                         .after(hands::hold)
-                        .after(own_hand::own_hand::<0>)
-                        .after(own_hand::own_hand::<1>),
+                        .after(own_hand::own_hand::<M, 0>)
+                        .after(own_hand::own_hand::<M, 1>),
                     body::uncull.after(body::find_arms),
                 )
                     .after(crate::play_view::OwnHeldSet)
@@ -412,20 +429,13 @@ fn into_actions(
     wheel: Option<ResMut<crate::hud_api::ActionWheelState>>,
     mut hold: ResMut<vr::SnapHold>,
     mut actions: ResMut<Actions>,
-    (classic, rig_turn): (
-        Res<classic::ClassicVr>,
-        Option<ResMut<crate::combat_modes::VrRigTurn>>,
-    ),
+    classic: Res<classic::ClassicVr>,
 ) {
-    // Classic KOTOR combat: the right stick's turn orbits KOTOR's camera
-    // rig (`combat_modes::VrRigTurn`), which the game's turn does not.
-    let orbit = if classic.on { turn.0.x } else { 0.0 };
-    if let Some(mut rig_turn) = rig_turn
-        && rig_turn.0 != orbit
-    {
-        rig_turn.0 = orbit;
-    }
+    // Classic KOTOR combat: the right stick's snap or smooth turn turns
+    // KOTOR's camera rig, as a pad's right stick does there
+    // (`combat_modes::read_rig_input`); the hands aim at nothing.
     if classic.on {
+        actions.turn += turn.0;
         hold.0 = false;
         actions.set_held(crate::settings::Action::Aim, false);
         return;
@@ -1432,7 +1442,7 @@ fn light_eyes(
                 Has<crate::rolloff::RollOff>,
                 Has<bevy_post_process::bloom::Bloom>,
                 Has<crate::rolloff::DecodeBeforeBloom>,
-                Has<crate::legacy_blend::LinearLegacyBlend>,
+                Has<crate::passes::LinearLegacyBlend>,
             ),
         ),
         (With<vr::XrCamera>, Without<PanelEye>),
@@ -1450,7 +1460,7 @@ fn light_eyes(
                 Entity,
                 Has<bevy::camera::Hdr>,
                 Has<crate::rolloff::RollOff>,
-                Has<crate::legacy_blend::LinearLegacyBlend>,
+                Has<crate::passes::LinearLegacyBlend>,
             ),
             With<VrTheatreCamera>,
         >,
@@ -1505,13 +1515,13 @@ fn light_eyes(
             camera.try_insert((
                 bevy::camera::Hdr,
                 crate::rolloff::RollOff,
-                crate::legacy_blend::LinearLegacyBlend,
+                crate::passes::LinearLegacyBlend,
             ));
         } else if !linear && (hdr || rolled || legacy) {
             camera.try_remove::<(
                 bevy::camera::Hdr,
                 crate::rolloff::RollOff,
-                crate::legacy_blend::LinearLegacyBlend,
+                crate::passes::LinearLegacyBlend,
             )>();
         }
     }
@@ -1582,10 +1592,10 @@ fn light_eyes(
         }
         match (enhanced && !multi, legacy) {
             (true, false) => {
-                eye.try_insert(crate::legacy_blend::LinearLegacyBlend);
+                eye.try_insert(crate::passes::LinearLegacyBlend);
             }
             (false, true) => {
-                eye.try_remove::<crate::legacy_blend::LinearLegacyBlend>();
+                eye.try_remove::<crate::passes::LinearLegacyBlend>();
             }
             _ => {}
         }
@@ -1606,10 +1616,10 @@ type WindowEffects = (
         Has<bevy::core_pipeline::prepass::MotionVectorPrepass>,
     ),
     (
-        Has<crate::ssr::SsrEnabled>,
-        Has<crate::volumetrics::VolumetricsEnabled>,
-        Has<crate::rt_direct::RtDirectEnabled>,
-        Has<crate::rt_gi::RtGiEnabled>,
+        Has<crate::passes::SsrEnabled>,
+        Has<crate::passes::VolumetricsEnabled>,
+        Has<crate::passes::RtDirectEnabled>,
+        Has<crate::passes::RtGiEnabled>,
     ),
 );
 
@@ -1713,14 +1723,14 @@ fn mirror_eye_effects(
         mirror!(
             w_passes.0,
             passes.0,
-            crate::ssr::SsrEnabled,
-            crate::ssr::SsrEnabled
+            crate::passes::SsrEnabled,
+            crate::passes::SsrEnabled
         );
         mirror!(
             w_passes.1,
             passes.1,
-            crate::volumetrics::VolumetricsEnabled,
-            crate::volumetrics::VolumetricsEnabled
+            crate::passes::VolumetricsEnabled,
+            crate::passes::VolumetricsEnabled
         );
         // Not the traced light: its passes keep one grid for one view (the
         // window's: `rt_direct`'s fixed buffers, which the materials read
@@ -1732,14 +1742,14 @@ fn mirror_eye_effects(
         mirror!(
             false,
             passes.2,
-            crate::rt_direct::RtDirectEnabled,
-            crate::rt_direct::RtDirectEnabled
+            crate::passes::RtDirectEnabled,
+            crate::passes::RtDirectEnabled
         );
         mirror!(
             false,
             passes.3,
-            crate::rt_gi::RtGiEnabled,
-            crate::rt_gi::RtGiEnabled
+            crate::passes::RtGiEnabled,
+            crate::passes::RtGiEnabled
         );
     }
 }
@@ -3703,6 +3713,34 @@ fn placed_at(
 mod piece_tests {
     use super::*;
 
+    /// A material for the systems' checks, standing in for the hub's.
+    type TestMaterial = StandardMaterial;
+
+    impl crate::view_material::ViewMaterial for StandardMaterial {
+        fn overlay(tint: Vec4, texture: Option<Handle<Image>>) -> Self {
+            StandardMaterial {
+                base_color: Color::srgba(tint.x, tint.y, tint.z, tint.w),
+                base_color_texture: texture,
+                ..default()
+            }
+        }
+        fn tint(&self) -> Vec4 {
+            self.base_color.to_srgba().to_vec4()
+        }
+        fn set_tint(&mut self, tint: Vec4) {
+            self.base_color = Color::srgba(tint.x, tint.y, tint.z, tint.w);
+        }
+        fn fadeable(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    impl VrMaterial for StandardMaterial {
+        fn glass(&self, _: f32) -> Self {
+            self.clone()
+        }
+    }
+
     #[test]
     fn a_thrown_saber_is_lifted_and_keeps_its_heading() {
         let level = lifted(Vec3::NEG_Z, 10.0);
@@ -3918,7 +3956,7 @@ mod piece_tests {
         check(gestures);
         check(coop::tune_combat);
         check(immersive_talks);
-        check(helmet::helmet_glass);
+        check(helmet::helmet_glass::<TestMaterial>);
         check(bolt_cones::bolt_cones);
         check(coop::own_pose);
         check(coop::others_logged);
@@ -3937,9 +3975,9 @@ mod piece_tests {
         check(anchor_to_camera);
         check(helmet::find_suit);
         check(hands::hold);
-        check(own_hand::own_hand::<0>);
-        check(own_hand::own_hand::<1>);
-        check(own_hand::hands_only);
+        check(own_hand::own_hand::<TestMaterial, 0>);
+        check(own_hand::own_hand::<TestMaterial, 1>);
+        check(own_hand::hands_only::<TestMaterial>);
         check(hands::feedback);
         check(body::find_arms);
         check(body::reach);

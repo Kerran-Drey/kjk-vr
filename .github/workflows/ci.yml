@@ -62,6 +62,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: tests
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: publish-check
@@ -82,9 +83,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
 
       # Determinism, collision probes, movement measures, the network, the
-      # sound device's stream; no Bevy.
+      # sound device's stream, and the main shader's links (bevy_shader, but
+      # no Bevy rendering crate).
       - name: approved tests
         run: cargo test --release -p approved_tests
+
+      # The copied bevy_shader's own tests (third_party/README.md), which
+      # cover which pipelines a shader edit queues again. `cargo test -p
+      # approved_tests` builds bevy_shader but does not run its tests. The step
+      # builds with --release, so it reuses the crates that the approved
+      # tests built, such as bevy_ecs.
+      - name: bevy_shader tests
+        run: cargo test --release -p bevy_shader --lib
 
       # Join-code signaling Worker unit tests (Node 24 strips TypeScript natively).
       - uses: actions/setup-node@v4
@@ -121,10 +131,11 @@ jobs:
         uses: ./.github/actions/dlss-sdk
 
       # The save editor's window (`save_editor`, eframe) and kjk Studio
-      # (`studio`, bevy_egui + resvg) are linted in editor.yml and studio.yml
-      # alone, so the engine's runs never build them.
+      # (`studio` and its library `kjk_studio`, bevy_egui + resvg) are linted
+      # in editor.yml and studio.yml alone, so the engine's runs never build
+      # them.
       - name: clippy
-        run: cargo clippy --workspace --exclude save_editor --exclude studio --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --exclude save_editor --exclude studio --exclude kjk_studio --all-targets --all-features -- -D warnings
 
       # The game without `checks`, `probes`, or any optional feature.
       - name: clippy (no probes)

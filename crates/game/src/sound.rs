@@ -215,6 +215,11 @@ impl Bank {
         self.not_read.extend(other.not_read);
     }
 
+    /// Whether `name` is loaded in this sound bank.
+    pub fn has_clip(&self, name: &str) -> bool {
+        self.clips.contains_key(name)
+    }
+
     /// KOTOR 1's sounds by resref (WAVs), named `k1/<resref>`.
     pub fn load_kotor(
         &mut self,
@@ -509,6 +514,60 @@ fn open_mixer(output: Output) -> Option<Mixer> {
         .ok()
 }
 
+/// Resets the sound mixer and clears all session clips/queues when returning
+/// to the main menu, keeping the audio output device stream alive on windowed
+/// runs so switching sessions never blocks re-opening the audio backend.
+pub(crate) fn uninstall(world: &mut World) {
+    let headless = world
+        .get_resource::<Headless>()
+        .is_some_and(|headless| headless.0);
+    if let Some(mut existing) = world.get_resource_mut::<Mixing>() {
+        if let Some(mixer) = &mut existing.mixer {
+            mixer.reset();
+        }
+        existing.bank = Bank::default();
+        existing.asked.clear();
+        existing.unknown.clear();
+        existing.cued.clear();
+        existing.started = Started::default();
+        existing.occlusion.clear();
+        if headless {
+            existing.capture = None;
+        }
+    }
+    if headless && let Some(mut marks) = world.get_resource_mut::<AudioMarks>() {
+        marks.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Cues>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Loops>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Beds>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Forget>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Added>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Hush>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<HushAll>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Now>() {
+        r.0.clear();
+    }
+    if let Some(mut r) = world.get_resource_mut::<Sounding>() {
+        r.0.clear();
+    }
+    crate::ui_sounds::reset_bank(world);
+}
+
 /// A session's sounds, put into `app`: the mixer opens on the window's
 /// device (headless: captured to the run's `audio.wav`). Reuses an open or
 /// in-flight menu device stream on windowed runs so switching sessions does
@@ -578,6 +637,7 @@ pub fn install(app: &mut World, bank: Bank) {
         ] {
             res(app);
         }
+        crate::ui_sounds::reset_bank(app);
         return;
     }
     let folder = app.resource::<RunFolder>().0.clone();
@@ -615,10 +675,11 @@ pub fn install(app: &mut World, bank: Bank) {
         one_shot: OneShotSlot::default(),
         occlusion: HoldOcclusion::default(),
     });
+    crate::ui_sounds::reset_bank(app);
 }
 
 #[derive(Resource)]
-struct Mixing {
+pub(crate) struct Mixing {
     /// `None` when no sound can be made (no device).
     mixer: Option<Mixer>,
     opening: Option<std::sync::Mutex<std::sync::mpsc::Receiver<Option<Mixer>>>>,
@@ -634,6 +695,13 @@ struct Mixing {
     started: Started,
     one_shot: OneShotSlot,
     occlusion: HoldOcclusion,
+}
+
+impl Mixing {
+    /// Whether clip `name` is loaded in the active session's sound bank.
+    pub(crate) fn has_clip(&self, name: &str) -> bool {
+        self.bank.has_clip(name)
+    }
 }
 
 /// How many of the sounds last started a dump lists (`Mixing::cued`).
@@ -852,7 +920,7 @@ fn mix(
     let mut listener_eye_m = None;
     let mut listener_entity = None;
     if let Some(camera) = cameras.iter().next() {
-        let eye = crate::scene_fx::eye_of(camera);
+        let eye = crate::scene_camera::eye_of(camera);
         let seat = seat.map_or(Seat(0), |seat| seat.0);
         let entity = current
             .and_then(|current| crate::cast::me(current, seat))

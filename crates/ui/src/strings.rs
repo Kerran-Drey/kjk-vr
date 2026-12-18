@@ -601,6 +601,11 @@ pub const SHARPENING_HELP: &str = "Sharpens the picture when TAA, FSR, DLAA or D
 pub const FRAME_GEN: &str = "Frame Generation";
 pub const FRAME_GEN_OFF: &str = "Off";
 pub const FRAME_GEN_FSR3: &str = "FSR 3.1";
+pub const LOW_LATENCY: &str = "Low Latency Mode";
+pub const LOW_LATENCY_OFF: &str = "Off";
+pub const LOW_LATENCY_ON: &str = "On";
+pub const LOW_LATENCY_BOOST: &str = "On + Boost";
+pub const LOW_LATENCY_HELP: &str = "Low latency mode makes the game wait to read your input until the graphics card is nearly ready to draw the next frame. Your actions then show up on screen sooner. It helps most when the graphics card limits the frame rate, and when frame generation is on. It can lower the frame rate by a few percent. On + Boost also keeps an NVIDIA graphics card's clock speed high while the game waits, which lowers the delay a little more but uses more power.";
 pub const FRAME_GEN_HELP: &str = "Generates intermediate frames between rendered ones to raise the frame rate. Frame generation works best when the game runs at 60 frames per second or more without it. It adds about one frame of input delay.";
 pub const NEEDS_SINGLE_SAMPLE_AA: &str =
     "Needs Off, TAA, FSR, DLAA or DLSS anti-aliasing (not 2x or 4x).";
@@ -753,6 +758,17 @@ pub const LOBBY_SETTINGS_GUEST: &str =
     "The host controls combat rules, collision, shown replies, and cheat permissions.";
 pub const LOBBY_OTHER_GAME: &str =
     "Choose a save of the same game. To host the other game, leave the lobby and host again.";
+pub const LOBBY_COMBAT_CLASSIC_NO_JA: &str = "Classic KOTOR (No JA)";
+pub const LOBBY_COMBAT_LOCKED_NO_JA: &str =
+    "Classic KOTOR without Jedi Academy. Install Jedi Academy to host real-time combat.";
+pub const LOBBY_COMBAT_CLASSIC_HELP: &str = "Classic KOTOR without Jedi Academy. Players without Jedi Academy can join. Press to switch to real-time and Classic combat (requires Jedi Academy).";
+/// Shown on the host's Start button when real-time combat is selected and one
+/// or more joined guests do not have Jedi Academy installed.
+pub fn lobby_missing_ja(players: &str) -> String {
+    format!(
+        "{players} does not have Jedi Academy. Switch Combat Rules to Classic KOTOR (No JA) to start."
+    )
+}
 /// The word before a character's level in a lobby slot ("Soldier, level 4").
 pub const LOBBY_LEVEL: &str = "level";
 pub const GAME_KOTOR: &str = "Knights of the Old Republic";

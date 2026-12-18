@@ -34,6 +34,7 @@ pub(super) fn hurt(
         mut progressed,
         hooks,
         mut mod_components,
+        sim_modes,
     ): (
         Res<scene::Held>,
         Res<Talking>,
@@ -43,6 +44,7 @@ pub(super) fn hurt(
         ResMut<super::Progressed>,
         Res<crate::hooks::Hooks>,
         ResMut<crate::components::ModComponentTables>,
+        Res<super::modes::ActiveSimModes>,
     ),
     mut states_ended: ResMut<scripts::StatesEnded>,
     // A benched character is out of the area in TSL (`Away`): found here too.
@@ -1582,6 +1584,8 @@ pub(super) fn hurt(
             fighting.0.acting = Some(death::dying(clock.time_ms));
         }
         // A fall plays a death; a downed body that dies already lies.
+        let skip_ja_flinch =
+            sim_modes.replaced_now(crate::hooks::ModeCaps::COMBAT_ACTION, scene_held.world);
         if resolved.downed || (resolved.died && !was_down) {
             ps.flags |= motion::motion_flags::DEAD;
             let equivalent = resolved.damage / i32::from(target_sheet.max_hp.max(1));
@@ -1596,15 +1600,24 @@ pub(super) fn hurt(
             motion::react(ps, &level.0.anims, anim, false);
         } else if !played
             && !staged
+            && !skip_ja_flinch
             && resolved.damage > 0
             && clock.time_ms >= fighting.0.pain_until + footing_ms
         {
             // Under the duel modes a blade's graze flinches by the chance
             // alone (`rules::combat::flinch::BLADE_SHARE`); JA's every blade
-            // blow flinches, and a scene plays by JA's.
+            // blow flinches, and a scene plays by JA's. For multi-swing moves
+            // whose cadence is longer than a whole roll, scale `share` by
+            // `pace(cadence_ms).max(1000)` so a full kata/spin pass counts as a
+            // real cut rather than a graze.
             let cut = match hit.source {
-                Source::Weapon { share, .. } if saber_rules.0.duel() && !scene => {
-                    share >= rulebook.combat.flinch.blade_share
+                Source::Weapon {
+                    cadence_ms, share, ..
+                } if saber_rules.0.duel() && !scene => {
+                    let effective = i64::from(share)
+                        * crate::combat::damage::pace_with_rules(cadence_ms, rulebook).max(1000)
+                        / 1000;
+                    effective >= i64::from(rulebook.combat.flinch.blade_share)
                 }
                 _ => true,
             };

@@ -9,8 +9,8 @@
 //!   gestures rest (`force_gestures`).
 //! - **The controls**: the scheme's `classic_*` bindings press the virtual
 //!   pad's buttons in KOTOR's pad layout (`scheme::Does::Pad`).
-//! - **The right stick orbits KOTOR's camera** (`combat_modes::VrRigTurn`),
-//!   its snap or smooth turn as the mouse would.
+//! - **The right stick orbits KOTOR's camera**: its snap or smooth turn
+//!   as a pad's right stick turns it (`combat_modes::read_rig_input`).
 //! - **The right hand is the pointer** (`point_and_click`): its beam on
 //!   the HUD is the mouse there; anywhere else it passes the panel
 //!   (`vr::VrLaser::through`), the world picks follow it

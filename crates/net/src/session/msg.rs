@@ -214,6 +214,9 @@ pub struct Welcome {
     /// Whether the host allows client-only mods (`true` in co-op, `false` in
     /// duels unless overridden).
     pub allow_client_mods: bool,
+    /// Whether the host's session uses Jedi Academy assets (`true`) or runs
+    /// strictly JA-free on `AnimTable::stand_in()` (`false`).
+    pub ja_assets: bool,
 }
 
 /// The level a client builds to join: a stage by its id, or the current
@@ -359,6 +362,7 @@ impl Message<'_> {
                 out.push(u8::from(welcome.stances));
                 out.push(welcome.collision);
                 out.push(u8::from(welcome.allow_client_mods));
+                out.push(u8::from(welcome.ja_assets));
             }
             Message::Level(LevelRequest::Stage(id)) => {
                 out.extend_from_slice(&[LEVEL, 0]);
@@ -519,6 +523,11 @@ impl Message<'_> {
                             what: "allow client mods",
                         });
                     }
+                },
+                ja_assets: match input.u8("ja assets")? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(WireError::Invalid { what: "ja assets" }),
                 },
             }),
             LEVEL => match input.u8("level kind")? {

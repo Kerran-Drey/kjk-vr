@@ -25,7 +25,6 @@ use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use ragdoll::cut::{Cut, Wound};
 
-use crate::material::OdysseyMaterial;
 use crate::play_view::OwnHeld;
 
 /// How far behind the aim's point the wrist sits (metres): the palm in the
@@ -64,7 +63,7 @@ pub(super) struct CutFrom {
 
 /// One own hand: `SIDE` 0 the right, 1 the left (`BodyArms::arms`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn own_hand<const SIDE: usize>(
+pub(super) fn own_hand<M: super::VrMaterial, const SIDE: usize>(
     mut commands: Commands,
     (held, settings, claim, open, two_handed, arms): (
         Option<Res<OwnHeld>>,
@@ -82,13 +81,13 @@ pub(super) fn own_hand<const SIDE: usize>(
     skins: Query<(
         &Mesh3d,
         &Skin,
-        &MeshMaterial3d<OdysseyMaterial>,
+        &MeshMaterial3d<M>,
         Option<&bevy::mesh::MeshTag>,
     )>,
     (mut meshes, bindposes, mut materials): (
         ResMut<Assets<Mesh>>,
         Res<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<OdysseyMaterial>>,
+        ResMut<Assets<M>>,
     ),
     mut hands: Query<(Entity, &OwnHand, &mut Visibility, &mut Transform)>,
     mut has: ResMut<HasOwnHand>,
@@ -245,7 +244,7 @@ fn hand_place(settings: &super::VrSettings, left: bool) -> Transform {
 /// The hand's meshes cut from `body`'s skinned meshes, posed in the hand's
 /// frame (`own_hand`), each with its material and tag.
 #[allow(clippy::type_complexity)]
-fn cut_hand(
+fn cut_hand<M: super::VrMaterial>(
     (body, lhand, left): (Entity, Entity, bool),
     under: &[Entity],
     skinned: &[Entity],
@@ -255,18 +254,12 @@ fn cut_hand(
         &Query<(
             &Mesh3d,
             &Skin,
-            &MeshMaterial3d<OdysseyMaterial>,
+            &MeshMaterial3d<M>,
             Option<&bevy::mesh::MeshTag>,
         )>,
     ),
     (meshes, bindposes): (&mut Assets<Mesh>, &Assets<SkinnedMeshInverseBindposes>),
-) -> Option<
-    Vec<(
-        Handle<Mesh>,
-        MeshMaterial3d<OdysseyMaterial>,
-        Option<bevy::mesh::MeshTag>,
-    )>,
-> {
+) -> Option<Vec<(Handle<Mesh>, MeshMaterial3d<M>, Option<bevy::mesh::MeshTag>)>> {
     // The hand's bones: it and those under it (the fingers).
     let hand_bones: BTreeSet<Entity> = under
         .iter()
@@ -399,20 +392,20 @@ pub(super) struct BodyHand;
 /// would; drawn whatever the hidden body (`Visibility::Visible`). Cut again
 /// when the body's meshes change.
 #[allow(clippy::type_complexity)]
-pub(super) fn hands_only(
+pub(super) fn hands_only<M: super::VrMaterial>(
     mut commands: Commands,
     (held, arms): (Option<Res<OwnHeld>>, Res<super::body::BodyArms>),
     (children, parents): (Query<&Children>, Query<&ChildOf>),
     skins: Query<(
         &Mesh3d,
         &Skin,
-        &MeshMaterial3d<OdysseyMaterial>,
+        &MeshMaterial3d<M>,
         Option<&bevy::mesh::MeshTag>,
     )>,
     (mut meshes, bindposes, mut materials): (
         ResMut<Assets<Mesh>>,
         Res<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<OdysseyMaterial>>,
+        ResMut<Assets<M>>,
     ),
     drawn: Query<Entity, With<BodyHand>>,
     (mut cut_from, mut retry, time): (Local<CutFrom>, Local<Retry>, Res<Time>),
@@ -585,11 +578,11 @@ pub(super) struct HandTest {
 
 impl HandTest {
     /// The material a hand is drawn with: the body's, or a copy.
-    fn material(
+    fn material<M: super::VrMaterial>(
         self,
-        body: MeshMaterial3d<OdysseyMaterial>,
-        materials: &mut Assets<OdysseyMaterial>,
-    ) -> MeshMaterial3d<OdysseyMaterial> {
+        body: MeshMaterial3d<M>,
+        materials: &mut Assets<M>,
+    ) -> MeshMaterial3d<M> {
         match materials.get(&body.0).filter(|_| self.copy).cloned() {
             Some(copy) => MeshMaterial3d(materials.add(copy)),
             None => body,

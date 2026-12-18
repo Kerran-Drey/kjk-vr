@@ -155,6 +155,38 @@ impl Plugin for AmbiencePlugin {
     }
 }
 
+/// Resets all area/session ambience state when returning to the main menu,
+/// keeping the background file-reader worker alive so `menu` resumes menu
+/// music immediately.
+pub(crate) fn uninstall(world: &mut World) {
+    if let Some(mut ambience) = world.get_resource_mut::<Ambience>() {
+        let worker = ambience.worker.take();
+        *ambience = Ambience {
+            worker,
+            music_state: sound::AS_PLACED,
+            ..Ambience::default()
+        };
+    }
+    if let Some(mut heard) = world.get_resource_mut::<Heard>() {
+        *heard = Heard::default();
+    }
+    if let Some(mut heard_at) = world.get_resource_mut::<HeardAt>() {
+        *heard_at = HeardAt::default();
+    }
+    if let Some(mut exploded) = world.get_resource_mut::<crate::made::Exploded>() {
+        *exploded = Default::default();
+    }
+    if let Some(mut steps) = world.get_resource_mut::<ClipSteps>() {
+        *steps = ClipSteps::default();
+    }
+    if let Some(mut walkers) = world.get_resource_mut::<ClipStepWalkers>() {
+        *walkers = ClipStepWalkers::default();
+    }
+    if let Some(mut feet) = world.get_resource_mut::<PosedFeet>() {
+        *feet = PosedFeet::default();
+    }
+}
+
 /// The music of each game's main menu and of its character creation.
 /// KOTOR 2 plays `mus_sion` in its main menu. Its character creation plays
 /// the music of the `classsel` row of `loadscreens.2da` (`mus_main` in
@@ -212,6 +244,9 @@ fn menu(
     // The menu's files come from the campaign's install, told to the
     // thread before any file of it is asked for.
     if ambience.menu_game != Some(game) {
+        ambience.beds.clear();
+        ambience.asked.clear();
+        ambience.failed.clear();
         let _ = worker.ask.send(Ask::Menu(game));
         ambience.menu_game = Some(game);
     }
@@ -958,6 +993,7 @@ fn play(
     mut added: ResMut<Added>,
     sounding: Res<Sounding>,
     (mut heard, mut heard_at): (ResMut<Heard>, ResMut<HeardAt>),
+    mixing: Option<Res<crate::sound::Mixing>>,
     mut facts: ResMut<console::DumpFacts>,
     ui: Option<Res<crate::ui_view::Ui>>,
 ) {
@@ -1134,6 +1170,7 @@ fn play(
                 posed_feet: posed_feet.as_deref(),
                 clip_step_walkers: clip_step_walkers.as_deref(),
             },
+            mixing.as_deref(),
             (&mut loops, &mut cues),
         );
     }
@@ -1744,6 +1781,7 @@ fn footsteps(
     (level, instances): (&sim::Level, &Instances),
     current: &Snapshot,
     step_context: StepPoseContext<'_>,
+    mixing: Option<&crate::sound::Mixing>,
     (loops, cues): (&mut Loops, &mut Cues),
 ) {
     let StepPoseContext {
@@ -1875,10 +1913,12 @@ fn footsteps(
         });
         let (falloff, gain) = step_sound(entity);
         // JA's step files keep JA's mix (`STEP`) and are heard as far as
-        // KOTOR's steps are.
+        // KOTOR's steps are; when JA footsteps are not loaded in the sound
+        // bank, fall through to KOTOR's `footstepsounds.2da` below.
         if humanoid
             && let Some(name) =
                 crate::ja_footsteps::step(floor.surface.ground, running, rng.roll_between(1, 4))
+            && mixing.as_ref().is_none_or(|m| m.has_clip(&name))
         {
             cues.0.push(Cue {
                 entity: Some(entity.id),

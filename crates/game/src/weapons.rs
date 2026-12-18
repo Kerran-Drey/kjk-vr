@@ -166,7 +166,7 @@ impl Held {
 
     /// The weapon spawned later as `root` with its node entities, its
     /// blades `first_blade` on in `LiveBlades`
-    /// (`scene::Spawner::live_blades`).
+    /// (`game_render::spawn::Spawner::live_blades`).
     pub fn spawned(&self, (root, nodes): (Entity, &[Entity]), first_blade: usize) -> Armed {
         Armed {
             root,
@@ -985,15 +985,14 @@ impl Sabers {
     /// and left KOTOR's. `[base, all]`: a hilt JA has is read from JA's
     /// own files, any other from a mod folder's too (Movie Duels').
     /// The sabers of a session without Jedi Academy
-    /// (`session::odyssey_anim::JaAssets::StandIn`), as a `.sab` file that
-    /// leaves everything unsaid reads: the single saber has one blade, the
-    /// staff two, each 32 units long with a radius of 3, along the hilt's
-    /// axis. No JA hilt replaces a KOTOR hilt.
+    /// (`session::odyssey_anim::JaAssets::StandIn`), matching JA's `single_1`
+    /// (40 units) and `dual_1` (two 32-unit blades), each with a radius of 3
+    /// along the hilt's axis. No JA hilt replaces a KOTOR hilt.
     pub fn stand_in() -> Sabers {
         let blade = |up: f32| ([0.0; 3], [0.0, 0.0, up]);
         Sabers {
             single: JaSaber {
-                lengths: vec![32.0],
+                lengths: vec![40.0],
                 radius: 3.0,
                 ends: vec![blade(1.0)],
             },
@@ -1093,6 +1092,165 @@ pub fn shaders() -> Vec<String> {
             crate::viewer_ja::second_stage(SaberColor::TRAIL),
         ])
         .collect()
+}
+
+/// Generates an RGBA8 procedural texture with clamp addressing for additive
+/// or alpha-blended saber/effect shaders.
+pub(crate) fn procedural_rgba8(
+    width: u32,
+    height: u32,
+    blending: asset_odyssey::texture::Blending,
+    mut pixel: impl FnMut(f32, f32) -> [f32; 4],
+) -> TextureIr {
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    let denom_x = (width.saturating_sub(1)).max(1) as f32;
+    let denom_y = (height.saturating_sub(1)).max(1) as f32;
+    for y in 0..height {
+        let v = y as f32 / denom_y;
+        for x in 0..width {
+            let u = x as f32 / denom_x;
+            let [r, g, b, a] = pixel(u, v);
+            data.push((r.clamp(0.0, 1.0) * 255.0).round() as u8);
+            data.push((g.clamp(0.0, 1.0) * 255.0).round() as u8);
+            data.push((b.clamp(0.0, 1.0) * 255.0).round() as u8);
+            data.push((a.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+    let facts = asset_odyssey::texture::TextureFacts {
+        blending,
+        clamp: true,
+        ..Default::default()
+    };
+    TextureIr {
+        width,
+        height,
+        encoding: asset_odyssey::texture::Encoding::Rgba8,
+        mips: vec![data],
+        cube: false,
+        frames: 1,
+        facts,
+        faces: Vec::new(),
+        frame_mips: Vec::new(),
+    }
+}
+
+pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Filmic outer-halo RGB, warm inner-halo tint RGB, and core-fringe RGB for
+/// each standard blade colour, calibrated to `saber_capsule.wesl`'s raymarch
+/// integration and KOTOR crystal recolouring (`coloured()`). Keeping the outer
+/// halo deeply saturated while confining luminance warmth to the inner core
+/// avoids milky grey edges on electric blue and violet blades.
+fn blade_palette(color: SaberColor) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    match color {
+        SaberColor::Blue => ([0.04, 0.15, 0.56], [0.15, 0.10, 0.00], [0.18, 0.52, 1.00]),
+        SaberColor::Red => ([0.48, 0.005, 0.005], [0.02, 0.01, 0.01], [1.00, 0.05, 0.02]),
+        SaberColor::Green => ([0.10, 0.48, 0.01], [0.05, 0.02, 0.01], [0.24, 1.00, 0.12]),
+        SaberColor::Yellow => ([0.51, 0.43, 0.005], [0.02, 0.02, 0.00], [1.00, 0.86, 0.06]),
+        SaberColor::Purple => ([0.34, 0.06, 0.48], [0.04, 0.06, 0.02], [0.78, 0.18, 1.00]),
+        SaberColor::Orange => ([0.50, 0.22, 0.005], [0.03, 0.02, 0.005], [1.00, 0.46, 0.05]),
+    }
+}
+
+/// Unified procedural lightsaber glow, tapered core, and two-stage swing-trail
+/// textures keyed under JA's shader names. Used across every session (with or
+/// without Jedi Academy) so volumetric `saber_capsule` blades, sprite fallback,
+/// trails, KOTOR crystal recolouring, and grenade glows share one artifact-free
+/// look.
+pub fn procedural_blade_textures() -> BTreeMap<String, TextureIr> {
+    use asset_odyssey::texture::Blending;
+    const SIZE: u32 = 128;
+    const CORE_H: u32 = 256;
+    let mut map = BTreeMap::new();
+    for color in SaberColor::ALL {
+        let ([or, og, ob], [ir, ig, ib], [fr, fg, fb]) = blade_palette(color);
+        let glow = procedural_rgba8(SIZE, SIZE, Blending::Additive, |u, v| {
+            let dx = 2.0 * u - 1.0;
+            let dy = 2.0 * v - 1.0;
+            let r = (dx * dx + dy * dy).sqrt();
+            if r >= 1.0 {
+                return [0.0, 0.0, 0.0, 1.0];
+            }
+            let edge = smoothstep(1.0, 0.86, r);
+            let halo = (-3.1 * r * r).exp() * edge;
+            let inner = (-9.5 * r * r).exp() * edge;
+            [
+                (or * halo + ir * inner).min(1.0),
+                (og * halo + ig * inner).min(1.0),
+                (ob * halo + ib * inner).min(1.0),
+                1.0,
+            ]
+        });
+        let core = procedural_rgba8(SIZE, CORE_H, Blending::Additive, |u, v| {
+            // Subtle hilt-to-tip taper along the upper 30% with a softly
+            // rounded bullet tip (`v = 0` tip, `v = 0.85` emitter base).
+            let tip_round = 0.74 + 0.26 * smoothstep(0.0, 0.08, v);
+            let taper = (0.78 + 0.22 * smoothstep(0.0, 0.30, v)) * tip_round;
+            let off = ((2.0 * u - 1.0).abs() / taper).min(1.0);
+            if off >= 1.0 {
+                return [0.0, 0.0, 0.0, 1.0];
+            }
+            let tip = smoothstep(0.0, 0.045, v);
+            let base = smoothstep(1.0, 0.94, v);
+            let env = tip * base;
+            let white = 1.0 - smoothstep(0.19, 0.47, off);
+            let fringe = (-2.3 * off * off).exp() * smoothstep(1.0, 0.84, off);
+            let mix = |f: f32, w: f32| (f * fringe * (1.0 - white) + w * white) * env;
+            [mix(fr, 0.96), mix(fg, 0.96), mix(fb, 1.00), 1.0]
+        });
+        map.insert(color.glow(), glow);
+        map.insert(color.core(), core);
+    }
+    // Two-stage swing trail matching JA's `blurglow` / `blurcore` profiles:
+    // full-strength coloured ribbon (`trail`, attenuated by vertex `1 - age`
+    // alpha) plus a bright white leading wedge (`trail_core`) that holds near
+    // peak brightness across the front half of the arc before fading smoothly.
+    let trail = procedural_rgba8(SIZE, SIZE, Blending::Additive, |u, v| {
+        let along = smoothstep(1.0, 0.60, u).powf(0.75);
+        let across = smoothstep(0.0, 0.16, v) * smoothstep(1.0, 0.86, v);
+        let a = along * across;
+        [a, a, a, 1.0]
+    });
+    let trail_core = procedural_rgba8(SIZE, SIZE, Blending::Additive, |u, v| {
+        let along = smoothstep(0.84, 0.28, u).powf(0.75) * 0.93;
+        let across = smoothstep(0.06, 0.22, v) * smoothstep(1.0, 0.90, v);
+        let a = along * across;
+        [a, a, a, 1.0]
+    });
+    map.insert(SaberColor::TRAIL.to_string(), trail);
+    map.insert(
+        crate::viewer_ja::second_stage(SaberColor::TRAIL),
+        trail_core,
+    );
+    map
+}
+
+/// Procedural radial flare sprite for saber parry/clash flashes and mod FX
+/// when Jedi Academy's `gfx/effects/saberFlare` texture is absent.
+pub fn stand_in_flare_texture() -> TextureIr {
+    use asset_odyssey::texture::Blending;
+    procedural_rgba8(128, 128, Blending::Additive, |u, v| {
+        let dx = 2.0 * u - 1.0;
+        let dy = 2.0 * v - 1.0;
+        let r = (dx * dx + dy * dy).sqrt();
+        if r >= 1.0 {
+            return [0.0, 0.0, 0.0, 1.0];
+        }
+        let edge = smoothstep(1.0, 0.84, r);
+        let halo = (-3.2 * r * r).exp() * edge;
+        let h_ray = (-36.0 * dy * dy).exp() * (-2.2 * dx * dx).exp() * 0.55;
+        let v_ray = (-36.0 * dx * dx).exp() * (-2.2 * dy * dy).exp() * 0.35;
+        let d1 = (dx + dy) * std::f32::consts::FRAC_1_SQRT_2;
+        let d2 = (dx - dy) * std::f32::consts::FRAC_1_SQRT_2;
+        let diag = ((-48.0 * d1 * d1).exp() * (-4.0 * d2 * d2).exp()
+            + (-48.0 * d2 * d2).exp() * (-4.0 * d1 * d1).exp())
+            * 0.25;
+        let s = ((halo + (h_ray + v_ray + diag) * edge) * 1.05).min(1.0);
+        [s, s * 0.96, s * 0.90, 1.0]
+    })
 }
 
 /// The colour of a KOTOR blade texture (a glow round a bright dot, which
@@ -2227,6 +2385,13 @@ pub struct Moment<'a> {
     /// sighted`). A large pistol is shrunk less the further it is raised
     /// (`eye_scale`).
     pub sighted: f32,
+    /// Whether the character's active clip hides equipped items (for example
+    /// `inject`, Security, or a mine clip; `OdysseyNative` grenade throws do
+    /// not hide equipped items).
+    pub hiding: bool,
+    /// Swing trail duration (ms) driven by an active Classic (`OdysseyNative`)
+    /// paired combat exchange, when the sim torso stays idle (`BOTH_STAND*`).
+    pub odyssey_trail_ms: f32,
 }
 
 /// Which of a character's weapon models a conversation hides (S8): its
@@ -2330,10 +2495,22 @@ pub fn in_hand(armed: bool, lowering: bool, (carries, hiding): (bool, bool)) -> 
 /// script holds a lightsaber lit that he does not carry (issue 550).
 /// The dead keep what they fell with.
 pub fn armed(fighter: &Fighter, ms: f64, targeted: bool, equipped: bool) -> bool {
+    armed_for(
+        fighter,
+        ms,
+        targeted,
+        equipped,
+        crate::acting::hides_weapons(fighter, ms),
+    )
+}
+
+/// Like [`armed`], with an explicit `hiding` override for `OdysseyNative`
+/// weapon visibility rules (`acting::hides_weapons_odyssey`).
+pub fn armed_for(fighter: &Fighter, ms: f64, targeted: bool, equipped: bool, hiding: bool) -> bool {
     if !fighter.alive() {
         return true;
     }
-    if crate::acting::hides_weapons(fighter, ms) {
+    if hiding {
         return false;
     }
     // A put-away flourish holds the hilt until it is done.
@@ -2770,12 +2947,12 @@ impl Wielded {
         } else {
             blades::slots(&self.kit, saber, fighter.hand)
         };
-        let trail_ms = asset_ja::saber_trail_ms(at.torso);
+        let trail_ms = asset_ja::saber_trail_ms(at.torso).max(at.odyssey_trail_ms);
         let mut drawn = Drawn::default();
         for (slot, wield) in self.slots.iter_mut().enumerate() {
             let Some(wield) = wield else { continue };
             let lowering = at.torso == "TORSO_DROPWEAP1";
-            let hiding = crate::acting::hides_weapons(fighter, at.ms);
+            let hiding = at.hiding;
             let held = match (at.guns_in_hand, wield.holster) {
                 (Some(drawn), Some(_)) => drawn && !hiding,
                 _ => in_hand(at.armed, lowering, (self.carries, hiding)),
@@ -3126,6 +3303,10 @@ pub fn view_probes() -> sim::probe::Checks {
         "thrown saber returning to belt stays on pelvis",
         thrown_saber_returning_to_belt_stays_on_pelvis(),
     ));
+    checks.push((
+        "procedural blade textures cover every saber shader",
+        procedural_blade_textures_cover_every_saber_shader(),
+    ));
     checks.extend(blade_probes());
     checks
 }
@@ -3144,10 +3325,6 @@ pub fn blade_probes() -> sim::probe::Checks {
         (
             "vibroweapon slash mesh is trail-only",
             vibroweapon_slash_is_trail_only(),
-        ),
-        (
-            "shipped 3D blade core is unlit and unshadowed",
-            shipped_blade_unlit_unshadowed(),
         ),
     ]
 }
@@ -3327,7 +3504,7 @@ fn shipped_decal_core() -> Result<String, String> {
             alpha: true,
             ..Default::default()
         };
-        crate::scene::shipped_lighting(part, &facts).self_illum
+        crate::lights::Lighting::shipped_blade(part, &facts).self_illum
     };
     let (decal, plain) = (glow(true), glow(false));
     sim::probe::check(
@@ -3412,58 +3589,6 @@ fn vibroweapon_slash_is_trail_only() -> Result<String, String> {
         seen.iter()
             .all(|(lightsaber, trail)| *trail == Ok(*lightsaber == Some(false))),
         format!("trail only, armed as not a lightsaber, not known and a lightsaber: {seen:?}"),
-    )
-}
-
-#[cfg(feature = "probes")]
-fn shipped_blade_unlit_unshadowed() -> Result<String, String> {
-    let mut root = probe_node("w_lghtsbr_slm", [0.0; 3], None);
-    let core = fmt_odyssey::mdl::Mesh {
-        positions: vec![[0.0; 3], [0.01, 0.0, 0.0], [0.0, 0.0, 0.8]],
-        normals: vec![[0.0, -1.0, 0.0]; 3],
-        uv1: vec![[0.0; 2]; 3],
-        faces: vec![fmt_odyssey::mdl::Face {
-            normal: [0.0, -1.0, 0.0],
-            distance: 0.0,
-            material: 0,
-            adjacent: [u16::MAX; 3],
-            vertices: [0, 1, 2],
-        }],
-        indices: vec![0, 1, 2],
-        ..probe_mesh("w_lsabcrprobe01", false)
-    };
-    root.children
-        .push(probe_node("blade", [0.0, 0.0, 0.1], Some(core)));
-    let ir = ModelIr::from_model(&probe_model(root));
-    let part = ir.meshes.first().ok_or("no core mesh")?;
-    let area = crate::material::AreaLight {
-        shadowed: true,
-        probed: true,
-        ..crate::material::AreaLight::ambient([0.2; 3])
-    };
-    let opaque = crate::scene::shipped_odyssey_material(
-        None,
-        part,
-        &asset_odyssey::texture::TextureFacts::default(),
-        &area,
-    );
-    let blended = crate::scene::shipped_odyssey_material(
-        None,
-        part,
-        &asset_odyssey::texture::TextureFacts {
-            decal: true,
-            alpha: true,
-            ..Default::default()
-        },
-        &area,
-    );
-    sim::probe::check(
-        opaque.is_unlit_unshadowed() && blended.is_unlit_unshadowed(),
-        format!(
-            "opaque {}, blended {}",
-            opaque.is_unlit_unshadowed(),
-            blended.is_unlit_unshadowed()
-        ),
     )
 }
 
@@ -4192,6 +4317,8 @@ fn thrown_saber_returning_to_belt_stays_on_pelvis() -> Result<String, String> {
             guns_in_hand: None,
             eye: false,
             sighted: 0.0,
+            hiding: false,
+            odyssey_trail_ms: 0.0,
         };
         let (mut transforms, mut visibility, parents, mut commands) =
             state.get_mut(world).map_err(|e| format!("state: {e}"))?;
@@ -4236,4 +4363,39 @@ fn thrown_saber_returning_to_belt_stays_on_pelvis() -> Result<String, String> {
             "flying={flying:?} (want {scene_root:?}), returned={returned:?} (want {pelvis:?}), healed={healed:?} (want {pelvis:?})"
         ),
     )
+}
+
+#[cfg(feature = "probes")]
+fn procedural_blade_textures_cover_every_saber_shader() -> Result<String, String> {
+    let map = procedural_blade_textures();
+    let expected = shaders();
+    for shader in &expected {
+        let Some(tex) = map.get(shader) else {
+            return Err(format!("missing procedural blade texture for {shader}"));
+        };
+        if tex.width == 0 || tex.height == 0 {
+            return Err(format!("{shader} must be non-empty"));
+        }
+        if !tex.mips.first().is_some_and(|m| m.iter().any(|&b| b > 0)) {
+            return Err(format!("{shader} must have non-zero pixel data"));
+        }
+    }
+    let flare = stand_in_flare_texture();
+    if flare.width == 0
+        || flare.height == 0
+        || !flare.mips.first().is_some_and(|m| m.iter().any(|&b| b > 0))
+    {
+        return Err("stand-in saber flare texture must be non-empty".into());
+    }
+    let stand_in = Sabers::stand_in();
+    if stand_in.single.lengths != [40.0] || stand_in.staff.lengths != [32.0, 32.0] {
+        return Err(format!(
+            "unexpected stand-in saber lengths: single={:?} staff={:?}",
+            stand_in.single.lengths, stand_in.staff.lengths
+        ));
+    }
+    Ok(format!(
+        "{} blade shaders + flare + lengths",
+        expected.len()
+    ))
 }

@@ -10,4 +10,11 @@ fn main() {
     {
         println!("cargo::rustc-cfg=dlss");
     }
+    // A players' build refuses a shader that names a spare slot of the
+    // look-dev build (docs/MAIN-SHADER.md, "Spare slots"). A look-dev build
+    // reads its shaders from disk and checks nothing here, so that a shader
+    // edit builds nothing.
+    if std::env::var_os("CARGO_FEATURE_DISK_SHADERS").is_none() {
+        main_shader::refuse_spare_slots_in_folder("src");
+    }
 }

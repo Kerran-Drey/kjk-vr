@@ -21,6 +21,9 @@ audio.workspace = true
 movie.workspace = true
 bevy.workspace = true
 bevy_post_process.workspace = true
+# What the main shader is made of: its modules, its soft switches and its
+# spare slots (docs/MAIN-SHADER.md).
+main_shader.workspace = true
 vfs.workspace = true
 fmt_odyssey.workspace = true
 script_ncs.workspace = true
@@ -35,6 +38,7 @@ asset_odyssey.workspace = true
 asset_ja.workspace = true
 map_build.workspace = true
 blake3.workspace = true
+notify = { workspace = true, optional = true }
 commands.workspace = true
 console.workspace = true
 golden.workspace = true
@@ -68,7 +72,6 @@ glam.workspace = true
 lz4_flex.workspace = true
 # The window's icon (`src/window_icon.rs`), on bevy's own winit.
 winit = { version = "0.30", default-features = false }
-tracing-chrome.workspace = true
 rfd.workspace = true
 # VR through OpenXR (`vr` feature, `src/vr_view.rs`).
 vr = { workspace = true, optional = true }
@@ -79,6 +82,10 @@ vr = { workspace = true, optional = true }
 sp-fidelity = { version = "=0.3.4", features = ["frame-generation"], optional = true }
 sp-fidelity-wgpu = { version = "=0.3.4", features = ["frame-generation"], optional = true }
 
+# The rule against shipped shaders that name a spare slot (`build.rs`).
+[build-dependencies]
+main_shader.workspace = true
+
 # The step thread's priority on macOS (`src/sim_worker.rs`), the local
 # time zone that the save screens show a save's time in (`src/save_view.rs`),
 # and the perf server's per-thread CPU time on macOS and Linux (`src/perf_server.rs`).
@@ -87,10 +94,14 @@ libc.workspace = true
 
 # The `dlss` feature's Bevy (`bevy/dlss` is `bevy_internal/dlss`).
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-# Raw Vulkan init (`RawVulkanInitSettings`) for `KJK_VULKAN_EXTRA_EXTS`,
-# gated behind `dlss` so non-DLSS builds keep wgpu's normal backend selection
-# and `WGPU_BACKEND=dx12` / DX12 fallback.
-bevy_render = { version = "0.20.1", default-features = false, features = ["raw_vulkan_init"], optional = true }
+# Raw Vulkan init (`RawVulkanInitSettings`) in every Windows and Linux build:
+# low latency mode's device extensions (`src/latency/`) and
+# `KJK_VULKAN_EXTRA_EXTS`. kjk's `bevy_render` copy still honours
+# `WGPU_BACKEND=dx12` and falls back to DX12 when Vulkan has no usable card.
+bevy_render = { version = "0.20.1", default-features = false, features = ["raw_vulkan_init"] }
+# Low latency mode's raw Vulkan calls (`VK_NV_low_latency2`, `VK_AMD_anti_lag`),
+# the version wgpu-hal 30 uses.
+ash = { version = "0.38", default-features = false, features = ["std"] }
 bevy_internal = { version = "0.20.1", default-features = false, features = ["dlss"], optional = true }
 # Direct access to `DlssSuperResolutionExposure::Manual` and `bias` (reactive
 # mask) for `PreNeuralInputs` (`dlss_pass.rs`), matching Bevy 0.20.1's version.
@@ -126,7 +137,7 @@ relay = ["net/relay"]
 # Linux, an RTX card. Building it needs NVIDIA's SDK (`DLSS_SDK`, docs/BUILD.md).
 # Bevy's `dlss` through `bevy_internal`, on those two systems alone: on a Mac
 # the feature builds nothing (`build.rs`), so `--all-features` builds there.
-dlss = ["dep:bevy_internal", "dep:bevy_render", "dep:dlss_wgpu"]
+dlss = ["dep:bevy_internal", "dep:dlss_wgpu"]
 # VR: the window's game also rendered to an OpenXR headset (`vr_view`).
 vr = ["dep:vr"]
 # AMD FSR 3.1 upscaling as an anti-aliasing choice (`temporal`), on every
@@ -139,7 +150,9 @@ checks = []
 # built into the program, so that a change to a shader rebuilds nothing
 # (docs/BUILD.md). For look-dev builds alone, never a default: a copied
 # binary would read the checkout's shaders as they are now, not its own.
-disk-shaders = []
+# It also watches the shader files (`notify`). Without it, a program run
+# with KJK_SHADER_DIR checks the files every 250 ms.
+disk-shaders = ["dep:notify"]
 # The layers' probes, and the game's own (`probe_kit`, `minigame_bot`, the
 # views' checks) that `launcher`'s verbs and the approved tests run; off,
 # the game alone. `launcher`'s own `probes` turns it on. It also turns on

@@ -282,7 +282,7 @@ pub(super) fn hold(
         ResMut<HeldPlaces>,
         ResMut<GunLine>,
         ResMut<OwnClash>,
-        Option<ResMut<crate::stealth_view::HeldAway>>,
+        Option<ResMut<crate::cast::HeldAway>>,
     ),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
     (mut hold_space, mut from_hand, mut turned): (
@@ -1164,7 +1164,7 @@ pub(super) fn own_clash_fx(
     kotor: Option<Res<crate::weapon_sounds::WeaponSounds>>,
     time: Res<Time>,
     (bursts, cues, settings): (
-        Option<ResMut<crate::combat_fx::Bursts>>,
+        Option<ResMut<crate::fight_effects::Bursts>>,
         Option<ResMut<crate::sound::Cues>>,
         Res<super::VrSettings>,
     ),
@@ -1185,7 +1185,7 @@ pub(super) fn own_clash_fx(
     {
         since.0 = 0.0;
         if let Some(mut bursts) = bursts {
-            bursts.0.push(crate::combat_fx::Burst {
+            bursts.0.push(crate::fight_effects::Burst {
                 effect: CLASH_SPARKS,
                 at: units,
                 normal: normal.try_normalize().unwrap_or(Vec3::Z),

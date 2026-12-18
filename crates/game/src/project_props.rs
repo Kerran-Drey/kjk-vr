@@ -95,7 +95,7 @@ impl<'a> SceneProp<'a> {
 const PROP_GLOW: f32 = 0.45;
 
 /// How much stronger a baked lightmap shows than it is stored
-/// (`BAKED_GAIN` in `odyssey.wesl`).
+/// (`BAKED_GAIN` in `odyssey_bindings.wesl`).
 const BAKED_GAIN: f32 = 2.0;
 
 /// How far over the floor (metres) a prop's light is read: where the light
@@ -122,7 +122,7 @@ fn room_glow(scene: &LoadedScene, floor: Option<(usize, bevy::math::Vec3)>) -> O
                 .to_array(),
         );
     }
-    use crate::fitted_lights::Mode;
+    use crate::light_mode::Mode;
     let kept = match scene.lighting_mode {
         Mode::Off => 1.0,
         Mode::Baked => BAKED_GAIN,
@@ -901,7 +901,7 @@ pub fn add(
 ) -> (Vec<Option<usize>>, Vec<String>) {
     let mut indices = Vec::new();
     let mut notes = Vec::new();
-    let under_bake = scene.lighting_mode == crate::fitted_lights::Mode::Baked;
+    let under_bake = scene.lighting_mode == crate::light_mode::Mode::Baked;
     let bakes = if under_bake && !props.is_empty() {
         baked_props(bake_sources)
     } else {

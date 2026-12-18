@@ -14,21 +14,10 @@ use bevy::mesh::MeshTag;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 
+use super::VrMaterial;
 use super::VrSettings;
 use crate::first_person::{HelmetGlass, UnseenMesh};
-use crate::material::{OdysseyMaterial, Surface};
 use crate::play_view::OwnHeld;
-
-/// `material` as see-through as asked: `solid` of it is left.
-///
-/// All of its old surface's flags go: a shiny one's (an env map masked by
-/// its texture's alpha, `OpaqueEnvMasked`) says its alpha is 1 whatever its
-/// tint's is.
-fn glass(material: &OdysseyMaterial, solid: f32) -> OdysseyMaterial {
-    let mut glass = material.clone().as_surface(Surface::Blend);
-    glass.params.tint.w *= solid.clamp(0.0, 1.0);
-    glass
-}
 
 /// The suit the player looks out of, if it does (`find_suit`): its eyes and
 /// the bones its helmet is drawn by (`first_person::suit_eyes`).
@@ -122,13 +111,13 @@ pub(super) fn find_suit(
 /// does not see, while `suit_helmet` is over 0; the copies follow the
 /// setting and their helmet's material as either changes.
 #[allow(clippy::type_complexity)]
-pub(super) fn helmet_glass(
+pub(super) fn helmet_glass<M: VrMaterial>(
     (settings, suit): (Res<VrSettings>, Res<Suit>),
     hidden: Query<
         (
             Entity,
             &Mesh3d,
-            &MeshMaterial3d<OdysseyMaterial>,
+            &MeshMaterial3d<M>,
             &Transform,
             &ChildOf,
             Option<&SkinnedMesh>,
@@ -136,13 +125,13 @@ pub(super) fn helmet_glass(
         ),
         With<UnseenMesh>,
     >,
-    copies: Query<(Entity, &HelmetGlass, &MeshMaterial3d<OdysseyMaterial>)>,
-    mut changes: MessageReader<AssetEvent<OdysseyMaterial>>,
-    mut materials: ResMut<Assets<OdysseyMaterial>>,
+    copies: Query<(Entity, &HelmetGlass, &MeshMaterial3d<M>)>,
+    mut changes: MessageReader<AssetEvent<M>>,
+    mut materials: ResMut<Assets<M>>,
     mut solid_was: Local<f32>,
     mut commands: Commands,
 ) {
-    let changed: HashSet<AssetId<OdysseyMaterial>> = changes
+    let changed: HashSet<AssetId<M>> = changes
         .read()
         .filter_map(|event| match event {
             AssetEvent::Modified { id } => Some(*id),
@@ -159,7 +148,7 @@ pub(super) fn helmet_glass(
         };
         copied.insert(of);
         if (solid - *solid_was).abs() > f32::EPSILON || changed.contains(&theirs.id()) {
-            let made = materials.get(&theirs.0).map(|of| glass(of, solid));
+            let made = materials.get(&theirs.0).map(|of| of.glass(solid));
             if let (Some(made), Some(mut ours)) = (made, materials.get_mut(&material.0)) {
                 *ours = made;
             }
@@ -174,7 +163,7 @@ pub(super) fn helmet_glass(
         if copied.contains(&of) {
             continue;
         }
-        let Some(made) = materials.get(&material.0).map(|of| glass(of, solid)) else {
+        let Some(made) = materials.get(&material.0).map(|of| of.glass(solid)) else {
             continue;
         };
         let mut copy = commands.spawn((
@@ -203,7 +192,6 @@ pub(super) fn helmet_glass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{AreaLight, Lighting};
 
     /// The suit's eyes stay at one place in a helmet however its bones turn,
     /// `suit_back` behind where they would be.
@@ -239,55 +227,6 @@ mod tests {
         let nearer = suit.eyes(&settings(0.075), at(0.0)).unwrap();
         assert!((further - nearer).distance(Vec3::Z * 0.1) < 1e-4, "back");
         assert!(Suit::default().eyes(&settings(0.0), at(0.0)).is_none());
-    }
-
-    /// The copy is blended, as solid as asked, and the helmet's own
-    /// material is left alone.
-    #[test]
-    fn the_copy_is_see_through() {
-        let lighting = Lighting {
-            self_illum: [0.0; 3],
-            ambient: [1.0; 3],
-            diffuse: [1.0; 3],
-            alpha: 1.0,
-            is_static: false,
-            is_room: false,
-            room_flat: false,
-            fogged: true,
-        };
-        // A plain one, one with alpha, and a shiny one.
-        for surface in [
-            Surface::Opaque,
-            Surface::OpaqueAlpha,
-            Surface::OpaqueEnvMasked,
-            Surface::Cutout,
-        ] {
-            let of = OdysseyMaterial::new(
-                Vec4::ONE,
-                None,
-                None,
-                None,
-                surface,
-                &lighting,
-                &AreaLight::ambient([1.0; 3]),
-            );
-            let was = of.params.tint.w;
-            let made = glass(&of, 0.3);
-            assert_eq!(made.surface, Surface::Blend);
-            assert!(was > 0.0 && (made.params.tint.w - was * 0.3).abs() < 1e-6);
-            assert_eq!((of.surface, of.params.tint.w), (surface, was));
-            // No flag of the old surface says how solid it is.
-            let blend = OdysseyMaterial::new(
-                Vec4::ONE,
-                None,
-                None,
-                None,
-                Surface::Blend,
-                &lighting,
-                &AreaLight::ambient([1.0; 3]),
-            );
-            assert_eq!(made.params.flags, blend.params.flags, "{surface:?}");
-        }
     }
 
     /// A copy comes for a hidden mesh of a suit's only, and goes when the

@@ -54,6 +54,13 @@ pub struct Level {
     /// (`with_stage_plugins`). When `None`, the world uses the process default
     /// set by `set_default_stage_plugins`.
     pub(super) stage_plugins: Option<Arc<[Arc<dyn sim_world::StagePlugin>]>>,
+    /// Whether module installs skip creature placements while preserving every
+    /// placement's original index (`without_creatures`).
+    pub(super) skip_creatures: bool,
+    /// Session-scoped JA-free policy: when true, Odyssey-native combat modes
+    /// are locked non-switchable inside the simulation without altering
+    /// `combat_modes` registry versions.
+    pub(super) odyssey_only: bool,
     pub(super) digests: Arc<OnceLock<Digests>>,
 }
 
@@ -177,6 +184,8 @@ impl Level {
             mods: None,
             combat_modes: combat_api::CombatModeRegistry::new(),
             stage_plugins: None,
+            skip_creatures: false,
+            odyssey_only: false,
             digests: Arc::new(OnceLock::new()),
         }
     }
@@ -216,6 +225,22 @@ impl Level {
     /// Built-in and profile combat modes available to worlds built in this level.
     pub fn combat_modes(&self) -> &combat_api::CombatModeRegistry {
         &self.combat_modes
+    }
+
+    /// Locks Odyssey-native combat modes non-switchable in worlds built in this
+    /// level (`odyssey_only == true`), for sessions running without Jedi Academy
+    /// assets. Does not alter `combat_modes()` registry versions.
+    pub fn with_odyssey_only(self, odyssey_only: bool) -> Level {
+        Level {
+            odyssey_only,
+            ..self
+        }
+    }
+
+    /// Whether this level runs under a JA-free session policy that locks
+    /// Odyssey-native combat modes non-switchable.
+    pub fn odyssey_only(&self) -> bool {
+        self.odyssey_only
     }
 
     /// Attaches explicit stage plugins to this level, overriding the process
@@ -481,6 +506,24 @@ impl Level {
         }
     }
 
+    /// Whether module installs skip creature placements (`without_creatures`).
+    pub fn skips_creatures(&self) -> bool {
+        self.skip_creatures
+    }
+
+    /// This level with module creature placements skipped at install time.
+    ///
+    /// Keeping `ModuleData::placements` intact preserves every non-creature
+    /// placement's index so it still matches the collision level and scene
+    /// models.
+    pub fn without_creatures(self) -> Level {
+        Level {
+            skip_creatures: true,
+            digests: Arc::new(OnceLock::new()),
+            ..self
+        }
+    }
+
     /// Who in the party may hurt whom: off (JA's and KOTOR's default)
     /// unless the session chose otherwise (`with_friendly_fire`).
     pub fn friendly_fire(&self) -> FriendlyFire {
@@ -721,6 +764,9 @@ impl Level {
         if let Some(arena) = &self.arena {
             hasher.update(b"arena");
             arena.digest(&mut hasher);
+        }
+        if self.skip_creatures {
+            hasher.update(b"no creatures");
         }
         *hasher.finalize().as_bytes()
     }

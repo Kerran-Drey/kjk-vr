@@ -117,6 +117,8 @@ impl Plugin for OxrInitPlugin {
                                 RenderAdapterInfo::new(adapter_info),
                                 RenderAdapter::new(adapter),
                                 RenderInstance::new(wgpu_instance),
+                                // kjk turns on `raw_vulkan_init` (Cargo.toml); no extra features.
+                                Default::default(),
                             ),
                             synchronous_pipeline_compilation: self.synchronous_pipeline_compilation,
                             debug_flags: self.render_debug_flags,
@@ -200,6 +202,8 @@ impl Plugin for OxrInitPlugin {
                             RenderAdapterInfo::new(adapter_info),
                             RenderAdapter::new(adapter),
                             RenderInstance::new(wgpu_instance),
+                            // kjk turns on `raw_vulkan_init` (Cargo.toml); no extra features.
+                            Default::default(),
                         ),
                         synchronous_pipeline_compilation: self.synchronous_pipeline_compilation,
                         debug_flags: self.render_debug_flags,

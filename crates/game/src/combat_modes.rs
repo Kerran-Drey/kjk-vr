@@ -223,15 +223,15 @@ pub struct HostCameraRig {
     pan_smoothed: f32,
     real_dt: f32,
     active: bool,
+    /// True while the player is in first-person view (`CameraMode::First`)
+    /// during Classic mode so `sim_host` / `net_join` release look control to
+    /// first-person right-stick and mouse turning.
+    first_person: bool,
+    /// Live `[pitch, yaw, roll]` angles while looking around in first person
+    /// during tactical pause, when the snapshot's `at.view` is frozen.
+    paused_first_person_view: Option<[f32; 3]>,
     last_feet: Option<[f32; 3]>,
 }
-
-/// The VR fork's: how far a headset's right stick turns the rig this frame
-/// (degrees; more turns the view right), set by the VR view while Classic
-/// KOTOR combat plays (`vr_view::classic`): its snap or smooth turn orbits
-/// the rig as the mouse would.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-pub struct VrRigTurn(pub f32);
 
 /// Maximum steady keyboard (`A`/`D`) orbit speed in Classic KOTOR mode
 /// (degrees/sec), matching KOTOR's damped `90 deg/s` camera stick rather than
@@ -239,18 +239,63 @@ pub struct VrRigTurn(pub f32);
 const CLASSIC_PAN_MAX_DEG_PER_SEC: f32 = 95.0;
 const CLASSIC_PAN_ACCEL_RATE: f32 = 11.0;
 const CLASSIC_PAN_DECEL_RATE: f32 = 16.0;
+/// Gamepad `LB + Right Stick Y` zoom speed in Classic mode (wheel notches/sec).
+const PAD_CLASSIC_ZOOM_NOTCHES_PER_SEC: f32 = 6.0;
 
 /// How far the controlled character's feet move in one frame, in metres,
 /// before the rig counts the character as moving.
 const MOVING_M: f32 = 0.02;
 
 impl HostCameraRig {
-    /// Active camera yaw (degrees) while the rig owns the camera, used by
-    /// `sim_host` / `net_join` to keep `WASD` / `Z`/`C` movement aligned with
-    /// the third-person camera and to hand off yaw seamlessly on `F7`.
+    /// Active camera yaw (degrees) while the third-person rig owns the camera,
+    /// used by `sim_host` / `net_join` to keep `WASD` / `Z`/`C` / left-stick
+    /// movement aligned with the third-person camera and to hand off yaw
+    /// seamlessly on `F7`. Returns `None` in first person so the player can
+    /// turn freely with the right stick or mouse.
     pub fn yaw_deg(&self) -> Option<f32> {
-        self.active
+        (self.active && !self.first_person)
             .then(|| self.rig.as_ref().map(|rig| rig.yaw_deg))
+            .flatten()
+    }
+
+    /// True while Classic mode's camera rig is active and the player is in
+    /// first-person view.
+    pub fn is_first_person(&self) -> bool {
+        self.active && self.first_person
+    }
+
+    /// Records whether first-person view is active, clearing paused look state
+    /// on exit.
+    pub fn set_first_person(&mut self, first_person: bool) {
+        self.first_person = first_person;
+        if !first_person {
+            self.paused_first_person_view = None;
+        }
+    }
+
+    /// Keeps the third-person rig's yaw synchronized with first-person view so
+    /// leaving first person resumes smoothly behind where the player was
+    /// looking.
+    pub fn sync_first_person(&mut self, first_person: bool, yaw_deg: f32) {
+        self.set_first_person(first_person);
+        if first_person && let Some(rig) = &mut self.rig {
+            rig.sync_yaw(yaw_deg);
+        }
+    }
+
+    /// Stores the live first-person view angles while tactically paused.
+    pub fn set_paused_first_person_view(&mut self, view: Option<[f32; 3]>) {
+        self.paused_first_person_view = if self.active && self.first_person {
+            view
+        } else {
+            None
+        };
+    }
+
+    /// Live first-person view angles while tactically paused, if any.
+    pub fn paused_first_person_view(&self) -> Option<[f32; 3]> {
+        (self.active && self.first_person)
+            .then_some(self.paused_first_person_view)
             .flatten()
     }
 
@@ -261,6 +306,8 @@ impl HostCameraRig {
         self.input = Default::default();
         self.pan = 0.0;
         self.pan_smoothed = 0.0;
+        self.first_person = false;
+        self.paused_first_person_view = None;
         self.last_feet = None;
         self.active = active;
     }
@@ -609,7 +656,6 @@ impl Plugin for CombatModesPlugin {
             .init_resource::<ActiveModeCapabilities>()
             .init_resource::<ModeGeneration>()
             .init_resource::<HostCameraRig>()
-            .init_resource::<VrRigTurn>()
             .init_resource::<ClassicTarget>()
             .init_resource::<StealthToggleLatch>()
             .init_resource::<crate::hud_api::BarUse>()
@@ -853,6 +899,7 @@ fn publish_modes(
     ids: Res<CombatModeIds>,
     (mut active, mut caps): (ResMut<ActiveCombatModes>, ResMut<ActiveModeCapabilities>),
     ui: Option<ResMut<Ui>>,
+    mut base_fixed: Local<Option<bool>>,
 ) {
     let (now, caps_now) = match (presented.as_deref(), inputs.as_deref()) {
         (Some(presented), Some(inputs)) => {
@@ -879,6 +926,19 @@ fn publish_modes(
         *caps = caps_now;
     }
     if let Some(mut ui) = ui {
+        let base = *base_fixed.get_or_insert(ui.vm.combat.combat_mode_fixed);
+        let session_fixed = inputs.as_deref().is_some_and(|inputs| {
+            inputs
+                .0
+                .sim_modes
+                .iter()
+                .any(|spec| !spec.switchable && spec.caps.contains(ModeCaps::COMBAT_ACTION))
+                && !inputs.0.sim_modes.iter().any(|spec| spec.switchable)
+        });
+        let fixed = base || session_fixed;
+        if ui.vm.combat.combat_mode_fixed != fixed {
+            ui.vm.combat.combat_mode_fixed = fixed;
+        }
         let known = ids.0.values().map(String::as_str);
         let bus = &mut ui.vm.bus;
         bus.populate_modes(known, active.0.iter().map(String::as_str));
@@ -1082,6 +1142,17 @@ fn send_mode_switches(
     }
 
     if ids.0.is_empty() || !inputs.0.sim_modes.iter().any(|spec| spec.switchable) {
+        if pressed
+            && !busy
+            && let Some(ui) = ui.as_deref_mut()
+        {
+            let message = if ui.vm.combat.ja_missing {
+                "Install Jedi Academy to switch to real-time combat."
+            } else {
+                "This session is locked to Classic KOTOR."
+            };
+            ui.vm.feedback.push(message.into());
+        }
         return;
     }
     // Only the host (seat 0) may switch the combat mode. A guest pressing F7
@@ -1210,11 +1281,26 @@ fn send_hud_actions(
 fn classic_controls(
     caps: Res<ActiveModeCapabilities>,
     ui: Option<Res<Ui>>,
-    (keys_in, mouse_in, pad_presses, keymap, replies, hud_events, showing, photo): (
+    (
+        keys_in,
+        mouse_in,
+        pad_presses,
+        pad_map,
+        keymap,
+        mod_keys,
+        mod_actions,
+        replies,
+        hud_events,
+        showing,
+        photo,
+    ): (
         Option<Res<ButtonInput<KeyCode>>>,
         Option<Res<ButtonInput<MouseButton>>>,
         Option<Res<crate::pad::PadPresses>>,
+        Option<Res<crate::pad::PadMap>>,
         Option<Res<crate::settings::KeyMap>>,
+        Option<Res<crate::settings::ModKeyMap>>,
+        Option<Res<crate::pad::ModActions>>,
         Option<Res<crate::dialogue_view::ReplyInput>>,
         Option<Res<crate::view_mods::HudEvents>>,
         Option<Res<crate::movie_view::Showing>>,
@@ -1227,7 +1313,10 @@ fn classic_controls(
 ) {
     rig.pan = 0.0;
     classic_target.pending_cycle = 0;
-    if !caps.has(ModeCaps::KOTOR_CONTROLS) {
+    let in_minigame = presented
+        .as_deref()
+        .is_some_and(|p| p.0.current().minigame.is_some());
+    if !caps.has(ModeCaps::KOTOR_CONTROLS) || in_minigame {
         classic_target.entity_id = None;
         return;
     }
@@ -1256,7 +1345,50 @@ fn classic_controls(
         }
     }
 
+    // Clicking the right stick (R3) toggles first-person look in Classic mode,
+    // matching KOTOR's Xbox and Switch layout, unless the player explicitly
+    // bound `Action::View` to another gamepad chord.
+    let r3_pressed = pad_presses
+        .as_deref()
+        .is_some_and(|p| p.any(&[GamepadButton::RightThumb]));
+    let view_has_pad_chord = pad_map
+        .as_deref()
+        .is_some_and(|map| map.chord(crate::settings::Action::View).is_some());
+    if !pause_blocked
+        && r3_pressed
+        && !view_has_pad_chord
+        && let Some(actions) = actions.as_deref_mut()
+    {
+        actions.set_pressed(crate::settings::Action::View);
+    }
+
+    // Route gamepad target cycling (`pad_target_prev` / `pad_target_next`,
+    // `LT`/`RT` by default) through the unified Classic target cycler so
+    // triggers cycle hostiles in combat and all selectable objects out of
+    // combat, updating both the floating target menu and reticle immediately.
+    let mut pad_cycle: i8 = 0;
+    if !pause_blocked {
+        if let (Some(mod_keys), Some(mod_actions)) = (mod_keys.as_deref(), mod_actions.as_deref()) {
+            for &idx in &mod_actions.pressed {
+                if let Some((entry, _)) = mod_keys.entries.get(idx) {
+                    if entry.input_id == "pad_target_prev" {
+                        pad_cycle = -1;
+                    } else if entry.input_id == "pad_target_next" {
+                        pad_cycle = 1;
+                    }
+                }
+            }
+        } else if let Some(presses) = pad_presses.as_deref() {
+            if presses.any(&[GamepadButton::LeftTrigger2]) {
+                pad_cycle = -1;
+            } else if presses.any(&[GamepadButton::RightTrigger2]) {
+                pad_cycle = 1;
+            }
+        }
+    }
+
     let Some(mut actions) = actions else {
+        classic_target.pending_cycle = pad_cycle;
         return;
     };
     let preset = ui
@@ -1284,7 +1416,11 @@ fn classic_controls(
         rmb_held: mouse_held(MouseButton::Right),
     });
     rig.pan = out.camera_pan;
-    classic_target.pending_cycle = out.target_cycle;
+    classic_target.pending_cycle = if out.target_cycle != 0 {
+        out.target_cycle
+    } else {
+        pad_cycle
+    };
     if !out.classic_active {
         return;
     }
@@ -1293,8 +1429,9 @@ fn classic_controls(
     actions.set_held(crate::settings::Action::Left, out.strafe_left);
     actions.set_held(crate::settings::Action::Right, out.strafe_right);
 
-    // Suppress stock JA actions bound to Z / C / Q / E while Classic KOTOR
-    // controls repurpose those keys for strafing and target cycling.
+    // Suppress stock JA actions bound to Z / C / Q / E only when those
+    // keyboard keys are actually down or pressed, so gamepad bindings for
+    // Use (`X`) and Solo (`LB+LT`) still pass through cleanly.
     let keymap = keymap
         .as_deref()
         .unwrap_or_else(|| crate::settings::KeyMap::defaults());
@@ -1304,7 +1441,7 @@ fn classic_controls(
         (crate::settings::Action::Solo, KeyCode::KeyQ),
         (crate::settings::Action::Use, KeyCode::KeyE),
     ] {
-        if keymap.key(action) == Some(key) {
+        if keymap.key(action) == Some(key) && (key_held(key) || key_pressed(key)) {
             actions.set_held(action, false);
             actions.clear_pressed(action);
         }
@@ -1344,6 +1481,7 @@ fn cycle_classic_target(
     ),
     mut classic_target: ResMut<ClassicTarget>,
     mut targeted: Option<ResMut<crate::target_view::Targeted>>,
+    host_rig: Option<Res<HostCameraRig>>,
     (inputs, mut outgoing): (
         Option<Res<crate::settings::ActiveModInputs>>,
         Option<ResMut<Outgoing>>,
@@ -1398,7 +1536,18 @@ fn cycle_classic_target(
     let sight_states = sight.as_deref().or(door_states.as_deref());
     let feet = session::view_rig::soles_of(me);
     let eye_m = [feet[0], feet[1], feet[2] + 1.5];
-    let yaw = me.player.map_or(0.0, |p| p.view[1]).to_radians();
+    // Use the live camera yaw (third-person rig or paused first-person look)
+    // when available so target angles and front-cone checks track camera turns
+    // even while the snapshot is frozen during tactical pause.
+    let yaw_deg = host_rig
+        .as_deref()
+        .and_then(|rig| {
+            rig.paused_first_person_view()
+                .map(|v| v[1])
+                .or_else(|| rig.yaw_deg())
+        })
+        .unwrap_or_else(|| me.player.map_or(0.0, |p| p.view[1]));
+    let yaw = yaw_deg.to_radians();
     let facing = [yaw.cos(), yaw.sin()];
 
     let fighter_hostile = |e: &sim::EntityState,
@@ -1458,7 +1607,7 @@ fn cycle_classic_target(
             if open_door {
                 continue;
             }
-            let (hostile, creature) = match e.fighter.as_ref() {
+            let (marked_hostile, creature, mine) = match e.fighter.as_ref() {
                 Some(f) => {
                     if !f.alive() {
                         continue;
@@ -1469,7 +1618,7 @@ fn cycle_classic_target(
                     if !fighter_visible(f, in_party, hostile) {
                         continue;
                     }
-                    (hostile, true)
+                    (hostile, true, false)
                 }
                 None => {
                     let hostile = facts.is_some_and(|fl| {
@@ -1479,11 +1628,13 @@ fn cycle_classic_target(
                             standing,
                         )
                     });
-                    (hostile, false)
+                    let mine = candidate.kind == sim::module::ObjectKind::Trigger
+                        && e.object.is_some_and(|o| o.trap & sim::trap::HOSTILE != 0);
+                    (hostile, false, mine)
                 }
             };
             let away_m = sim::math::length(sim::math::sub(candidate.feet, feet));
-            if !session::view_rig::in_selection_range(tsl, hostile, away_m) {
+            if !session::view_rig::in_selection_range(tsl, marked_hostile, away_m) {
                 continue;
             }
             let in_sight = [0.5, 1.0].into_iter().any(|share| {
@@ -1503,8 +1654,9 @@ fn cycle_classic_target(
                 angle_deg: session::view_rig::selection_angle(feet, facing, candidate.feet),
                 away_m,
                 in_cone: session::view_rig::in_selection_cone(feet, facing, candidate.feet),
-                hostile,
+                hostile: marked_hostile || mine,
                 creature,
+                mine,
             });
         }
         // Living avatars (e.g. PvP opponents or co-op allies) are not returned
@@ -1542,6 +1694,7 @@ fn cycle_classic_target(
                 in_cone: session::view_rig::in_selection_cone(feet, facing, target_feet),
                 hostile,
                 creature: true,
+                mine: false,
             });
         }
     } else {
@@ -1571,6 +1724,7 @@ fn cycle_classic_target(
                 in_cone: session::view_rig::in_selection_cone(feet, facing, target_feet),
                 hostile,
                 creature: true,
+                mine: false,
             });
         }
     }
@@ -1603,15 +1757,16 @@ fn cycle_classic_target(
 /// cursor is in `FREE_RMB_ORBIT` mode (`session::view_rig::rmb_orbits`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn read_rig_input(
-    (caps, vr_turn): (Res<ActiveModeCapabilities>, Option<Res<VrRigTurn>>),
+    caps: Res<ActiveModeCapabilities>,
     mut rig: ResMut<HostCameraRig>,
     time: Res<Time<Real>>,
-    (scroll, motion, buttons, feel, actions): (
+    (scroll, motion, buttons, feel, actions, pad_presses): (
         Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
         Option<Res<bevy::input::mouse::AccumulatedMouseMotion>>,
         Option<Res<ButtonInput<MouseButton>>>,
         Option<Res<crate::settings::MouseFeel>>,
         Option<Res<crate::pad::Actions>>,
+        Option<Res<crate::pad::PadPresses>>,
     ),
     (mod_cursor, hud_events, ui, replies, photo, overlay, presented, scene): (
         Option<Res<crate::view_mods::ModCursor>>,
@@ -1629,6 +1784,8 @@ fn read_rig_input(
     if !rig.active {
         rig.input = Default::default();
         rig.pan_smoothed = 0.0;
+        rig.first_person = false;
+        rig.paused_first_person_view = None;
         return;
     }
     let in_combat = presented
@@ -1657,31 +1814,50 @@ fn read_rig_input(
         mod_mode: mod_cursor.and_then(|cursor| cursor.mode),
         rmb_held: buttons.is_some_and(|buttons| buttons.pressed(MouseButton::Right)),
     };
-    let wheel = scroll
+    let mut wheel = scroll
         .filter(|_| !ui_open && !talking && !hud_events.captured)
         .map_or(0.0, |scroll| crate::view_mods::wheel_notches(&scroll).y);
     let feel = feel.as_deref().copied().unwrap_or_else(Default::default);
     let y_sign = if feel.invert { -1.0 } else { 1.0 };
-    let mut orbit = motion
-        .filter(|_| session::view_rig::rmb_orbits(context))
+    let orbit = motion
+        .filter(|_| !rig.first_person && session::view_rig::rmb_orbits(context))
         .map_or([0.0; 2], |motion| {
             [
                 motion.delta.x * feel.scale,
                 motion.delta.y * y_sign * feel.scale,
             ]
         });
-    // The VR fork's: a headset's right stick (`VrRigTurn`), outside the
-    // menus and conversations.
-    if let Some(turn) = vr_turn.filter(|turn| turn.0 != 0.0 && !ui_open && !talking) {
-        orbit[0] += turn.0 / session::view_rig::ORBIT_DEG_PER_PIXEL;
-    }
-    let auto_follow = preset == session::view_rig::ControlsPreset::Classic
+    let pad_camera_ok = !rig.first_person
+        && !context.overlay
+        && !context.ui_open
+        && !context.talking
+        && !context.photo
+        && !context.minigame;
+    let modifier_held = pad_presses.as_deref().is_some_and(|p| p.modifier_held);
+    let orbit_deg = if pad_camera_ok && let Some(actions) = actions.as_deref() {
+        if modifier_held {
+            wheel +=
+                actions.aim.y * PAD_CLASSIC_ZOOM_NOTCHES_PER_SEC * rig.real_dt.clamp(0.0, 0.25);
+            [actions.turn.x, 0.0]
+        } else {
+            [actions.turn.x, actions.turn.y]
+        }
+    } else {
+        [0.0; 2]
+    };
+    let key_forward_only = preset == session::view_rig::ControlsPreset::Classic
         && actions.as_deref().is_some_and(|a| {
             a.held(crate::settings::Action::Forward)
                 && !a.held(crate::settings::Action::Backward)
                 && !a.held(crate::settings::Action::Left)
                 && !a.held(crate::settings::Action::Right)
         });
+    let stick_follow = actions.as_deref().is_some_and(|a| {
+        let len = a.stick.length();
+        let backing_up = a.stick.y < -0.25 && a.stick.x.abs() < -a.stick.y * 0.6;
+        len > 0.25 && !backing_up
+    });
+    let auto_follow = key_forward_only || stick_follow;
     let style_rate = rig
         .rig
         .as_ref()
@@ -1710,6 +1886,7 @@ fn read_rig_input(
         wheel,
         pan: rig.pan_smoothed,
         orbit,
+        orbit_deg,
         auto_follow,
         ..Default::default()
     };
@@ -2144,7 +2321,6 @@ pub fn client_mode_reset_probes() -> sim::probe::Checks {
                 Action::Crouch,
                 Action::Block,
                 Action::Wheel,
-                Action::Holster,
                 Action::Attack,
                 Action::AltAttack,
                 Action::Aim,
@@ -2170,6 +2346,7 @@ pub fn client_mode_reset_probes() -> sim::probe::Checks {
                 Action::Left,
                 Action::Right,
                 Action::Use,
+                Action::Holster,
                 Action::Break,
                 Action::Solo,
                 Action::Stealth,

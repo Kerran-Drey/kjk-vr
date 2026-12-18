@@ -31,7 +31,7 @@
 //! Each model's entry also gives the strongest direction of its light
 //! (`room_light`), eased the same way. A character or a placeable keeps the
 //! room's light off the floor from that direction, not from straight above
-//! (`odyssey.wesl`'s `room_light_visibility`, `docs/LIGHTING-PLAN.md` step
+//! (`odyssey_room_shadow.wesl`'s `room_light_visibility`, `docs/LIGHTING-PLAN.md` step
 //! 7b).
 //!
 //! `KJK_PROBES=off` leaves Enhanced lighting without probe light.
@@ -63,7 +63,7 @@ use console::DumpFacts;
 use fmt_odyssey::dxt;
 use serde::{Deserialize, Serialize};
 
-use crate::material::{self, AreaLights, GpuLight, LIGHT_COMBAT, LIGHT_DYNAMIC_ALL};
+use crate::lights::{AreaLights, GpuLight, LIGHT_COMBAT, LIGHT_DYNAMIC_ALL};
 use crate::scene::{SceneContent, SceneModel};
 use crate::viewer::{Placed, RoomView};
 
@@ -267,7 +267,7 @@ pub fn room_shadow() -> RoomShadow {
 /// At 0.6 radians (34 degrees) a body 1.8 m tall throws a shadow 2.7 m long.
 const LEAST_ELEVATION: f32 = 0.6;
 /// The room's light's source spans this many radians across its half where
-/// the light comes from all sides alike. It is `odyssey.wesl`'s
+/// the light comes from all sides alike. It is `odyssey_shadows.wesl`'s
 /// `OVERHEAD_SOURCE`, so an evenly lit room looks as it did with the source
 /// straight above.
 const WIDE_SOURCE: f32 = 0.45;
@@ -391,7 +391,7 @@ pub struct BakedProbe {
 /// before the bake's curve. The shader adds the sun's colour times how
 /// squarely a surface faces the sun times the probes' share of it, and puts
 /// the sum through the bake's curve (`eased_level` in
-/// `crates/launcher/src/detail_bake/gpu.rs`). Without the sun on a model's
+/// `crates/kjk/src/detail_bake/gpu.rs`). Without the sun on a model's
 /// sides, Yoda in danm13 was 0.42 of his floor against 0.70 today.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProbeSun {
@@ -770,7 +770,7 @@ impl Pixels {
 /// its lightmap and its texture (indices into the bake's `Pixels`) with
 /// their texture coordinates, and its self-illumination. A room mesh
 /// without a lightmap is drawn in the light of its self-illumination
-/// (`material::Lighting::room_flat`). The few lamps of dynamic type 1 that
+/// (`crate::lights::Lighting::room_flat`). The few lamps of dynamic type 1 that
 /// would add to it are left out here.
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -1194,7 +1194,7 @@ pub fn bake(
                 .flatten()
                 .map(|(_, texture)| &texture.facts)
                 .collect();
-            let drawn = material::surface(
+            let drawn = crate::surface::surface(
                 (mesh.transparency_hint, false),
                 mesh.alpha,
                 (diffuse.map(|(_, texture)| &texture.facts), &facts),
@@ -1572,7 +1572,7 @@ fn pixels_of<'t>(
     })
 }
 
-/// The most one area lamp lights a model with, as `odyssey.wesl`'s
+/// The most one area lamp lights a model with, as `odyssey_bindings.wesl`'s
 /// `LAMP_MOST` caps it.
 const LAMP_MOST: f32 = 2.0;
 
@@ -1799,10 +1799,10 @@ impl Plugin for LightProbesPlugin {
 /// where it hangs: a weapon armed during play (`armory`). `own_armed_meshes`
 /// gives it the number of the body it hangs on.
 #[derive(Component)]
-pub(crate) struct Unowned;
+pub struct Unowned;
 
 /// Each `Unowned` mesh carries the number of the body it hangs on in its
-/// tag (`scene::owner_tag`), so it takes the body's probe light and casts
+/// tag (`game_render::spawn::owner_tag`), so it takes the body's probe light and casts
 /// no shadow of the body on itself. A weapon not yet hung keeps none.
 fn own_armed_meshes(
     meshes: Query<(Entity, Option<&MeshTag>), With<Unowned>>,
@@ -1846,7 +1846,7 @@ pub(crate) type FallbackSuns = (Option<(Vec3, Vec3)>, Option<(Vec3, Vec3)>);
 
 /// Extracts up to two primary directional suns from `scene_lights` when an area
 /// has no baked `ProbeSun` metadata (e.g. unbaked Dune Sea / custom mods).
-pub(crate) fn fallback_suns(lights: &[GpuLight]) -> FallbackSuns {
+pub fn fallback_suns(lights: &[GpuLight]) -> FallbackSuns {
     let mut suns = lights.iter().filter_map(|light| {
         if light.position_radius.w < crate::shadows::SUN_RADIUS
             || light.kind.x != 0
@@ -1955,7 +1955,7 @@ fn light_objects(
                 .unwrap_or(SAMPLE_HEIGHT);
             let sample = origin + Vec3::Y * height;
             let room = culling.fight.room_of(&loaded.rooms, to_game(origin));
-            entry.room = room.map_or(material::VIS_ROOMS as u32, |r| r as u32);
+            entry.room = room.map_or(crate::lights::VIS_ROOMS as u32, |r| r as u32);
             match loaded.probes.light_at(&loaded.rooms, room, to_game(sample)) {
                 Ok(probed) => {
                     if entry.hybrid != probed.hybrid {
@@ -2072,7 +2072,7 @@ fn light_objects(
         )
         .extend(if hybrid { 1.0 } else { 0.0 });
     // Legacy probes-sun.txt sets curve.x >= 1.0; live unbaked sun uses curve.x = 0.0, w = 1.0
-    // so `probe_sun()` in odyssey.wesl does not apply `probe_sun_curve`.
+    // so `probe_sun()` in odyssey_probes.wesl does not apply `probe_sun_curve`.
     let sun_curve = loaded.probes.sun.map_or_else(
         || {
             if fb_sun1.is_some() {

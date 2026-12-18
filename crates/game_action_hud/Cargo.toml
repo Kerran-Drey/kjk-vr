@@ -8,12 +8,12 @@ publish.workspace = true
 description = "Real-time action combat views and HUD plugins for kjk."
 
 [dependencies]
-asset_ja.workspace = true
 bevy.workspace = true
 collision.workspace = true
 console.workspace = true
 fmt_odyssey.workspace = true
 game.workspace = true
+game_render.workspace = true
 rules.workspace = true
 serde_json.workspace = true
 session.workspace = true
@@ -22,7 +22,7 @@ ui.workspace = true
 vfs.workspace = true
 
 [features]
-probes = ["game/probes", "sim/probes"]
+probes = ["game/probes", "game_render/probes", "sim/probes"]
 
 [lints]
 workspace = true
