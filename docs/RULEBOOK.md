@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `62aaf4dce377b9b6`.
+Edition `fb0366f58ef76072`.
 
 ## Contents
 
@@ -304,6 +304,7 @@ Edition `62aaf4dce377b9b6`.
   - [Camera Angles](#dialogue-cameras)
   - [Who Says a Line](#dialogue-speakers)
   - [Co-op Conversations](#dialogue-coop)
+  - [Own-Eyes Conversations](#dialogue-own-eyes)
   - [Rounds and Turns](#dialogue-clock)
 - [Minigames](#minigames)
   - [Swoop](#minigames-swoop)
@@ -4469,6 +4470,65 @@ A blade in a tracked hand swings, and cuts, while its tip moves faster than 80 u
 A new stroke of a blade in a tracked hand within 0.35 seconds of the last is the same swing.
 
 <sub>Source: the owner's call, 2026-11-25 (VR). Code: `sim::vr_tuning::VrTuning`.</sub>
+
+#### <a id="sabers-tracked-bolts"></a>Blaster Bolts and Tracked Blades
+
+A blade in a tracked hand can turn a blaster bolt before the bolt reaches
+its holder's body. The space around the blade, the defense feats, and the
+bolt's new direction use the rules below. These are the VR fork's 1:1
+blaster-blocking rules; the classic combat rules are separate.
+
+<a id="sabers-tracked-bolts-width-m"></a>**Base Block Width** = **0.1 m** · `sabers.tracked.bolts.width_m`
+
+By default, a tracked blade turns a bolt that passes within 0.1 meters of either side of the blade. This is the base width before Jedi Defense adds to it.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking default. Code: `sim::vr_tuning::VrTuning`.</sub>
+
+<a id="sabers-tracked-bolts-width-adv-m"></a>**Advanced Jedi Defense Width** = **0.1 m** · `sabers.tracked.bolts.width_adv_m`
+
+Advanced Jedi Defense adds 0.1 meters to either side of the base block width. This is the additional width, not the cumulative total.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking default. Code: `sim::vr_tuning::VrTuning`.</sub>
+
+<a id="sabers-tracked-bolts-width-master-m"></a>**Master Jedi Defense Width** = **0.1 m** · `sabers.tracked.bolts.width_master_m`
+
+Master Jedi Defense adds another 0.1 meters to either side, on top of the base and Advanced Jedi Defense widths. This is the additional width, not the cumulative total.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking default. Code: `sim::vr_tuning::VrTuning`.</sub>
+
+<a id="sabers-tracked-bolts-width-most"></a>**Most Block Width** = **1 meter** (`40 units`) · `sabers.tracked.bolts.width_most`
+
+The total block width, including Jedi Defense bonuses, is at most 40 units (1 meter) to either side of a tracked blade.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking default. Code: `sim::vr_tuning::VrTuning::bolt_width_at`.</sub>
+
+<a id="sabers-tracked-bolts-reflect"></a>**Bolt Reflection Chances** = **0% / 0% / 10% / 30%** (`0 / 0 / 10 / 30%`) · `sabers.tracked.bolts.reflect`
+
+no Jedi Defense **0%** · Jedi Defense **0%** · Advanced Jedi Defense **10%** · Master Jedi Defense **30%**
+
+A bolt turned by a tracked blade goes back at its shooter with these chances: 0% without Jedi Defense, 0% with Jedi Defense, 10% with Advanced Jedi Defense, and 30% with Master Jedi Defense.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking default. Code: `sim::vr_tuning::VrTuning`.</sub>
+
+<a id="sabers-tracked-bolts-deflect-degrees"></a>**Bolt Deflection Angles** = **20° / 60°** (`20 / 60°`) · `sabers.tracked.bolts.deflect_degrees`
+
+least **20°** · most **60°**
+
+A bolt turned by a tracked blade and not sent back at its shooter strays from its incoming direction by a random angle from 20° to 60°.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking behavior. Code: `combat_action::sabers::defence::deflected`.</sub>
+
+<a id="sabers-tracked-bolts-shield-before"></a>**Block Reach Before the Body** = **2.4 meters** (`96 units`) · `sabers.tracked.bolts.shield_before`
+
+A tracked blade held in front of its holder can turn a bolt up to 96 units (2.4 meters) before the bolt reaches the holder's body box.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking behavior. Code: `sim::world::sabers::Blades::shield`.</sub>
+
+<a id="sabers-tracked-bolts-shield-into"></a>**Block Reach Into the Body** = **0.46 meters** (`18 units`) · `sabers.tracked.bolts.shield_into`
+
+The space checked for a tracked blade extends 18 units (0.46 meters) into the holder's body box, so a blade held close across the chest can still turn a bolt.
+
+<sub>Source: the VR fork's existing 1:1 blaster-blocking behavior. Code: `sim::world::sabers::Blades::shield`.</sub>
 
 ## <a id="saber-moves"></a>Saber Moves
 
@@ -13245,6 +13305,20 @@ When more than one player is in a conversation, the reply a player takes is show
 A reply advances the story if it adds a quest, awards plot experience, or runs a script that may do either. The same is true if any of the next 4 lines it leads to does one of these things.
 
 <sub>Source: ours. Code: `sim::script::dialogue::story`.</sub>
+
+### <a id="dialogue-own-eyes"></a>Own-Eyes Conversations
+
+In the VR fork's own-eyes view, a conversation can turn people to face the
+player. When it ends, they turn back only if they are still near where they
+stood.
+
+<a id="dialogue-own-eyes-turn-back-within-m"></a>**Distance for Turning Back** = **0.5 m** · `dialogue.own_eyes.turn_back_within_m`
+
+A person turned by an own-eyes conversation turns back when it ends only while they are within 0.5 meters of where they stood.
+
+A person who moved farther away, is gone, or died keeps their current facing. This applies when the VR menu's own-eyes conversation setting turns people back.
+
+<sub>Source: the VR fork's existing own-eyes conversation behavior. Code: `sim::vr_tuning::turned_to_talk`.</sub>
 
 ### <a id="dialogue-clock"></a>Rounds and Turns
 

@@ -231,6 +231,24 @@ summary = "A reply advances the story if it adds a quest, awards plot experience
 source = "ours"
 see = "sim::script::dialogue::story"
 
+[own_eyes]
+title = "Own-Eyes Conversations"
+summary = """
+In the VR fork's own-eyes view, a conversation can turn people to face the
+player. When it ends, they turn back only if they are still near where they
+stood.
+"""
+
+[own_eyes.turn_back_within_m]
+name = "Distance for Turning Back"
+value = 0.5
+unit = "m"
+range = [0.0, 100.0]
+summary = "A person turned by an own-eyes conversation turns back when it ends only while they are within {dialogue.own_eyes.turn_back_within_m:bare} meters of where they stood."
+detail = "A person who moved farther away, is gone, or died keeps their current facing. This applies when the VR menu's own-eyes conversation setting turns people back."
+source = "the VR fork's existing own-eyes conversation behavior"
+see = "sim::vr_tuning::turned_to_talk"
+
 [clock]
 title = "Rounds and Turns"
 summary = """

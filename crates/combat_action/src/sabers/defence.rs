@@ -1106,10 +1106,8 @@ fn tracked_bolt_fate(
     BoltFate::Turned(way)
 }
 
-/// How far a bolt turned by a tracked blade (and not sent back) strays off
-/// the way it came, degrees: at random between these, so it flies off away
-/// from the holder and wide of the shooter.
-const DEFLECT_DEGREES: [f32; 2] = [20.0, 60.0];
+/// The angle a bolt turned by a tracked blade strays from its incoming direction.
+const DEFLECT_DEGREES: [f32; 2] = rules::sabers::tracked::bolts::DEFLECT_DEGREES;
 
 /// `came` (a unit way) turned back along itself and strayed at random by
 /// `DEFLECT_DEGREES` about it, never far down into the floor.

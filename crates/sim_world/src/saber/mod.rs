@@ -52,14 +52,6 @@ pub struct TrackedBlade {
     pub below: f32,
 }
 
-/// How far back along a bolt's way, from where it met a body's box, a
-/// tracked blade held in front of the body still turns it (units): the
-/// reach of an arm and a blade; and how far on into the box, to about the
-/// body's middle (JA's box reaches 15 units before it): a blade held close
-/// across the chest is inside the box.
-const SHIELD_BEFORE: f32 = 96.0;
-const SHIELD_INTO: f32 = 18.0;
-
 impl TrackedBlade {
     /// Its space's three ways (along the blade, across it, through it) and
     /// how far it reaches along each from the muzzle (from, to), the
@@ -89,8 +81,9 @@ impl Blades {
     /// Where a bolt that met `holder`'s body at `at`, flying along `way`
     /// (a unit way), passed through the space around one of `holder`'s
     /// tracked blades (`TrackedBlade`; the bolt's own `half` size added) on
-    /// its way there or on into the body's front (`SHIELD_INTO`): where it
-    /// came into it. A blade held before the body turns the bolt there,
+    /// its way there or on into the body's front
+    /// (`sabers.tracked.bolts.shield_into`): where it came into it. A blade
+    /// held before the body turns the bolt there,
     /// though the bolt met the body's box first.
     pub fn shield(
         &self,
@@ -101,8 +94,8 @@ impl Blades {
         book: &::rules::RuleBook,
     ) -> Option<Vec3> {
         use crate::math;
-        let from = math::mad(at, -SHIELD_BEFORE, way);
-        let to = math::mad(at, SHIELD_INTO, way);
+        let from = math::mad(at, -book.sabers.tracked.bolts.shield_before, way);
+        let to = math::mad(at, book.sabers.tracked.bolts.shield_into, way);
         let reach = book.sabers.bolts.blade_reach;
         self.1
             .iter()

@@ -35,6 +35,8 @@ fn modules(screens: &Path) -> String {
             }
             name.strip_suffix(".rs")
                 .filter(|module| *module != "mod")
+                // Included by `options.rs`, not a module of its own (VR fork).
+                .filter(|module| *module != "options_vr")
                 .map(str::to_string)
         })
         .collect();

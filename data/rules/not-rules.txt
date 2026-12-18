@@ -248,6 +248,7 @@ crates/combat_action/src/sabers/exchange.rs NO_ODDS  # the blank a side whose sw
 crates/sim_world/src/saber/duel.rs PLAIN_BLOCK_COST  # a unit: the factor of 1000 thousandths that leaves a block's cost as it is
 crates/combat_action/src/sabers/defence.rs EDGE_SLACK  # the rounding a bolt exactly on an arc's edge may fall short by, not a rule the game plays by
 crates/sim_world/src/saber/mod.rs REFLEX  # a save's index
+crates/sim_world/src/vr_tuning.rs TUNING_VERSION  # co-op tuning wire-format version, not a gameplay rule
 crates/sim_world/src/saber/moves.rs ALL  # a table of the quadrants (an enum's values)
 crates/sim_world/src/saber/moves.rs BROKEN_PARRY_AT  # the quadrants of the broken parries, in move order (the table's enumeration)
 crates/sim_world/src/saber/moves.rs GUARDS  # the five guard quadrants, in move order (the table's enumeration)

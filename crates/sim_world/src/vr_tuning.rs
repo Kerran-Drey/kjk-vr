@@ -69,6 +69,9 @@ pub struct VrTuning {
 
 impl Default for VrTuning {
     fn default() -> Self {
+        let advanced = rules::sabers::tracked::bolts::WIDTH_ADV_M / collision::UNIT;
+        let master = rules::sabers::tracked::bolts::WIDTH_MASTER_M / collision::UNIT;
+
         VrTuning {
             tracked_speed: rules::sabers::tracked::SPEED,
             tracked_gap_ms: rules::sabers::tracked::GAP_MS,
@@ -90,21 +93,19 @@ impl Default for VrTuning {
             bolt_any: true,
             bolt_width: BOLT_WIDTH,
             bolt_below: 0.0,
-            bolt_width_bonus: BOLT_WIDTH_BONUS,
+            bolt_width_bonus: [0.0, 0.0, advanced, advanced + master],
             bolt_reflect: BOLT_REFLECT,
             bolt_debug: false,
         }
     }
 }
 
-/// 1:1 blaster blocking's defaults: 10 cm either side of the blade (in
-/// units); Advanced Jedi Defense 10 cm more and Master 10 cm more again,
-/// never past `BOLT_WIDTH_MOST` (about a metre); bolts sent back at the
-/// shooter: none at the first level, then 10% and 30%.
-pub const BOLT_WIDTH: f32 = 0.1 / collision::UNIT;
-pub const BOLT_WIDTH_MOST: f32 = 40.0;
-pub const BOLT_WIDTH_BONUS: [f32; 4] = [0.0, 0.0, BOLT_WIDTH, BOLT_WIDTH * 2.0];
-pub const BOLT_REFLECT: [u32; 4] = [0, 0, 10, 30];
+/// The default base width of a tracked blade's bolt-blocking space.
+pub const BOLT_WIDTH: f32 = rules::sabers::tracked::bolts::WIDTH_M / collision::UNIT;
+/// The most that space reaches to either side of the blade.
+pub const BOLT_WIDTH_MOST: f32 = rules::sabers::tracked::bolts::WIDTH_MOST;
+/// The default chances that a turned bolt goes back at its shooter.
+pub const BOLT_REFLECT: [u32; 4] = rules::sabers::tracked::bolts::REFLECT;
 
 impl VrTuning {
     /// How far either side of a tracked blade a bolt is still turned at
@@ -224,9 +225,8 @@ struct Turned {
 
 static TALKED: RwLock<Vec<Turned>> = RwLock::new(Vec::new());
 
-/// How far (metres) a body may have gone from where it stood and still turn
-/// back.
-const STAYED_M: f32 = 0.5;
+/// How far a body may move from where it stood and still turn back.
+const STAYED_M: f32 = rules::dialogue::own_eyes::TURN_BACK_WITHIN_M;
 
 /// Notes, as conversation `talk` first turns body `who`, where it stands
 /// and faces; nothing while `talk_turns_back` is off.

@@ -1203,3 +1203,87 @@ range = [0, 5000]
 summary = "A new stroke of a blade in a tracked hand within {sabers.tracked.gap_ms:s} of the last is the same swing."
 source = "the owner's call, 2026-11-25 (VR)"
 see = "sim::vr_tuning::VrTuning"
+
+[tracked.bolts]
+title = "Blaster Bolts and Tracked Blades"
+summary = """
+A blade in a tracked hand can turn a blaster bolt before the bolt reaches
+its holder's body. The space around the blade, the defense feats, and the
+bolt's new direction use the rules below. These are the VR fork's 1:1
+blaster-blocking rules; the classic combat rules are separate.
+"""
+
+[tracked.bolts.width_m]
+name = "Base Block Width"
+value = 0.1
+unit = "m"
+range = [0.0, 1.0]
+summary = "By default, a tracked blade turns a bolt that passes within {sabers.tracked.bolts.width_m:bare} meters of either side of the blade. This is the base width before Jedi Defense adds to it."
+source = "the VR fork's existing 1:1 blaster-blocking default"
+see = "sim::vr_tuning::VrTuning"
+
+[tracked.bolts.width_adv_m]
+name = "Advanced Jedi Defense Width"
+value = 0.1
+unit = "m"
+range = [0.0, 0.5]
+summary = "Advanced Jedi Defense adds {sabers.tracked.bolts.width_adv_m:bare} meters to either side of the base block width. This is the additional width, not the cumulative total."
+source = "the VR fork's existing 1:1 blaster-blocking default"
+see = "sim::vr_tuning::VrTuning"
+
+[tracked.bolts.width_master_m]
+name = "Master Jedi Defense Width"
+value = 0.1
+unit = "m"
+range = [0.0, 0.5]
+summary = "Master Jedi Defense adds another {sabers.tracked.bolts.width_master_m:bare} meters to either side, on top of the base and Advanced Jedi Defense widths. This is the additional width, not the cumulative total."
+source = "the VR fork's existing 1:1 blaster-blocking default"
+see = "sim::vr_tuning::VrTuning"
+
+[tracked.bolts.width_most]
+name = "Most Block Width"
+value = 40.0
+unit = "units"
+range = [0.0, 100.0]
+summary = "The total block width, including Jedi Defense bonuses, is at most {sabers.tracked.bolts.width_most:bare} units ({sabers.tracked.bolts.width_most:m}) to either side of a tracked blade."
+source = "the VR fork's existing 1:1 blaster-blocking default"
+see = "sim::vr_tuning::VrTuning::bolt_width_at"
+
+[tracked.bolts.reflect]
+name = "Bolt Reflection Chances"
+type = "u32"
+value = [0, 0, 10, 30]
+labels = ["no Jedi Defense", "Jedi Defense", "Advanced Jedi Defense", "Master Jedi Defense"]
+unit = "%"
+range = [0, 100]
+summary = "A bolt turned by a tracked blade goes back at its shooter with these chances: {sabers.tracked.bolts.reflect[0]} without Jedi Defense, {sabers.tracked.bolts.reflect[1]} with Jedi Defense, {sabers.tracked.bolts.reflect[2]} with Advanced Jedi Defense, and {sabers.tracked.bolts.reflect[3]} with Master Jedi Defense."
+source = "the VR fork's existing 1:1 blaster-blocking default"
+see = "sim::vr_tuning::VrTuning"
+
+[tracked.bolts.deflect_degrees]
+name = "Bolt Deflection Angles"
+value = [20.0, 60.0]
+labels = ["least", "most"]
+unit = "°"
+range = [0.0, 90.0]
+summary = "A bolt turned by a tracked blade and not sent back at its shooter strays from its incoming direction by a random angle from {sabers.tracked.bolts.deflect_degrees[0]} to {sabers.tracked.bolts.deflect_degrees[1]}."
+source = "the VR fork's existing 1:1 blaster-blocking behavior"
+see = "combat_action::sabers::defence::deflected"
+
+[tracked.bolts.shield_before]
+name = "Block Reach Before the Body"
+value = 96.0
+unit = "units"
+range = [0.0, 200.0]
+summary = "A tracked blade held in front of its holder can turn a bolt up to {sabers.tracked.bolts.shield_before:bare} units ({sabers.tracked.bolts.shield_before:m}) before the bolt reaches the holder's body box."
+source = "the VR fork's existing 1:1 blaster-blocking behavior"
+see = "sim::world::sabers::Blades::shield"
+
+[tracked.bolts.shield_into]
+name = "Block Reach Into the Body"
+value = 18.0
+unit = "units"
+range = [0.0, 100.0]
+summary = "The space checked for a tracked blade extends {sabers.tracked.bolts.shield_into:bare} units ({sabers.tracked.bolts.shield_into:m}) into the holder's body box, so a blade held close across the chest can still turn a bolt."
+source = "the VR fork's existing 1:1 blaster-blocking behavior"
+see = "sim::world::sabers::Blades::shield"
