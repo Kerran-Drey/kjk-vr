@@ -6,7 +6,7 @@
 //! for where their hand is, whatever it holds hanging from it as the game
 //! hangs it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
@@ -93,6 +93,7 @@ pub(super) fn combat_tuning(settings: &VrSettings) -> sim::vr_tuning::VrTuning {
         rest_scale: settings.foe_rest_scale,
         rest_ms: ms(settings.foe_rest_min),
         own_idle: settings.own_idle >= 0.5,
+        talk_turns_back: settings.own_eyes_talk(),
         bolt_blocking: settings.bolt_blocking >= 0.5,
         bolt_width: settings.bolt_width / asset_ja::UNIT,
         bolt_below: settings.bolt_below / asset_ja::UNIT,
@@ -273,7 +274,7 @@ pub(super) fn others_posed(
     (mut changed, mut shown, mut rigs): (
         Local<body::Changed>,
         Local<BTreeMap<u8, Shown>>,
-        Local<HashMap<usize, Option<body::Rig>>>,
+        Local<body::ByBody<Option<body::Rig>>>,
     ),
 ) {
     changed.put_back(&mut transforms);
@@ -335,8 +336,7 @@ pub(super) fn others_posed(
             continue;
         };
         let Some(rig) = rigs
-            .entry(*model)
-            .or_insert_with(|| {
+            .of(*model, nodes, || {
                 let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
                 let rig = body::rig_of(ir);
                 if rig.is_none() {
@@ -347,7 +347,7 @@ pub(super) fn others_posed(
                 }
                 rig
             })
-            .and_then(|rig| rig.on(nodes))
+            .and_then(|rig| rig.as_ref()?.on(nodes))
         else {
             continue;
         };

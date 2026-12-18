@@ -40,7 +40,7 @@ pub(crate) fn looks(snapshot: &Snapshot, level: &sim::Level) -> Vec<(SimId, SimI
                 let (row, _) = sim::persona::dressed(snapshot, seat)?;
                 Some(scripts.head_arc(row))
             }
-            _ => Some(objects.of_entity(entity)?.body?.head_arc_h),
+            _ => creature_arc(&objects, entity),
         }
     };
     let mut looks = Vec::new();
@@ -64,6 +64,25 @@ pub(crate) fn looks(snapshot: &Snapshot, level: &sim::Level) -> Vec<(SimId, SimI
         }
     }
     looks
+}
+
+/// How far creature `entity`'s head turns (degrees, its `head_arc_h`).
+pub(crate) fn creature_arc(objects: &Instances, entity: &EntityState) -> Option<f32> {
+    Some(objects.of_entity(entity)?.body?.head_arc_h)
+}
+
+/// How far past what its head may turn (degrees) an onlooker of a
+/// first-person conversation (`immersive_talk`) still looks at the player,
+/// as far round as its head goes; one facing farther away looks on ahead,
+/// its head not wrung to its stop.
+const ONLOOKER_PAST_DEG: f32 = 35.0;
+
+/// Whether an onlooker with its head at `head`, facing `facing` (degrees),
+/// its head turning `arc` (degrees), looks at `at`.
+pub(crate) fn onlooker_turns(head: Vec3, facing: f32, at: Vec3, arc: f32) -> bool {
+    let to = (at - head).truncate();
+    let apart = ahead(facing).truncate().angle_to(to).abs().to_degrees();
+    apart <= arc + ONLOOKER_PAST_DEG
 }
 
 /// How fast (degrees a second, at most) a head turns toward whom its body

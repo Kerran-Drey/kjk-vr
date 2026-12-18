@@ -512,6 +512,19 @@ impl Step<'_> {
             .into_iter()
             .filter_map(|(who, to)| self.turn(who, to, c))
             .collect();
+        // The VR fork's: how each stood before, to turn back to as it ends
+        // (`end`), but the players.
+        for who in [listener, speaker] {
+            if let Some(thing) = self.view.thing(who)
+                && thing.persona.is_none()
+                && self.view.seat_of(who).is_none()
+                && turns.iter().any(
+                    |turn| matches!(turn, crate::script::Change::Face { who: turned, .. } if *turned == who),
+                )
+            {
+                crate::vr_tuning::turned_to_talk(c.id, who.0, thing.position, thing.yaw);
+            }
+        }
         self.out.changes.extend(turns);
     }
 

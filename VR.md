@@ -38,6 +38,8 @@ kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings 
 - **Turning:** smooth turning by default (120°/s). Snap turning, in 45° steps by default, is in the settings.
 - **Third person:** a long press of the menu button switches between first and third person. In third person with a gun out, you aim with the right controller.
 - **Scenes:** conversations and cutscenes play around you, or on a flat screen if you prefer. Movies always play on a screen. Swoop races and the Ebon Hawk's turret put you in the seat.
+- **Conversations through your own eyes:** your view stays your own while you talk, with no camera cuts, and the people you speak with look at you. The game's cameras still show the scenes you are not in. To get the game's cameras back for all conversations, set **Talk view** to Game cameras (VR: Consoles and talk). With cutscenes on the flat panel, conversations stay on the panel too.
+- **Diving and space suits** (KOTOR 1's Manaan sea floor and Leviathan space walk): you look out through a see-through helmet, and your view moves with the suit. In a suit you walk forward and back and turn, but do not step sideways. How clear the helmet is, how far back you sit in it and how much the view bobs are in VR: Comfort; turn **Suit view bob** down if you feel sick.
 - **Loading:** the world stays black until a level has fully loaded.
 
 ### Your body
@@ -137,7 +139,8 @@ Controllers without buttons the game uses lose those controls by default: Vive w
 - No shadows in the headset (the flat window has them).
 - In hands-only and weapons-only modes the hands' lighting may flicker.
 - A few of KOTOR 2's terminals move your character onto their spot when used. Your view stays put while the console is open, then catches up when it closes.
-- Some story moments are untested in VR: disguises and suits, the Handmaiden's sparring, the Leviathan's space suits, Malachor's Remote, party splits.
+- Some story moments are untested in VR: disguises, the Handmaiden's sparring, the suit on KOTOR 2's Peragus asteroid walk (it may show in third person), Malachor's Remote, party splits.
+- Scenes that the game stages with its own camera work still use the game's cameras, also with **Talk view** on Own eyes.
 - Comments you add to `vr.ini` by hand are lost when the in-game menu saves it.
 - Windows only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
 

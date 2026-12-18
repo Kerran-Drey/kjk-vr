@@ -59,6 +59,8 @@ kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings 
 - **Turning:** snap turning by default. Smooth turning (45–360°/s) is in the settings.
 - **Third person:** a long press of the menu button switches between first and third person. In third person with a gun out, you aim with the right controller.
 - **Scenes:** conversations and cutscenes play around you, or on a flat screen if you prefer. Movies always play on a screen. Swoop races and the Ebon Hawk's turret put you in the seat.
+- **Conversations through your own eyes:** your view stays your own while you talk, with no camera cuts, and the people you speak with look at you. The game's cameras still show the scenes you are not in. To get the game's cameras back for all conversations, set **Talk view** to Game cameras (VR: Consoles and talk). With cutscenes on the flat panel, conversations stay on the panel too.
+- **Diving and space suits** (KOTOR 1's Manaan sea floor and Leviathan space walk): you look out through a see-through helmet, and your view moves with the suit. In a suit you walk forward and back and turn, but do not step sideways. How clear the helmet is, how far back you sit in it and how much the view bobs are in VR: Comfort; turn **Suit view bob** down if you feel sick.
 
 ### Player body
 Choose one of three body modes:
@@ -144,7 +146,8 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 - Limited advanced graphics support: No raytraced shadows in the headset.
 - When loading a save, your player body may be turned in the wrong direction initially. You can reset this quickly by switching to third party camera and back.
 - In hands-only and weapons-only modes the hands' lighting may flicker.
-- Some story moments are untested in VR: disguises and suits, the Handmaiden's sparring, the Leviathan's space suits, Malachor's Remote, party splits.
+- Some story moments are untested in VR: disguises, the Handmaiden's sparring, the suit on KOTOR 2's Peragus asteroid walk (it may show in third person), Malachor's Remote, party splits.
+- Scenes that the game stages with its own camera work still use the game's cameras, also with **Talk view** on Own eyes.
 - PC only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
 
 ## FAQ

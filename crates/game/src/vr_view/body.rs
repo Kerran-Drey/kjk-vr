@@ -156,13 +156,46 @@ const NAMES: [[&[&str]; 3]; 2] = [
 /// weapon hangs from, its ready pose's turns under each hand.
 type RigidLogged = (usize, Option<String>, Option<[usize; 2]>);
 
-/// The own body's arms found (by the model's node names, kept per model).
+/// What was read of each body's model, kept by its model's index and its
+/// first node. The index alone says nothing: each area's scene counts its
+/// models anew, so one index is a companion here and the player there, and
+/// what was kept for the one gave the other wrong bones (arms torn from
+/// their shoulders, a saber that did not follow its hand).
+pub(super) struct ByBody<T>(HashMap<(usize, Entity), T>);
+
+impl<T> Default for ByBody<T> {
+    fn default() -> Self {
+        ByBody(HashMap::new())
+    }
+}
+
+/// Over this many bodies kept, those of scenes long gone are let go.
+const BODIES_KEPT: usize = 64;
+
+impl<T> ByBody<T> {
+    /// What is kept of the body of model `model` drawn by `nodes`, `read`
+    /// the first time.
+    pub(super) fn of(
+        &mut self,
+        model: usize,
+        nodes: &[Entity],
+        read: impl FnOnce() -> T,
+    ) -> Option<&mut T> {
+        let body = (model, *nodes.first()?);
+        if self.0.len() >= BODIES_KEPT && !self.0.contains_key(&body) {
+            self.0.clear();
+        }
+        Some(self.0.entry(body).or_insert_with(read))
+    }
+}
+
+/// The own body's arms found (by the model's node names, kept per body).
 pub(super) fn find_arms(
     held: Option<Res<OwnHeld>>,
     scene: Option<Res<crate::scene::SceneContent>>,
     settings: Res<super::VrSettings>,
     mut arms: ResMut<BodyArms>,
-    mut by_model: Local<HashMap<usize, Option<BodyIr>>>,
+    mut by_body: Local<ByBody<Option<BodyIr>>>,
     mut logged: Local<Option<RigidLogged>>,
 ) {
     let found = held
@@ -170,9 +203,8 @@ pub(super) fn find_arms(
         .and_then(|held| held.kotor.as_ref())
         .and_then(|(model, nodes)| {
             let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
-            let found = by_model
-                .entry(*model)
-                .or_insert_with(|| {
+            let found = by_body
+                .of(*model, nodes, || {
                     let Some(arms) = arms_of(ir) else {
                         // What it has instead, to name them by.
                         let armish: Vec<&str> = (ir.nodes.iter())
@@ -206,7 +238,7 @@ pub(super) fn find_arms(
                                 .collect()
                         }),
                     })
-                })
+                })?
                 .clone();
             let found = found?;
             let both = found.arms;
@@ -554,6 +586,12 @@ fn in_lock(
     })
 }
 
+/// The farthest a suit is moved to have its helmet round the player's head
+/// (metres), over what any body is (`body_follow`): how far its walk leans.
+const SUIT_FOLLOW_M: f32 = 0.5;
+/// How often a suit's lean is logged (seconds).
+const SUIT_LOG_S: f32 = 2.0;
+
 /// The body scaled, moved under the head, its torso turned, its arms
 /// reaching for the controllers (`full_body`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -574,19 +612,21 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log): (
+    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log, mut suit_log): (
         Local<Changed>,
         Local<f32>,
         Local<[Option<Vec3>; 2]>,
         Local<f32>,
         Local<f32>,
+        Local<f32>,
     ),
     mut nudge: ResMut<LockNudge>,
-    (swap, doors, heights, console_hold): (
+    (swap, doors, heights, console_hold, suit): (
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::sim_host::PresentedDoors>>,
         Option<Res<crate::cast::BodyHeights>>,
         Res<super::ConsoleHold>,
+        Res<super::helmet::Suit>,
     ),
 ) {
     changed.put_back(&mut transforms);
@@ -700,6 +740,38 @@ pub(super) fn reach(
         if let Ok(mut local) = transforms.get_mut(torso) {
             local.rotation =
                 (over.to_scale_rotation_translation().1.inverse() * turned).normalize();
+        }
+    }
+    // A suit's helmet round the head, however the suit leans and twists:
+    // its own eyes under the player's, where a body has its shoulders.
+    let in_helmet = suit.eyes(&settings, |bone| world(bone, &transforms));
+    if let (Some(now), Some(head_at), Some(over)) = (
+        in_helmet,
+        head_at,
+        (parents.get(body).ok()).and_then(|parent| world(parent.parent(), &transforms)),
+    ) {
+        let apart = head_at + console_hold.0 - now;
+        let across = Vec3::new(apart.x, 0.0, apart.z);
+        let off = across.clamp_length_max(SUIT_FOLLOW_M);
+        // Up or down as far as the player's eye height is set off the
+        // character's (`eye_height`, `eye_offset`): the helmet goes with it.
+        let lift = super::standing_eyes(heights.as_deref(), who, &settings)
+            .map_or(0.0, |(own, wanted)| wanted - own);
+        // Each `SUIT_LOG_S`, what it took: for tuning from a player's log.
+        *suit_log += time.delta_secs();
+        if *suit_log >= SUIT_LOG_S {
+            *suit_log = 0.0;
+            info!(
+                "vr: in a suit: the helmet leans {:.0} degrees; moved {:.2} m back and {:.2} m right to the head, {:.2} m short; the head {:.2} m over its eyes",
+                (suit.lean(|bone| world(bone, &transforms))).unwrap_or(0.0),
+                off.dot(back),
+                off.dot(right),
+                (across - off * w).length(),
+                apart.y - lift,
+            );
+        }
+        if let Ok(mut root) = transforms.get_mut(body) {
+            root.translation += over.inverse().transform_vector3((off + up * lift) * w);
         }
     }
     // The shoulders as far apart as asked.
@@ -1691,6 +1763,91 @@ pub(super) fn reach_other(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asset_odyssey::model::ModelIr;
+
+    /// A person's arms after `before` other nodes: where its arms stand in
+    /// the node list is its own.
+    fn person(name: &str, before: usize) -> ModelIr {
+        use asset_odyssey::model::{IDENTITY, NodeIr};
+        let node = |name: String, parent: Option<usize>, at: [f32; 3]| {
+            let mut world = IDENTITY;
+            for (row, at) in at.into_iter().enumerate() {
+                world[row][3] = at;
+            }
+            NodeIr {
+                name,
+                parent,
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                world,
+                animated: true,
+            }
+        };
+        let mut nodes = vec![node("root".into(), None, [0.0; 3])];
+        for n in 0..before {
+            nodes.push(node(format!("other{n}"), Some(0), [0.0; 3]));
+        }
+        for (side, x) in [("r", 0.2), ("l", -0.2)] {
+            for (part, (bone, up)) in [("bicep_g", 1.4), ("forearm_g", 1.1), ("hand_g", 0.9)]
+                .into_iter()
+                .enumerate()
+            {
+                let parent = if part == 0 { 0 } else { nodes.len() - 1 };
+                nodes.push(node(format!("{side}{bone}"), Some(parent), [x, 0.0, up]));
+            }
+        }
+        ModelIr {
+            name: name.into(),
+            supermodel: None,
+            nodes,
+            meshes: vec![],
+            lights: vec![],
+            emitters: vec![],
+            animations: vec![],
+            animation_scale: 1.0,
+            affected_by_fog: true,
+            refusals: vec![],
+            folded: vec![],
+        }
+    }
+
+    /// A scene with `ir` as its one model.
+    fn scene_of(ir: ModelIr) -> crate::scene::SceneContent {
+        crate::scene::SceneContent(Box::new(crate::viewer::LoadedScene {
+            models: vec![crate::viewer::Placed::at(ir, [0.0; 3])],
+            ..default()
+        }))
+    }
+
+    /// Another area's scene has another body under the same model index: the
+    /// arms are that body's, not those of the one before.
+    #[test]
+    fn the_arms_are_the_body_s_in_each_scene() {
+        let mut app = App::new();
+        app.init_resource::<BodyArms>()
+            .init_resource::<super::super::VrSettings>()
+            .add_systems(Update, find_arms);
+        for (name, before) in [("pfbim", 2), ("pmbim", 7), ("pfbim", 2)] {
+            let ir = person(name, before);
+            let nodes: Vec<Entity> = (ir.nodes.iter())
+                .map(|_| app.world_mut().spawn_empty().id())
+                .collect();
+            let at = |bone: &str| nodes[ir.node_index(bone).expect(bone)];
+            let wanted = [
+                ["rbicep_g", "rforearm_g", "rhand_g"].map(at),
+                ["lbicep_g", "lforearm_g", "lhand_g"].map(at),
+            ];
+            app.insert_resource(scene_of(ir)).insert_resource(OwnHeld {
+                kotor: Some((0, nodes)),
+                ..default()
+            });
+            app.update();
+            let arms = app.world().resource::<BodyArms>().arms.clone();
+            let found = arms.expect("a person's arms");
+            let found = [0, 1].map(|n| [found[n].bicep, found[n].forearm, found[n].hand]);
+            assert_eq!(found, wanted, "{name}");
+        }
+    }
 
     #[test]
     fn an_arm_out_of_reach_stretches_to_the_hand() {

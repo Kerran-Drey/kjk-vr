@@ -2748,7 +2748,7 @@ fn draw(
         mut steps,
         doors,
         mut loose,
-        eyes_kept,
+        (eyes_kept, mut immersive),
     ): (
         ResMut<DumpFacts>,
         Res<DumpDue>,
@@ -2768,7 +2768,10 @@ fn draw(
         ResMut<crate::ambience::ClipSteps>,
         Res<crate::sim_host::PresentedDoors>,
         ResMut<crate::loose_parts::Solving>,
-        Option<Res<crate::dialogue_view::ComputersKeepTheEyes>>,
+        (
+            Option<Res<crate::dialogue_view::ComputersKeepTheEyes>>,
+            Option<ResMut<crate::immersive_talk::Immersive>>,
+        ),
     ),
     mut commands: Commands,
 ) {
@@ -3066,11 +3069,15 @@ fn draw(
     // A watching seat (no body of its own, or down) aims at nothing.
     let watching = view.watched != view.me;
     let in_dialogue = talk_shown(view, seat.0).is_some();
+    // A conversation may run through the player's own eyes
+    // (`immersive_talk`): its eye stays planned, and whether the line at
+    // hand is seen through them or filmed is decided below. A filmed
+    // conversation keeps the eye out of `cast.draw` (the body filter's
+    // `talk.is_none()` below takes the view out of first person).
     let may_first = view.camera_mode == CameraMode::First
         && !watching
         && !view.fixed
-        && photo.is_none()
-        && !in_dialogue;
+        && photo.is_none();
     // The own gun is held up before the eyes the player looks through, as
     // they are planned for this frame before the body is posed
     // (`first_person::FirstPerson::plan`). The camera takes the same eyes
@@ -3097,7 +3104,13 @@ fn draw(
         view.first.kept(kept);
         Some(kept)
     });
-    view.cast.eye = planned;
+    // The eye is given to `cast` only where it is looked through: not in a
+    // conversation filmed by the game, and in one through the own eyes
+    // (`immersive_talk`) only from the frame it runs through them
+    // (`immersive.on`, as last frame decided).
+    view.cast.eye = planned.filter(|_| {
+        !in_dialogue || immersive.as_deref().is_some_and(|immersive| immersive.on)
+    });
     // Sync dismemberment settings & own player id for swing-accurate severing.
     view.cast.ragdolls.dismember_mode = duel_opts
         .as_deref()
@@ -3146,6 +3159,13 @@ fn draw(
         own_kick.as_ref().map(|(shooting, _)| shooting),
         own_kick.map_or(0.0, |(_, ms)| ms),
     );
+    // Whom a first-person conversation is held with, as of last frame
+    // (`immersive_talk`): those in it look at its eyes.
+    view.cast.talked_to = immersive
+        .as_deref()
+        .filter(|immersive| immersive.on)
+        .zip(view.me)
+        .map(|(immersive, me)| (me, immersive.eyes, immersive.onlookers.clone()));
     // The bolts that struck bodies lately: the bodies flinch from them.
     view.cast.bolt_hits = bolt_hits.map_or_else(Vec::new, |hits| hits.0.clone());
     let posed = view.cast.draw(
@@ -3354,7 +3374,7 @@ fn draw(
         + stim
             .as_deref()
             .map_or(0.0, crate::stim_fx::StimFx::fov_kick);
-    let talk = (!view.fixed && !computer_kept)
+    let mut talk = (!view.fixed && !computer_kept)
         .then(|| {
             talk_camera(
                 view,
@@ -3374,6 +3394,32 @@ fn draw(
             )
         })
         .flatten();
+    // A conversation the player takes part in, seen through its own eyes
+    // (the VR fork's, `immersive_talk`), in first person: the game's shot
+    // put by, for when its eyes cannot be found.
+    let own_eyes = match (immersive.as_deref_mut(), view.me) {
+        (Some(immersive), Some(me)) => match talk_shown(view, seat.0) {
+            Some(shown)
+                if view.camera_mode == CameraMode::First
+                    && !computer_talk
+                    && !view.fixed
+                    && !watching
+                    && photo.is_none() =>
+            {
+                let camera = talk.map(|(eye, ..)| Vec3::from_array(eye));
+                view.history.last().is_some_and(|latest| {
+                    immersive.decide((latest, &view.level), shown, me, camera)
+                })
+            }
+            Some(_) => false,
+            None => {
+                immersive.over();
+                false
+            }
+        },
+        _ => false,
+    };
+    let filmed = if own_eyes { talk.take() } else { None };
     // The own eyes while the player looks through them: its own body, not
     // watching (down or bodiless), no conversation, `camera` command or
     // photo mode holding the view.
@@ -3449,17 +3495,27 @@ fn draw(
         let tall = (fov / 2.0).to_radians().tan();
         view.cast.eye_view = [tall, tall * aspect];
     }
+    let own_eyes = own_eyes && first.is_some();
+    if !own_eyes && filmed.is_some() {
+        talk = filmed;
+    }
+    if let Some(immersive) = immersive.as_deref_mut()
+        && immersive.on != own_eyes
+    {
+        immersive.on = own_eyes;
+    }
+    let talking = talk.is_some() || own_eyes;
     // The own gun's kick turns the view with the line its shots leave
     // along (`sim::combat::bloom`).
     let own = view
         .me
-        .filter(|_| !watching && talk.is_none())
+        .filter(|_| !watching && !talking)
         .and_then(|me| own_shooting(view, me));
     // The own blaster's crosshair, through this frame's field of view.
     if let Some(fire) = fire.as_deref_mut() {
         let own = view
             .me
-            .filter(|_| !watching && talk.is_none())
+            .filter(|_| !watching && !talking)
             .and_then(|me| own_at(view, me));
         // Looking around through the own eyes, the crosshair is gone: the
         // gun still aims where the body faces.
@@ -3585,7 +3641,7 @@ fn draw(
     // out, and the camera beside it would skew the line).
     camera_aim.0 = aim
         .0
-        .filter(|_| talk.is_none() && !view.fixed && !view.loose)
+        .filter(|_| !talking && !view.fixed && !view.loose)
         .map_or([0; 3], |look| {
             let player = sim::motion::MotionState {
                 origin: at.origin,

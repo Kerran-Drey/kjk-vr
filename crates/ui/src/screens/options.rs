@@ -2558,9 +2558,18 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
 /// The VR fork's rows greyed while what they tune is off: 1:1 blaster
 /// blocking's own rows while it is off; the eyes' size while no upscaler
 /// of the headset's own draws them (`Upscaler` Off, or Same as window,
-/// which takes the window's size).
+/// which takes the window's size); a suit's helmet and the view's place in
+/// it without the full body; conversations' view while scenes show on the
+/// flat panel.
 fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
+    let number = |key: &str| {
+        (vm.settings.get(key))
+            .and_then(|value| value.parse::<f32>().ok())
+            .map(|value| value.round() as i32)
+    };
     match key {
+        "vr.suit_helmet" | "vr.suit_back" => matches!(number("vr.full_body"), Some(0 | 2)),
+        "vr.talk_first_person" => number("vr.flat_scenes") == Some(1),
         "vr.eye_scale" => !matches!(
             vm.settings
                 .get("vr.eye_upscale")
@@ -3380,6 +3389,22 @@ mod vr_tests {
             assert_eq!(vr_greyed(&vm, "vr.eye_scale"), greyed, "{upscaler}");
         }
         assert!(!vr_greyed(&vm, "vr.eye_upscale"));
+    }
+
+    #[test]
+    fn rows_are_greyed_while_what_they_need_is_off() {
+        let mut vm = ViewModel::default();
+        let suit = ["vr.suit_helmet", "vr.suit_back"];
+        assert!(!suit.iter().any(|key| vr_greyed(&vm, key)), "unset");
+        for (body, greyed) in [("0", true), ("1", false), ("2", true)] {
+            vm.settings.insert("vr.full_body".into(), body.into());
+            assert!(suit.iter().all(|key| vr_greyed(&vm, key) == greyed));
+            assert!(!vr_greyed(&vm, "vr.suit_bob"), "the view rides any body");
+        }
+        for (flat, greyed) in [("0", false), ("1", true)] {
+            vm.settings.insert("vr.flat_scenes".into(), flat.into());
+            assert_eq!(vr_greyed(&vm, "vr.talk_first_person"), greyed);
+        }
     }
 
     #[test]

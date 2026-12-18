@@ -463,7 +463,7 @@ fn read_chars(library: &super::Library, node: &Node) -> u64 {
 /// Whether a node says nothing: no text (`Node::is_silent`), or only
 /// developer notes (`tlk::unbraced`), as TSL's lone replies of `101awake`
 /// and `003disci` (`{camera 33}`) are. Such a reply is taken, not offered.
-pub(super) fn says_nothing(library: &super::Library, node: &Node) -> bool {
+pub fn says_nothing(library: &super::Library, node: &Node) -> bool {
     node.is_silent() || said_text(library, node).is_empty()
 }
 
@@ -1619,6 +1619,18 @@ impl Step<'_> {
         // unless its end script plays something else on their bodies.
         let c = self.state.talk.conversations.remove(at);
         self.state.talk.pending_entry.remove(&id);
+        // The VR fork's: those it turned turn back, before its end script,
+        // whose own turns then win.
+        let back = crate::vr_tuning::turn_back(id, |who| {
+            let thing = self.view.thing(ObjectId(who))?;
+            (!thing.dead()).then_some(thing.position)
+        });
+        self.out
+            .changes
+            .extend(back.into_iter().map(|(who, yaw)| super::Change::Face {
+                who: ObjectId(who),
+                yaw,
+            }));
         // The screen goes back with it: TSL's `CGuiInGame::CloseDialog`
         // disables the video effect, whoever enabled it.
         self.out.video_effect = Some(None);

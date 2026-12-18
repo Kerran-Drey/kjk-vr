@@ -944,6 +944,11 @@ fn talk_height(body: usize, scene: &LoadedScene) -> Option<f32> {
 /// the body holds, hung at its hands, does not count.
 fn model_height(body: usize, scene: &LoadedScene) -> Option<f32> {
     let body_model = scene.models.get(body)?;
+    // A suit's own helmet reaches over its wearer's head (K1's two suits
+    // only; every other body is measured as below).
+    if let Some(height) = crate::first_person::wearer_height(&body_model.ir) {
+        return Some(height);
+    }
     let head_hook = body_model.ir.node_index(hooks::HEAD_HOOK);
     let hung = scene
         .models
@@ -3790,6 +3795,10 @@ pub struct Cast {
     /// (`play_view::camera_turn`). The gun held up before the eyes turns
     /// with it, so it keeps its place in the view (`gun_aim`).
     pub eye_turn: [f32; 2],
+    /// A first-person conversation's (`immersive_talk`): the player, where
+    /// its headset's eyes are (game space, metres), which those looking at
+    /// it look at, and who looks on at it beside the line's two.
+    pub talked_to: Option<(SimId, Option<Vec3>, Vec<SimId>)>,
     /// The floors the scene's rooms draw (`drawn_floor`), found once a
     /// scene (`seed`; the scene's name and room count): what feet stand on
     /// (`foot_plant`).
@@ -3944,6 +3953,7 @@ impl Cast {
             embattled_cache: None,
             eye_view: EYE_VIEW,
             eye_turn: [0.0; 2],
+            talked_to: None,
             camera: None,
             drawn_floor: Default::default(),
             bolt_hits: Vec::new(),
@@ -5675,7 +5685,12 @@ impl Cast {
                 Some((id, offset))
             })
             .collect();
+        let talked_to = self.talked_to.take();
         let head_world = |id: SimId, origin: [f32; 3]| {
+            // The player of a first-person conversation: its own eyes.
+            if let Some((_, Some(eyes), _)) = talked_to.as_ref().filter(|(me, ..)| *me == id) {
+                return *eyes;
+            }
             soles(origin)
                 + heads
                     .get(&id)
@@ -5819,6 +5834,25 @@ impl Cast {
             } else {
                 None
             };
+            // Onlookers of a first-person conversation, at the player.
+            let talk_look = talk_look.or_else(|| {
+                let (me, _, onlookers) = talked_to.as_ref().filter(|_| head_look)?;
+                if still || !at.alive || blasted.is_some() || !onlookers.contains(&id) {
+                    return None;
+                }
+                let newest = newest?;
+                let objects = objects.get_or_init(|| Instances::in_snapshot(level, newest));
+                let arc = head_look::creature_arc(objects, entity(newest, id)?)
+                    .filter(|arc| *arc > 0.0)?;
+                let facing = member.figure.yaw().unwrap_or(at.view[1]);
+                let eyes = head_of(*me)?;
+                let head = head_world(id, at.origin);
+                head_look::onlooker_turns(head, facing, eyes, arc).then_some(Gaze {
+                    at: eyes,
+                    arc: (arc, arc_v),
+                    speed: head_look::TALK_TURN_DEG_S,
+                })
+            });
             let glancing = newest.filter(|_| head_look).and_then(|newest| {
                 let entity = entity(newest, id)?;
                 let player = matches!(entity.kind, Kind::Avatar(_)) || newest.played(entity);

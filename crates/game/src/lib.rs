@@ -147,6 +147,7 @@ pub mod holo_view;
 pub mod holster_view;
 mod hud;
 pub mod hud_api;
+pub mod immersive_talk;
 pub mod import_verbs;
 pub mod installs;
 mod ja_footsteps;
