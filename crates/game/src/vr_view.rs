@@ -499,7 +499,11 @@ fn play_scheme(
         ResMut<TriggerHeld>,
         Res<hands::TwoHanded>,
     ),
-    (classic, open): (Res<classic::ClassicVr>, Option<Res<crate::ui_view::UiOpen>>),
+    (classic, open, pad_map): (
+        Res<classic::ClassicVr>,
+        Option<Res<crate::ui_view::UiOpen>>,
+        Option<Res<crate::pad::PadMap>>,
+    ),
 ) {
     let dt = time.delta_secs();
     // Classic KOTOR combat in play: the right hand points (`classic`), and
@@ -593,8 +597,14 @@ fn play_scheme(
         (false, true) => vec![GamepadButton::South],
         (false, false) => Vec::new(),
     };
-    // Classic KOTOR combat's buttons (`scheme::Does::Pad`).
-    for button in &out.pad {
+    // Classic KOTOR combat's buttons (`scheme::Does::Pad`), with the pad's
+    // modifier for KOTOR's menu by the portrait (`scheme::Does::PadShifted`).
+    let modifier = out.shift.then(|| {
+        pad_map
+            .as_deref()
+            .map_or(GamepadButton::LeftTrigger, crate::pad::PadMap::modifier)
+    });
+    for button in modifier.iter().chain(&out.pad) {
         if !wanted.contains(button) {
             wanted.push(*button);
         }
@@ -1993,14 +2003,35 @@ fn upscale_eyes(
 /// `hud_scale` times as large about its middle (`settings`).
 /// Each image cut in the HUD's three columns, the outer two pushed out,
 /// all three scaled.
+///
+/// Classic KOTOR combat's (`classic`): one column, the whole image, as the
+/// middle one stands, and hung past the panel at the target's depth
+/// (`vr::Mount::Far`): what it floats over the world (the target's action
+/// boxes, the enemies' bars) stays whole and over what it is drawn over,
+/// at its depth; cut in columns, the boxes were cut where they part.
 fn hud_pieces(
     images: &[Handle<Image>],
     settings: &VrSettings,
     (bubble, kept): (Option<Rect>, &[Rect]),
     holes: &[Rect],
+    classic: bool,
 ) -> Vec<vr::Piece> {
     let scale = settings.hud_scale;
-    let columns = columns(settings);
+    let columns: Vec<(Rect, f32)> = if classic {
+        vec![(Rect::new(0.0, 0.0, 1.0, 1.0), 0.0)]
+    } else {
+        columns(settings).to_vec()
+    };
+    let mount = if classic {
+        vr::Mount::Far
+    } else {
+        vr::Mount::Panel
+    };
+    let middle = columns
+        .iter()
+        .copied()
+        .find(|(column, _)| (column.min.x..=column.max.x).contains(&0.5))
+        .unwrap_or(columns[0]);
     let screens = images.last();
     let mut pieces: Vec<vr::Piece> = images
         .iter()
@@ -2012,15 +2043,16 @@ fn hud_pieces(
                 .chain(kept.iter().copied())
                 .collect();
             columns.iter().flat_map(move |(column, shift)| {
-                without_all(*column, &cut)
-                    .into_iter()
-                    .map(move |part| column_piece(image, *column, *shift, scale, part))
+                without_all(*column, &cut).into_iter().map(move |part| vr::Piece {
+                    mount,
+                    ..column_piece(image, *column, *shift, scale, part)
+                })
             })
         })
         .collect();
     // The bubble whole, where the middle column would draw it.
     if let (Some(bubble), Some(screens)) = (bubble, screens) {
-        pieces.push(column_piece(screens, columns[1].0, 0.0, scale, bubble));
+        pieces.push(column_piece(screens, middle.0, 0.0, scale, bubble));
     }
     // The kept whole, so too, each where the column its middle stands in
     // would draw it (from both images, as the columns are).
@@ -2029,7 +2061,7 @@ fn hud_pieces(
             .iter()
             .copied()
             .find(|(column, _)| (column.min.x..=column.max.x).contains(&part.center().x))
-            .unwrap_or(columns[1]);
+            .unwrap_or(middle);
         pieces.extend(
             images
                 .iter()
@@ -2423,10 +2455,11 @@ fn feed_panel(
     >,
     mut copies: Query<(&mut Projection, &mut Transform, &mut RenderLayers), With<VrHudCamera>>,
     hud: Option<Res<VrHud>>,
-    (open, wheel, classic): (
+    (open, wheel, classic, targeted): (
         Option<Res<crate::ui_view::UiOpen>>,
         Option<Res<crate::hud_api::ActionWheelState>>,
         Res<classic::ClassicVr>,
+        Option<Res<crate::target_view::Targeted>>,
     ),
     settings: Res<VrSettings>,
     (mut ui_state, windows): (
@@ -2730,7 +2763,7 @@ fn feed_panel(
         // transition panel (across the middle column's edges), the status
         // icons (over the minimap's corner, which hangs elsewhere).
         let kept = merged(label.into_iter().chain(status).chain(summary));
-        let mut pieces = hud_pieces(&images, &settings, (bubble, &kept), &holes);
+        let mut pieces = hud_pieces(&images, &settings, (bubble, &kept), &holes, classic.on);
         // The kept parts drawn last (over the minimap, the bar and the
         // portraits, which stand by them).
         let kept_pieces = pieces.split_off(pieces.len() - kept.len() * images.len());
@@ -2763,6 +2796,16 @@ fn feed_panel(
         pieces
     };
     panel.mounts = mounts(&settings);
+    // Classic KOTOR combat's floating HUD at the target's depth
+    // (`hud_pieces`): its menu point, where its action boxes stand.
+    let far = targeted
+        .as_deref()
+        .filter(|_| classic.play)
+        .and_then(crate::target_view::Targeted::menu_point)
+        .map(|point| crate::scene::game_to_bevy() * Vec3::from_array(point));
+    if panel.far != far {
+        panel.far = far;
+    }
     // Both hands on a gun: the crosshair along its barrel, the way both
     // hands point it, not the right controller's.
     if two_handed.0
@@ -3878,7 +3921,7 @@ mod piece_tests {
         // The panel keeps none of the holes.
         let map = Rect::new(0.02, 0.02, 0.2, 0.3);
         let holes = [map, crosshair];
-        let pieces = hud_pieces(&[image.clone()], &settings, (None, &[]), &holes);
+        let pieces = hud_pieces(&[image.clone()], &settings, (None, &[]), &holes, false);
         for piece in &pieces {
             assert_eq!(piece.mount, vr::Mount::Panel);
             for hole in holes {

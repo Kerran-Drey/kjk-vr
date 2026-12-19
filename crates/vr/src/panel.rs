@@ -53,6 +53,11 @@ pub enum Mount {
     RightWrist,
     /// Along the right hand's aim (a crosshair).
     RightAim,
+    /// On the panel as seen from between the eyes, but pushed out along
+    /// those lines of sight to stand as far as `VrPanel::far` (no nearer
+    /// than the panel): a piece of the panel that floats over what is
+    /// there, at its depth. Its `at` and `size` are the panel's.
+    Far,
 }
 
 impl Mount {
@@ -266,6 +271,9 @@ pub struct VrPanel {
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
     pub mounts: [Transform; 4],
+    /// The point in the world (Bevy's space) the `Mount::Far` pieces stand
+    /// as far as; none, on the panel.
+    pub far: Option<Vec3>,
     /// Set, the panel stands as a console instead (a computer's screen):
     /// how far before the head and how wide (metres), how far lower, and
     /// its angle to the floor (degrees: 90 upright, less leaning back).
@@ -408,6 +416,9 @@ struct Panel {
     /// A dark backing behind the images while the panel has focus (a menu
     /// open), so the screens read over a bright world.
     backing: Entity,
+    /// Where the `Mount::Far` pieces hang: the panel pushed out from
+    /// between the eyes (`place`).
+    far: Entity,
     /// Where it faces (radians, as `yaw_of`), and where it swings to.
     yaw: f32,
     toward: f32,
@@ -520,7 +531,7 @@ fn make(
         || wanted
             .pieces
             .iter()
-            .all(|piece| piece.mount == Mount::Panel);
+            .all(|piece| piece.mount.hung().is_none());
     if let Some((_, current)) = &panel
         && anchored
         && current.quads.len() == wanted.pieces.len()
@@ -574,6 +585,7 @@ fn make(
                 commands.entity(quad.entity).despawn();
             }
             commands.entity(panel.backing).despawn();
+            commands.entity(panel.far).despawn();
             (entity, (panel.yaw, panel.placed))
         }
         None => {
@@ -601,8 +613,14 @@ fn make(
             ChildOf(entity),
         ))
         .id();
+    let far = commands
+        .spawn((Transform::default(), Visibility::Inherited, ChildOf(entity)))
+        .id();
     // A mounted piece's anchor (none yet: on the panel meanwhile).
     let hung_from = |mount: Mount| {
+        if mount == Mount::Far {
+            return Some(far);
+        }
         let n = mount.hung()?;
         anchors
             .iter()
@@ -664,6 +682,7 @@ fn make(
     commands.entity(entity).insert(Panel {
         quads,
         backing,
+        far,
         yaw: placed.0,
         toward: placed.0,
         focused: false,
@@ -841,12 +860,16 @@ fn follow(yaw: f32, toward: f32, head: f32, snap: bool) -> (f32, f32) {
     (wrapped(yaw + wrapped(toward - yaw) * SWING), toward)
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn place(
     wanted: Res<VrPanel>,
     eyes: Query<(&XrCamera, &Transform, Option<&RenderLayers>), Without<Panel>>,
     mut panels: Query<(&mut Panel, &mut Transform, &mut Visibility)>,
     mut backings: Query<&mut Visibility, (Without<Panel>, Without<XrCamera>)>,
+    (roots, mut fars): (
+        Query<&GlobalTransform, With<XrTrackingRoot>>,
+        Query<&mut Transform, (Without<Panel>, Without<XrCamera>)>,
+    ),
     time: Res<Time>,
     mut since: Local<f32>,
     tuning: Res<crate::VrTuning>,
@@ -925,6 +948,19 @@ fn place(
             here
         }
     };
+    // The far pieces' place: the panel pushed out from between the eyes
+    // to the far point's depth (the play space's: the world's point taken
+    // in through the tracking root).
+    let far_point = wanted
+        .far
+        .zip(roots.single().ok())
+        .map(|(point, root)| root.affine().inverse().transform_point3(point));
+    let far_place = far_place(&place, between, far_point);
+    if let Ok(mut far) = fars.get_mut(panel.far)
+        && *far != far_place
+    {
+        *far = far_place;
+    }
     visibility.set_if_neq(if wanted.shown && !panel.quads.is_empty() {
         Visibility::Inherited
     } else {
@@ -953,9 +989,55 @@ fn place(
     }
 }
 
+/// The furthest the far pieces stand from between the eyes, as a share
+/// of the panel's distance.
+const FAR_MOST: f32 = 40.0;
+
+/// Where the far pieces' anchor stands under the panel placed at `panel`
+/// (the play space), for the eyes between at `eyes` and the far point at
+/// `far` (both the play space): the panel grown about the eyes, so that a
+/// piece seen from there covers what it covered, as far off as the point
+/// stands beyond the panel's plane. Not nearer than the panel; on it with
+/// no point, or the eyes behind it.
+fn far_place(panel: &Transform, eyes: Vec3, far: Option<Vec3>) -> Transform {
+    let to_local = panel.compute_affine().inverse();
+    let e = to_local.transform_point3(eyes);
+    let Some(t) = far.map(|far| to_local.transform_point3(far)) else {
+        return Transform::default();
+    };
+    if e.z <= 1e-4 {
+        return Transform::default();
+    }
+    let k = ((e.z - t.z) / e.z).clamp(1.0, FAR_MOST);
+    Transform::from_translation(e * (1.0 - k)).with_scale(Vec3::splat(k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A far piece covers, seen from between the eyes, what it covers on
+    /// the panel, and stands at the far point's depth.
+    #[test]
+    fn a_far_piece_is_seen_where_the_panel_would_show_it_at_the_far_depth() {
+        let panel = Transform::from_xyz(0.0, 1.5, -1.7)
+            .with_rotation(Quat::from_rotation_y(0.3))
+            .with_scale(Vec3::new(2.0, 1.125, 1.0));
+        let eyes = Vec3::new(0.1, 1.6, 0.0);
+        let far = panel.transform_point(Vec3::new(0.1, -0.2, -6.0));
+        let anchor = far_place(&panel, eyes, Some(far));
+        let on_panel = Vec3::new(0.3, 0.1, 0.0);
+        let seen = |at: Vec3| (at - eyes).normalize();
+        let pushed = panel.transform_point(anchor.transform_point(on_panel));
+        assert!(seen(pushed).distance(seen(panel.transform_point(on_panel))) < 1e-4);
+        // As deep as the far point along the panel's face.
+        let normal = panel.rotation * Vec3::Z;
+        assert!(((pushed - far).dot(normal)).abs() < 1e-3);
+        // Nearer than the panel, on it; with none, on it.
+        let near = panel.transform_point(Vec3::new(0.0, 0.0, 0.5));
+        assert_eq!(far_place(&panel, eyes, Some(near)), Transform::default());
+        assert_eq!(far_place(&panel, eyes, None), Transform::default());
+    }
 
     #[test]
     fn the_pointer_holds_still_against_a_tremble_and_follows_a_move() {

@@ -40,7 +40,9 @@
 //! `Does::Pad`), and of the others only those KOTOR keeps
 //! (`CLASSIC_KEEPS`: the menu, use, the party, the weapon sets, solo
 //! mode, stealth). The right trigger is the pointer then (`vr_view::classic`),
-//! so nothing bound to it plays.
+//! so nothing bound to it plays. KOTOR's menu by the portrait (the pad's LB
+//! with the D-pad) has bindings of its own (`classic_self_*`,
+//! `Does::PadShifted`).
 
 use bevy::input::gamepad::GamepadButton;
 use bevy::prelude::*;
@@ -103,6 +105,11 @@ pub(super) enum Does {
     /// Classic KOTOR combat's: a button of the virtual pad held (KOTOR's
     /// pad layout: `game_rtwp_hud`, `combat_modes::classic_controls`).
     Pad(GamepadButton),
+    /// Classic KOTOR combat's: a button of the virtual pad with the pad's
+    /// modifier held (LB, `pad::PadMap::modifier`): KOTOR's menu by the
+    /// portrait, the medpacs, the mines and the Force powers
+    /// (`game_rtwp_hud`'s bar).
+    PadShifted(GamepadButton),
 }
 
 impl Does {
@@ -111,7 +118,7 @@ impl Does {
     /// for the pad's.
     fn plays_in(self, classic: bool) -> bool {
         match self {
-            Does::Pad(_) => classic,
+            Does::Pad(_) | Does::PadShifted(_) => classic,
             does => !classic || CLASSIC_KEEPS.contains(&does),
         }
     }
@@ -128,7 +135,7 @@ const CLASSIC_KEEPS: [Does; 6] = [
 ];
 
 /// Every action's name in the scheme's file.
-pub(super) const NAMES: [(&str, Does); 32] = [
+pub(super) const NAMES: [(&str, Does); 37] = [
     ("attack", Does::Act(Action::Attack)),
     ("wheel", Does::Act(Action::Wheel)),
     ("left_slot", Does::LeftSlot),
@@ -170,6 +177,25 @@ pub(super) const NAMES: [(&str, Does); 32] = [
     ("classic_menu_right", Does::Pad(GamepadButton::DPadRight)),
     ("classic_menu_up", Does::Pad(GamepadButton::DPadUp)),
     ("classic_menu_down", Does::Pad(GamepadButton::DPadDown)),
+    // KOTOR's menu by the portrait (the pad's LB with the D-pad): the
+    // medpacs, the mines, the Force powers; A with LB takes the choice.
+    (
+        "classic_self_left",
+        Does::PadShifted(GamepadButton::DPadLeft),
+    ),
+    (
+        "classic_self_right",
+        Does::PadShifted(GamepadButton::DPadRight),
+    ),
+    ("classic_self_up", Does::PadShifted(GamepadButton::DPadUp)),
+    (
+        "classic_self_down",
+        Does::PadShifted(GamepadButton::DPadDown),
+    ),
+    (
+        "classic_self_confirm",
+        Does::PadShifted(GamepadButton::South),
+    ),
 ];
 
 /// How a binding's control plays it.
@@ -520,6 +546,8 @@ pub(super) struct Out {
     /// The virtual pad's buttons to hold this frame (Classic KOTOR
     /// combat's, `Does::Pad`): a press or a tap held a moment.
     pub pad: Vec<GamepadButton>,
+    /// The pad's modifier held with them (`Does::PadShifted`).
+    pub shift: bool,
 }
 
 /// The controls a held wheel keeps to itself: the wheel's own bindings
@@ -557,6 +585,9 @@ pub(super) struct Scheme {
     /// The pad's buttons pressed or tapped, held a moment: each with its
     /// time left.
     pad_pulses: Vec<(GamepadButton, f32)>,
+    /// The pad's modifier held a moment with them (`Does::PadShifted`):
+    /// the time left.
+    shift_left: f32,
     /// Each stick way (`SticksTaken`'s order) pushed while it walked or
     /// turned: it keeps on until let go, though a binding wakes for it
     /// meanwhile (a door's choice coming into the target mid-strafe).
@@ -616,6 +647,7 @@ impl Scheme {
             self.holding.iter_mut().for_each(|on| *on = false);
             self.pulses.clear();
             self.pad_pulses.clear();
+            self.shift_left = 0.0;
             return out;
         }
         for (blocked, &held) in self.blocked.iter_mut().zip(&down) {
@@ -778,6 +810,10 @@ impl Scheme {
                 Does::NextAction => out.cycle += 1,
                 Does::PreviousAction => out.cycle -= 1,
                 Does::Pad(button) => self.pad_pulses.push((button, PULSE_S)),
+                Does::PadShifted(button) => {
+                    self.pad_pulses.push((button, PULSE_S));
+                    self.shift_left = PULSE_S;
+                }
             }
         }
         for does in held {
@@ -795,6 +831,12 @@ impl Scheme {
                 Does::RightSlot => out.held.extend(self.slots[1].map(|at| BAR[at])),
                 Does::FeatAttack => out.held.push(Action::DuelAltAttack),
                 Does::Pad(button) if !out.pad.contains(&button) => out.pad.push(button),
+                Does::PadShifted(button) => {
+                    out.shift = true;
+                    if !out.pad.contains(&button) {
+                        out.pad.push(button);
+                    }
+                }
                 _ => {}
             }
         }
@@ -818,6 +860,10 @@ impl Scheme {
             *left -= dt;
         }
         self.pad_pulses.retain(|(_, left)| *left > 0.0);
+        if self.shift_left > 0.0 {
+            out.shift = true;
+            self.shift_left -= dt;
+        }
         out
     }
 }
@@ -1378,6 +1424,43 @@ mod tests {
                 scheme.step(&controls, context, 0.05)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_right_grip_steers_kotors_menu_by_the_portrait_with_the_pads_modifier() {
+        let classic = Context {
+            classic: true,
+            ..context()
+        };
+        let mut scheme = Scheme::default();
+        let left = outs(
+            &mut scheme,
+            &classic,
+            &[&[Control::RightGrip, Control::RightStickLeft], &[]],
+        );
+        assert!(left[0].pad.contains(&GamepadButton::DPadLeft) && left[0].shift);
+        // The stick does not turn meanwhile.
+        assert!(left[0].sticks_taken.right_across);
+        let pick = outs(
+            &mut Scheme::default(),
+            &classic,
+            &[&[Control::RightGrip, Control::A], &[]],
+        );
+        assert!(pick[0].pad.contains(&GamepadButton::South) && pick[0].shift);
+        // Outside Classic combat, none of it.
+        let ja = outs(
+            &mut Scheme::default(),
+            &context(),
+            &[&[Control::RightGrip, Control::RightStickLeft], &[]],
+        );
+        assert!(!ja[0].shift);
+        // The D-pad alone keeps its target menu, unshifted.
+        let menu = outs(
+            &mut Scheme::default(),
+            &classic,
+            &[&[Control::LeftGrip, Control::LeftStickLeft], &[]],
+        );
+        assert!(menu[0].pad.contains(&GamepadButton::DPadLeft) && !menu[0].shift);
     }
 
     #[test]

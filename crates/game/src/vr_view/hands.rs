@@ -809,6 +809,15 @@ pub(super) fn hold(
         let Some(held) = taken.weapons.remove(&weapon) else {
             continue;
         };
+        // Its hand node gone with the scene it was in (an area left, a
+        // minigame come: the Hawk's turret), the weapon hung from the
+        // controller outlived it: it goes too. Put back on the hand that is
+        // no more, it stood loose in the next scene, in the view (a rifle
+        // across the turret's cockpit).
+        if globals.get(held.hand).is_err() {
+            commands.entity(weapon).try_despawn();
+            continue;
+        }
         // Back on its hand node where the weapons code hangs it, unless
         // that code hung it elsewhere since.
         if parents.get(weapon).map(ChildOf::parent).ok() == Some(held.grip) {

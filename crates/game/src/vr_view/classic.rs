@@ -22,7 +22,13 @@
 //! - **What floats over the world on the HUD stands over it in the
 //!   headset** (`sight`): the target block, Classic's reticles, placed as
 //!   the eyes see their points through the panel (`hud_api::HeadSight`),
-//!   not as the window's camera does.
+//!   not as the window's camera does. The HUD is one piece there, not
+//!   three columns, hung as deep as the target stands
+//!   (`vr_view::hud_pieces`, `vr::Mount::Far`): the action boxes float over
+//!   the target at its depth, whole.
+//! - **KOTOR's own menu by the portrait** (the pad's LB with the D-pad:
+//!   medpacs, mines, Force powers) with the right grip and the right
+//!   stick, A taking its choice (`scheme::Does::PadShifted`).
 
 use bevy::prelude::*;
 
@@ -126,7 +132,9 @@ pub(super) fn sight(
             .iter()
             .filter(|piece| {
                 piece.image == *image
-                    && piece.mount == vr::Mount::Panel
+                    // The far pieces are the panel's, pushed out along the
+                    // eyes' lines: seen the same (`vr::Mount::Far`).
+                    && matches!(piece.mount, vr::Mount::Panel | vr::Mount::Far)
                     && piece.yaw == 0.0
                     && piece.uv.min.x <= 0.5
                     && piece.uv.max.x >= 0.5

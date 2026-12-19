@@ -219,7 +219,7 @@ const VR_SCENES: [Line; 15] = [
     vr_row("HUD tilt", "vr.swoop_hud_tilt", &[("-60", "-60 deg"), ("-55", "-55 deg"), ("-50", "-50 deg"), ("-45", "-45 deg"), ("-40", "-40 deg"), ("-35", "-35 deg"), ("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg"), ("50", "50 deg"), ("55", "55 deg"), ("60", "60 deg"), ("65", "65 deg"), ("70", "70 deg"), ("75", "75 deg"), ("80", "80 deg")]),
 ];
 
-const VR_CONTROLS: [Line; 38] = [
+const VR_CONTROLS: [Line; 43] = [
     section("Fighting"),
     bind_row("Attack", "scheme.attack"),
     bind_row("Power wheel", "scheme.wheel"),
@@ -258,6 +258,11 @@ const VR_CONTROLS: [Line; 38] = [
     bind_row("Menu right", "scheme.classic_menu_right"),
     bind_row("Menu up", "scheme.classic_menu_up"),
     bind_row("Menu down", "scheme.classic_menu_down"),
+    bind_row("Self left", "scheme.classic_self_left"),
+    bind_row("Self right", "scheme.classic_self_right"),
+    bind_row("Self up", "scheme.classic_self_up"),
+    bind_row("Self down", "scheme.classic_self_down"),
+    bind_row("Self select", "scheme.classic_self_confirm"),
 ];
 
 const VR_IMAGE: [Line; 8] = [

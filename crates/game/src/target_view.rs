@@ -284,6 +284,12 @@ struct MenuModel {
 }
 
 impl Targeted {
+    /// The VR fork's: the target's menu point in the game's space (metres),
+    /// where its floating target block stands (`menu`).
+    pub fn menu_point(&self) -> Option<[f32; 3]> {
+        self.menu
+    }
+
     /// Ends the walk and the revive's hold under way.
     fn stop(&mut self) {
         self.walk = None;
