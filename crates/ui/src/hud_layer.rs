@@ -599,11 +599,19 @@ impl Hud {
     /// `hud::BarArt`, not the control's width, which reaches over the
     /// portrait); the stealth and solo mode toggles while lit
     /// (`TB_STEALTH`, `TB_SOLO`); the status icons lit.
+    ///
+    /// For Classic KOTOR combat (`classic`), which shows the HUD as KOTOR
+    /// does and moves its parts whole: the action slots with their arrows
+    /// (`BTN_ACTIONUP`, `BTN_ACTIONDOWN`), the portraits with the pause,
+    /// stealth and solo toggles beside them (`TB_`), and no toggle apart.
+    /// Left out, an arrow or a toggle stayed where the HUD drew it as its
+    /// part moved, apart from it or cut at the part's edge.
     pub fn parts(
         &mut self,
         assets: &mut GuiAssets,
         vm: &ViewModel,
         window: (f32, f32),
+        classic: bool,
     ) -> Option<[Option<[f32; 4]>; 9]> {
         let shown = vm.hud.as_ref()?;
         let gui = self.gui(assets, vm, window)?.gui;
@@ -635,13 +643,14 @@ impl Hud {
         let bar = extent(&|tag| {
             (tag.starts_with("BTN_ACTION") || tag.starts_with("LBL_ACTION"))
                 && !tag.starts_with("LBL_ACTIONDESC")
-                && !tag.starts_with("BTN_ACTIONUP")
-                && !tag.starts_with("BTN_ACTIONDOWN")
+                && (classic
+                    || !tag.starts_with("BTN_ACTIONUP") && !tag.starts_with("BTN_ACTIONDOWN"))
         });
         let portraits = extent(&|tag| {
             ["LBL_CHAR", "LBL_BACK", "PB_VIT", "PB_FORCE", "BTN_CHAR"]
                 .iter()
                 .any(|prefix| numbered(tag, prefix))
+                || classic && tag.starts_with("TB_")
         });
         let menu = extent(&|tag| {
             [
@@ -681,7 +690,7 @@ impl Hud {
             [16.0 / 64.0, 3.0 / 128.0, 34.0 / 64.0, 125.0 / 128.0],
         )
         .filter(|_| shown.fp.1 > 0);
-        let lit = |tag: &str, on: bool| extent(&|t| t == tag).filter(|_| on);
+        let lit = |tag: &str, on: bool| extent(&|t| t == tag).filter(|_| on && !classic);
         let stealth = lit("TB_STEALTH", shown.stealth);
         let solo = lit(hud::SOLO, shown.solo);
         // The status icons lit (the journal's, an experience gain's), by

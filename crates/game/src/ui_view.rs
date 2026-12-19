@@ -129,6 +129,11 @@ pub struct Ui {
     /// name and health, times the game's (the VR fork's `enemy_bars`; 0
     /// hides them).
     pub(crate) overhead_scale: f32,
+    /// The VR fork's: the floating target block never stays put under the
+    /// pointer (`hud::FloatHold`). In a headset the pointer is a beam and the
+    /// block follows the target in the world, so a block held in the image
+    /// stuck to the view as the head or the camera turned.
+    pub(crate) float_free: bool,
 }
 
 /// The floating target block and the words floating over creatures. Both
@@ -223,6 +228,7 @@ impl Ui {
             combat_modes: sim::CombatModeRegistry::new(),
             pressed: false,
             overhead_scale: 1.0,
+            float_free: false,
         }
     }
 
@@ -286,9 +292,13 @@ impl Ui {
 
     /// Where KOTOR's HUD draws its parts in a window of `window` pixels (the
     /// VR fork's wrists: `ui::hud_layer::Hud::parts`).
-    pub fn hud_parts(&mut self, window: (f32, f32)) -> Option<[Option<[f32; 4]>; 9]> {
+    pub fn hud_parts(
+        &mut self,
+        window: (f32, f32),
+        classic: bool,
+    ) -> Option<[Option<[f32; 4]>; 9]> {
         let (over, frame) = over_parts(self)?;
-        over.hud.parts(frame.assets, frame.vm, window)
+        over.hud.parts(frame.assets, frame.vm, window, classic)
     }
 
     /// The HUD's controls that reach into `rect` but for the lit status
@@ -1804,8 +1814,13 @@ fn over_parts(ui: &mut Ui) -> Option<(&mut ui::over_play::OverPlay, ui::hud_laye
         scale_factor,
         settings_revision,
         overhead_scale,
+        float_free,
         ..
     } = ui;
+    if *float_free {
+        over.hud.float.over = false;
+        over.hud.float.linger = 0.0;
+    }
     // The VR fork's `enemy_bars`, as last set.
     let bars = (*overhead_scale != 1.0).then_some(*overhead_scale);
     over.enemy_bars = bars;

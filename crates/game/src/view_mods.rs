@@ -1210,6 +1210,13 @@ fn project_world_markers(
             _ => 55.0,
         };
         let vp = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
+        // The VR fork's: while the window mirrors the headset its camera
+        // draws a few pixels in a corner (`vr_view::window_mirror`), of the
+        // window's shape. The mods place what they draw on the whole window
+        // (the HUD's image), so they take the window's size: placed in the
+        // corner's, Classic's reticle stood at the top left as an arrow.
+        #[cfg(feature = "vr")]
+        let vp = camera.logical_target_size().unwrap_or(vp);
         *last_cam = LastSceneCamera {
             pos: pos.to_array(),
             yaw,

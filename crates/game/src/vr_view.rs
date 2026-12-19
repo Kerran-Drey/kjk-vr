@@ -2613,7 +2613,7 @@ fn feed_panel(
     // Where the HUD draws its minimap, action bar, portraits, quick menu
     // and the own bars (none on a menu's screen or with `wrist_hud` off).
     let parts = (settings.wrist_hud > 0.5 && !menu)
-        .then(|| window.and_then(|window| ui_state.as_deref_mut()?.hud_parts(window)))
+        .then(|| window.and_then(|window| ui_state.as_deref_mut()?.hud_parts(window, classic.on)))
         .flatten()
         .map(|parts| {
             parts.map(|part| {
@@ -2848,6 +2848,11 @@ fn bubbles_in_place(ui: Option<ResMut<crate::ui_view::Ui>>, settings: Res<VrSett
         && bark.over != wanted
     {
         bark.over = wanted;
+    }
+    // The floating target block follows its target, never held under the
+    // beam's pointer (`ui_view::Ui::float_free`).
+    if !ui.float_free {
+        ui.float_free = true;
     }
     // The bars over enemies' heads sized `enemy_bars` (0: hidden).
     if ui.overhead_scale != settings.enemy_bars {
