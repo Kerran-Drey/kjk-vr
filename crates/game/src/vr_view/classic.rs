@@ -120,35 +120,76 @@ pub(super) fn sight(
     (root, panel): (Res<vr::PanelRoot>, Res<vr::VrPanel>),
     eyes: Query<&GlobalTransform, With<vr::XrCamera>>,
     mut sight: ResMut<crate::hud_api::HeadSight>,
+    mut last: Local<String>,
 ) {
-    let map = (|| {
-        if !classic.play {
-            return None;
-        }
-        let root = root.0?;
-        let image = panel.pointer_image.as_ref()?;
-        let middle = panel
-            .pieces
-            .iter()
-            .filter(|piece| {
-                piece.image == *image
-                    // The far pieces are the panel's, pushed out along the
-                    // eyes' lines: seen the same (`vr::Mount::Far`).
-                    && matches!(piece.mount, vr::Mount::Panel | vr::Mount::Far)
-                    && piece.yaw == 0.0
-                    && piece.uv.min.x <= 0.5
-                    && piece.uv.max.x >= 0.5
-            })
-            .max_by(|a, b| a.uv.height().total_cmp(&b.uv.height()))?;
-        let (sum, n) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), eye| {
-            (sum + eye.translation(), n + 1.0)
-        });
-        (n > 0.0).then_some(())?;
-        sight_map(Mat4::from(root.affine()), sum / n, middle)
-    })();
+    let (map, why) = sight_map_of(&classic, &root, &panel, &eyes);
     if sight.0 != map {
         sight.0 = map;
     }
+    // The VR fork's diagnosis (while the Classic reticles stand off their
+    // target): which sight the HUD had, logged when it changes.
+    if *last != why {
+        info!("vr: classic sight: {why}");
+        *last = why;
+    }
+}
+
+/// The eyes' sight through the panel while Classic KOTOR combat plays, and
+/// a stable description of the outcome for the log: why there is none, or
+/// the piece the map is built from.
+fn sight_map_of(
+    classic: &ClassicVr,
+    root: &vr::PanelRoot,
+    panel: &vr::VrPanel,
+    eyes: &Query<&GlobalTransform, With<vr::XrCamera>>,
+) -> (Option<crate::hud_api::SightMap>, String) {
+    if !classic.play {
+        return (
+            None,
+            format!("none: not in play (classic on: {})", classic.on),
+        );
+    }
+    let Some(root) = root.0 else {
+        return (None, "none: no panel root".to_string());
+    };
+    let Some(image) = panel.pointer_image.as_ref() else {
+        return (None, "none: no pointer image".to_string());
+    };
+    let middle = panel
+        .pieces
+        .iter()
+        .filter(|piece| {
+            piece.image == *image
+                // The far pieces are the panel's, pushed out along the
+                // eyes' lines: seen the same (`vr::Mount::Far`).
+                && matches!(piece.mount, vr::Mount::Panel | vr::Mount::Far)
+                && piece.yaw == 0.0
+                && piece.uv.min.x <= 0.5
+                && piece.uv.max.x >= 0.5
+        })
+        .max_by(|a, b| a.uv.height().total_cmp(&b.uv.height()));
+    let Some(middle) = middle else {
+        return (
+            None,
+            "none: no middle piece of the pointer image".to_string(),
+        );
+    };
+    let (sum, n) = eyes.iter().fold((Vec3::ZERO, 0.0), |(sum, n), eye| {
+        (sum + eye.translation(), n + 1.0)
+    });
+    if n <= 0.0 {
+        return (None, "none: no eyes".to_string());
+    }
+    let map = sight_map(Mat4::from(root.affine()), sum / n, middle);
+    let why = if map.is_some() {
+        format!(
+            "some: {n} eyes, piece mount {:?}, uv {:?}, at {:?}, size {:?}",
+            middle.mount, middle.uv, middle.at, middle.size
+        )
+    } else {
+        "none: the eyes are behind the panel".to_string()
+    };
+    (map, why)
 }
 
 /// Where the eye at `eye` (world space) sees the world's points on the

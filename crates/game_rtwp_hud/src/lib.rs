@@ -29,7 +29,7 @@ use mod_abi::view::{
     ViewEntity, ViewPointerState, ViewScreenPoint, WorldPickResult, cursor_mode, pointer_buttons,
     pointer_flags, ui_event_kind,
 };
-use ui::bus::{UiDataBus, UiEventKind};
+use ui::bus::{BusValue, UiDataBus, UiEventKind};
 use ui::rtwp::HudInput;
 
 /// `MOD_NOTICE_TAG_PAUSE_REASON`: the sim notice tag carrying the autopause reason.
@@ -335,6 +335,7 @@ pub(crate) fn step_classic_hud(
         Option<Res<ScriptedPointer>>,
         Option<Res<ModeGeneration>>,
     ),
+    mut seen: Local<(u32, bool, bool)>,
 ) {
     let scene_changed = mode_gen.as_deref().is_some_and(|g| g.scene_changed);
     let mode_changed = mode_gen.as_deref().is_some_and(|g| g.mode_changed);
@@ -530,6 +531,26 @@ pub(crate) fn step_classic_hud(
     };
     if *mod_cursor != next_cursor {
         *mod_cursor = next_cursor;
+    }
+
+    // The VR fork's diagnosis (while the Classic reticles stand off their
+    // target): which projector placed the selected target's reticle and
+    // where, logged when the target, the headset sight's availability or
+    // the reticle's visibility changes. `FrameWorld::project` uses the
+    // headset's sight in place of the window's camera exactly when it is
+    // set, so `sight_on` says which of the two placed the reticle.
+    let sight_on = sight.as_deref().and_then(|sight| sight.0).is_some();
+    let placed = bus.get(&format!("mod:{mod_id}:target_reticle")).cloned();
+    let visible = placed
+        .as_ref()
+        .is_some_and(|at| matches!(at, BusValue::Vec2 { visible: true, .. }));
+    let key = (world.target_entity, sight_on, visible);
+    if *seen != key {
+        *seen = key;
+        info!(
+            "vr: classic reticle: target {}, headset sight {}, bus target_reticle {:?}",
+            world.target_entity, sight_on, placed
+        );
     }
 }
 
