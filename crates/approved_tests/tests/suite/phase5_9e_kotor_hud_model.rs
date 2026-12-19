@@ -930,6 +930,7 @@ mod classic_hud_tests {
                 ui_events: &[],
                 pause_reason_notice: Some(1),
                 hud_row: None,
+                click_to_move: false,
             };
             let out = state.step_frame(MOD_ID, &frame, &host, &mut bus, |_, _| {});
             assert_eq!(

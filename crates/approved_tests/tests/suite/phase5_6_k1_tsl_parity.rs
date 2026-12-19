@@ -1419,6 +1419,7 @@ fn dual_k1_tsl_manifests_stock_huds_real_icons_and_gamepad_controls() {
             ui_events: &[],
             pause_reason_notice: None,
             hud_row: make_hud_row(true),
+            click_to_move: false,
         };
         state.step_frame(MOD_ID, &f1, &host, &mut bus, |id, p| {
             sent.push((id.into(), p))

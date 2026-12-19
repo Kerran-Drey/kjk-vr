@@ -116,7 +116,8 @@ fn handle_gamepad_inputs(
 /// Processes world pointer picks. It reports each detected mine under the
 /// cursor once, for the Mine Sighted pause. A left click on the selected
 /// hostile character queues an attack on it. As in KOTOR, a left click on
-/// any other object only selects it, and the engine does that.
+/// any other object only selects it, and the engine does that. A left click
+/// on walkable ground walks there while Click-to-Move is on.
 fn handle_pointer(
     input: &ClassicFrameInput<'_>,
     pointer: &Pointer,
@@ -147,6 +148,17 @@ fn handle_pointer(
     if cursor_pick::marked_hostile(&pick) && pick.entity_id == input.target_entity {
         st.soft_target = pick.entity_id;
         let action = ClassicAction::attack(pick.entity_id);
+        send(action.input_name(), action.encode_payload());
+    }
+    // A left click on walkable ground walks the character there, while the
+    // player's Click-to-Move option is on (`game.click_to_move`): in a
+    // headset the beam picks the ground (`PointerRay`), so pointing with the
+    // hand and pulling the trigger moves the character to the point.
+    if input.click_to_move && pick.hit_kind == pick_kind::GROUND && pick.walkable != 0 {
+        let action = ClassicAction::ClickMove {
+            point: pick.world_pos,
+            actor: NO_ID,
+        };
         send(action.input_name(), action.encode_payload());
     }
 }

@@ -565,6 +565,7 @@ mod classic_checks {
                             tsl,
                             ..HudSync::default()
                         }),
+                        click_to_move: false,
                     };
 
                     let mut state = RtwpHudState::default();

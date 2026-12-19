@@ -87,6 +87,9 @@ pub struct ClassicFrameInput<'a> {
     pub ui_events: &'a [(u16, String, i32)],
     pub pause_reason_notice: Option<u16>,
     pub hud_row: Option<rows::HudSync>,
+    /// Whether the player's Click-to-Move option (`game.click_to_move`) is
+    /// on: a left click on walkable ground walks the character there.
+    pub click_to_move: bool,
 }
 
 /// Cursor and raw world pick produced by one frame of the Classic HUD.
@@ -495,6 +498,9 @@ pub(crate) fn step_classic_hud(
         ui_events: &ui_events,
         pause_reason_notice,
         hud_row,
+        click_to_move: ui
+            .as_deref()
+            .is_none_or(|ui| ui::screens::combat_options::click_to_move(&ui.vm)),
     };
     let mut bus_fallback = UiDataBus::default();
     let bus = match ui.as_deref_mut() {

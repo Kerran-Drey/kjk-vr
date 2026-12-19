@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use combat_api::{ModeAnimDriver, ModeCaps, ModeInputKind};
+#[cfg(feature = "rig")]
+use combat_rtwp_types::ClassicAction;
 use fmt_odyssey::gui::{Control, Gui};
 use mod_abi::view::cursor_icon;
 #[cfg(feature = "rig")]
@@ -869,7 +871,8 @@ fn classic_hud_queue_round_and_banners() {
 
 /// The native Classic HUD frees the cursor and shows the attack cursor over a
 /// selected hostile character. A left click there queues an attack, a click on
-/// a queue slot cancels it, and left-clicking empty ground sends no `click_move`.
+/// a queue slot cancels it, and left-clicking empty ground sends no `click_move`
+/// while Click-to-Move is off, and walks there while it is on.
 #[cfg(feature = "rig")]
 #[test]
 fn classic_hud_cursor_clicks_and_reticle() {
@@ -953,6 +956,7 @@ fn classic_hud_cursor_clicks_and_reticle() {
         ui_events: &ui_events,
         pause_reason_notice: Some(1),
         hud_row,
+        click_to_move: false,
     };
     let out = state.step_frame(MOD_ID, &frame, &host, &mut bus, |id, payload| {
         sent.push((id.to_string(), payload));
@@ -981,7 +985,8 @@ fn classic_hud_cursor_clicks_and_reticle() {
         ]
     );
 
-    // Left-clicking empty ground never emits `click_move`.
+    // Left-clicking empty ground emits no `click_move` while the player's
+    // Click-to-Move option is off.
     let ground_host = make_host(WorldPickResult {
         hit_kind: pick_kind::GROUND,
         entity_id: mod_abi::NO_ID,
@@ -1006,6 +1011,31 @@ fn classic_hud_cursor_clicks_and_reticle() {
         },
     );
     assert!(sent.is_empty(), "empty ground click must not emit actions");
+
+    // With Click-to-Move on, the same click walks the character to the point.
+    let moving_frame = ClassicFrameInput {
+        click_to_move: true,
+        ..ground_frame
+    };
+    sent.clear();
+    state.step_frame(
+        MOD_ID,
+        &moving_frame,
+        &ground_host,
+        &mut bus,
+        |id, payload| {
+            sent.push((id.to_string(), payload));
+        },
+    );
+    let walk = ClassicAction::ClickMove {
+        point: [4.5, -2.0, 0.0],
+        actor: mod_abi::NO_ID,
+    };
+    assert_eq!(
+        sent,
+        vec![("click_move".to_string(), walk.encode_payload())],
+        "a ground click with Click-to-Move on must emit click_move"
+    );
 }
 
 /// Engine `Action::Break` / `Action::Resume` pause and resume cleanly in
