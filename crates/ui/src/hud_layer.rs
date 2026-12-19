@@ -602,7 +602,8 @@ impl Hud {
     ///
     /// For Classic KOTOR combat (`classic`), which shows the HUD as KOTOR
     /// does and moves its parts whole: the action slots with their arrows
-    /// (`BTN_ACTIONUP`, `BTN_ACTIONDOWN`), the portraits with the pause,
+    /// (`BTN_ACTIONUP`, `BTN_ACTIONDOWN`) and the words of the action under
+    /// the pointer (`LBL_ACTIONDESC`), the portraits with the pause,
     /// stealth and solo toggles beside them (`TB_`), and no toggle apart.
     /// Left out, an arrow or a toggle stayed where the HUD drew it as its
     /// part moved, apart from it or cut at the part's edge.
@@ -642,7 +643,7 @@ impl Hud {
         let map = extent(&|tag| tag.starts_with("LBL_MAPBORDER") || tag.starts_with("LBL_MAPVIEW"));
         let bar = extent(&|tag| {
             (tag.starts_with("BTN_ACTION") || tag.starts_with("LBL_ACTION"))
-                && !tag.starts_with("LBL_ACTIONDESC")
+                && (classic || !tag.starts_with("LBL_ACTIONDESC"))
                 && (classic
                     || !tag.starts_with("BTN_ACTIONUP") && !tag.starts_with("BTN_ACTIONDOWN"))
         });

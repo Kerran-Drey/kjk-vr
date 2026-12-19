@@ -133,6 +133,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
                 ),
             )
             .init_resource::<classic::ClassicVr>()
+            .init_resource::<classic::ConfirmPulse>()
             .add_systems(PreUpdate, classic::watch.before(point_and_click))
             .add_systems(
                 PostUpdate,
@@ -499,10 +500,11 @@ fn play_scheme(
         ResMut<TriggerHeld>,
         Res<hands::TwoHanded>,
     ),
-    (classic, open, pad_map): (
+    (classic, open, pad_map, mut confirm): (
         Res<classic::ClassicVr>,
         Option<Res<crate::ui_view::UiOpen>>,
         Option<Res<crate::pad::PadMap>>,
+        ResMut<classic::ConfirmPulse>,
     ),
 ) {
     let dt = time.delta_secs();
@@ -604,7 +606,13 @@ fn play_scheme(
             .as_deref()
             .map_or(GamepadButton::LeftTrigger, crate::pad::PadMap::modifier)
     });
-    for button in modifier.iter().chain(&out.pad) {
+    // A double pull on an object: KOTOR's confirm (`classic::ConfirmPulse`).
+    let confirming = confirm.0 > 0.0;
+    if confirming {
+        confirm.0 -= dt;
+    }
+    let confirm_button = confirming.then_some(GamepadButton::South);
+    for button in modifier.iter().chain(&out.pad).chain(&confirm_button) {
         if !wanted.contains(button) {
             wanted.push(*button);
         }
@@ -2963,6 +2971,16 @@ fn point_and_click(
     sticks: Res<vr::VrSticks>,
     (mut held, mut still, mut nav_from): (Local<bool>, Local<Option<Vec2>>, Local<Option<Vec2>>),
     listening: Res<remap::Listening>,
+    (time, mod_cursor, mut confirm, controls, mut wheel, window_ids, mut last_pull, mut wheeled): (
+        Res<Time>,
+        Option<Res<crate::view_mods::ModCursor>>,
+        ResMut<classic::ConfirmPulse>,
+        Res<vr::VrControls>,
+        MessageWriter<bevy::input::mouse::MouseWheel>,
+        Query<Entity, With<PrimaryWindow>>,
+        Local<Option<(f64, bool)>>,
+        Local<bool>,
+    ),
 ) {
     let menu = open.is_some_and(|open| open.0);
     let talking = ui.as_deref().is_some_and(|ui| ui.vm.dialog.is_some());
@@ -3058,10 +3076,60 @@ fn point_and_click(
             }
         }
     }
+    // Classic play: the right stick up or down over the HUD turns the
+    // mouse wheel once a push (over the target's action boxes: the next
+    // action, as the wheel does there); not with the right grip held (its
+    // menu by the portrait, `scheme`'s `classic_self_*`).
+    let wheel_y = (classic_play
+        && on_hud
+        && !controls.held(vr::Control::RightGrip)
+        && sticks.right.y.abs() > sticks.right.x.abs())
+    .then_some(sticks.right.y)
+    .filter(|y| y.abs() > classic::WHEEL_STICK);
+    if let Some(y) = wheel_y.filter(|_| !*wheeled)
+        && let Ok(window) = window_ids.single()
+    {
+        wheel.write(bevy::input::mouse::MouseWheel {
+            unit: bevy::input::mouse::MouseScrollUnit::Line,
+            x: 0.0,
+            y: y.signum(),
+            window,
+            phase: bevy::input::touch::TouchPhase::Moved,
+        });
+    }
+    *wheeled = wheel_y.is_some();
     // The Controls page listening: the trigger binds, and clicks nothing.
     let pulled =
         wanted && !listening.on() && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
+    // Classic play: a second pull soon after one on an object in the world
+    // is a double click: KOTOR's confirm on the selected target (a
+    // container opens), not a second click (by then its target block may
+    // float under the beam).
+    let now = time.elapsed_secs_f64();
+    let double = pulled
+        && !*held
+        && classic_play
+        && last_pull.is_some_and(|(at, on_object)| on_object && now - at < classic::DOUBLE_PULL_S);
+    if double {
+        confirm.0 = scheme::PULSE_S;
+        *last_pull = None;
+        *held = pulled;
+        return;
+    }
     if pulled && !*held {
+        use mod_abi::view::pick_kind;
+        let on_object = classic_play
+            && !on_hud
+            && mod_cursor
+                .as_deref()
+                .and_then(|cursor| cursor.pick)
+                .is_some_and(|pick| {
+                    matches!(
+                        pick.hit_kind,
+                        pick_kind::ACTOR | pick_kind::DOOR | pick_kind::PLACEABLE
+                    ) && pick.entity_id != mod_abi::NO_ID
+                });
+        *last_pull = Some((now, on_object));
         // A click is where the beam is, still or not.
         if let Some(point) = aimed
             && let Ok(mut window) = windows.single_mut()

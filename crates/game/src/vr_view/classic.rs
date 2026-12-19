@@ -26,6 +26,10 @@
 //!   three columns, hung as deep as the target stands
 //!   (`vr_view::hud_pieces`, `vr::Mount::Far`): the action boxes float over
 //!   the target at its depth, whole.
+//! - **A double pull of the trigger on an object** acts as a double click
+//!   does (`ConfirmPulse`): a container opens, a terminal starts. **The
+//!   right stick up or down over the HUD** turns the mouse wheel: over the
+//!   target's action boxes, the next or the last action.
 //! - **KOTOR's own menu by the portrait** (the pad's LB with the D-pad:
 //!   medpacs, mines, Force powers) with the right grip and the right
 //!   stick, A taking its choice (`scheme::Does::PadShifted`).
@@ -40,6 +44,22 @@ pub(super) struct ClassicVr {
     pub on: bool,
     pub play: bool,
 }
+
+/// A double pull of the trigger on an object in the world, as a double
+/// click is in the window (`vr_view::point_and_click`): KOTOR's confirm
+/// held a moment on the virtual pad (A, the selected target's default
+/// action: a container opens, a terminal starts). The time left.
+#[derive(Resource, Debug, Default)]
+pub(super) struct ConfirmPulse(pub f32);
+
+/// The most time (seconds) between two pulls of the trigger that make a
+/// double pull.
+pub(super) const DOUBLE_PULL_S: f64 = 0.45;
+
+/// How far the right stick goes up or down (a share of its reach) to turn
+/// the mouse wheel once over the HUD (`vr_view::point_and_click`): over
+/// the target's action boxes, the next action, as the wheel does there.
+pub(super) const WHEEL_STICK: f32 = 0.6;
 
 /// How far along the right hand's beam (metres) the point stands that the
 /// cursor goes to when the beam is not on the HUD.
