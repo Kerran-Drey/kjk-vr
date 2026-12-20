@@ -317,6 +317,7 @@ dependencies = [
  "game_render",
  "game_rtwp_hud",
  "glam 0.33.11",
+ "image",
  "kjk",
  "level_data",
  "loose",
@@ -327,6 +328,7 @@ dependencies = [
  "mod_abi",
  "naga",
  "net",
+ "odyssey_mdl",
  "original_find",
  "patcher",
  "perf_job",
@@ -5034,6 +5036,7 @@ dependencies = [
  "mod_abi",
  "movie",
  "net",
+ "odyssey_mdl",
  "original_hook",
  "patcher",
  "record",
@@ -5076,6 +5079,7 @@ dependencies = [
  "glam 0.33.11",
  "level_data",
  "map_build",
+ "notify",
  "record",
  "resvg",
  "rfd",
@@ -6274,6 +6278,19 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "memchr",
+]
+
+[[package]]
+name = "odyssey_mdl"
+version = "0.0.0"
+dependencies = [
+ "asset_odyssey",
+ "fmt_odyssey",
+ "glam 0.33.11",
+ "image",
+ "serde",
+ "serde_json",
+ "toml_edit",
 ]
 
 [[package]]

@@ -42,6 +42,8 @@ commands = { workspace = true, features = ["probes"] }
 collision_odyssey = { workspace = true, features = ["probes"] }
 fmt_ja.workspace = true
 fmt_odyssey.workspace = true
+odyssey_mdl.workspace = true
+image.workspace = true
 glam.workspace = true
 level_data.workspace = true
 loose = { workspace = true, features = ["probes"] }
@@ -142,6 +144,18 @@ required-features = ["script-mods"]
 # a dismemberment cut.
 [[test]]
 name = "rig"
+required-features = ["rig"]
+
+# Client-only model facial settings (`game::model_file`) and opt-in speech
+# coarticulation (`game::speech`), run with `--features rig`.
+[[test]]
+name = "model_files"
+required-features = ["rig"]
+
+# Live asset hot-reload caches, VFS mod remounting, atomic `.mdl`/`.mdx`
+# ordering, and headless Character Preview Mode verification (`--features rig`).
+[[test]]
+name = "character_hot_reload"
 required-features = ["rig"]
 
 # The save editor's window for importing saves of the original games: only

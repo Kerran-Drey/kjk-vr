@@ -1775,6 +1775,7 @@ mod tests {
         meshes: &[(usize, &[f32])],
     ) -> ModelIr {
         ModelIr {
+            id: 0,
             name: name.into(),
             supermodel: None,
             nodes: (nodes.iter())

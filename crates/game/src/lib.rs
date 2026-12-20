@@ -92,7 +92,7 @@ pub mod drawn_floor;
 pub mod emitter_view;
 mod executors;
 pub mod exposure;
-mod face;
+pub mod face;
 mod fade_view;
 pub mod fight_effects;
 pub mod fight_rooms;
@@ -161,6 +161,8 @@ pub mod look_file;
 pub mod loose_parts;
 pub mod loose_view;
 mod loot;
+pub mod model_file;
+pub mod speech;
 #[cfg(feature = "probes")]
 pub use loot::pointer_probes as loot_pointer_probes;
 pub mod made;
@@ -233,7 +235,7 @@ pub use ragdolls::{
     resolve_blade_local_plane,
 };
 #[cfg(feature = "probes")]
-pub use ui_view::{hide_probes, world_rest_probes};
+pub use ui_view::{hide_probes, in_game_screens_probes, world_rest_probes};
 pub mod catalogue_view;
 pub mod story_watch;
 
@@ -302,7 +304,7 @@ pub mod target_view;
 pub mod temporal;
 pub mod terminal;
 pub mod transcript;
-mod transforms;
+pub mod transforms;
 #[cfg(feature = "probes")]
 pub mod transition_probes;
 pub mod ui_composite;

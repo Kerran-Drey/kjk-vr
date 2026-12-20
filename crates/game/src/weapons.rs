@@ -1140,10 +1140,11 @@ pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 /// Filmic outer-halo RGB, warm inner-halo tint RGB, and core-fringe RGB for
-/// each standard blade colour, calibrated to `saber_capsule.wesl`'s raymarch
-/// integration and KOTOR crystal recolouring (`coloured()`). Keeping the outer
-/// halo deeply saturated while confining luminance warmth to the inner core
-/// avoids milky grey edges on electric blue and violet blades.
+/// each standard blade colour, calibrated to `saber_capsule.wesl` (volumetric
+/// outer glow + nearest-point core) and KOTOR crystal recolouring
+/// (`coloured()`). Keeping the outer halo deeply saturated while confining
+/// luminance warmth to the inner core avoids milky grey edges on electric blue
+/// and violet blades.
 fn blade_palette(color: SaberColor) -> ([f32; 3], [f32; 3], [f32; 3]) {
     match color {
         SaberColor::Blue => ([0.04, 0.15, 0.56], [0.15, 0.10, 0.00], [0.18, 0.52, 1.00]),
@@ -1185,19 +1186,20 @@ pub fn procedural_blade_textures() -> BTreeMap<String, TextureIr> {
             ]
         });
         let core = procedural_rgba8(SIZE, CORE_H, Blending::Additive, |u, v| {
-            // Subtle hilt-to-tip taper along the upper 30% with a softly
-            // rounded bullet tip (`v = 0` tip, `v = 0.85` emitter base).
-            let tip_round = 0.74 + 0.26 * smoothstep(0.0, 0.08, v);
-            let taper = (0.78 + 0.22 * smoothstep(0.0, 0.30, v)) * tip_round;
-            let off = ((2.0 * u - 1.0).abs() / taper).min(1.0);
+            // Sleek upper-half taper and rounded tip (`v = 0` tip, `v = 0.85`
+            // emitter base), matching JA's `*_line` core silhouette without a
+            // flat white slab or fat outer fringe tail.
+            let tip_round = smoothstep(0.01, 0.09, v).sqrt();
+            let taper = (0.75 + 0.25 * smoothstep(0.35, 0.50, v)) * tip_round;
+            let off = ((2.0 * u - 1.0).abs() / taper.max(1e-3)).min(1.0);
             if off >= 1.0 {
                 return [0.0, 0.0, 0.0, 1.0];
             }
             let tip = smoothstep(0.0, 0.045, v);
             let base = smoothstep(1.0, 0.94, v);
             let env = tip * base;
-            let white = 1.0 - smoothstep(0.19, 0.47, off);
-            let fringe = (-2.3 * off * off).exp() * smoothstep(1.0, 0.84, off);
+            let white = (-3.6 * off * off - 6.0 * off.powi(4)).exp() * smoothstep(0.85, 0.55, off);
+            let fringe = (-3.0 * off * off).exp() * smoothstep(1.0, 0.72, off);
             let mix = |f: f32, w: f32| (f * fringe * (1.0 - white) + w * white) * env;
             [mix(fr, 0.96), mix(fg, 0.96), mix(fb, 1.00), 1.0]
         });
@@ -2523,6 +2525,30 @@ pub fn armed_for(fighter: &Fighter, ms: f64, targeted: bool, equipped: bool, hid
     };
     let out = !Fighter { sheath, ..*fighter }.weapon_away(ms as u64);
     held || out || (targeted && sheath == Sheath::Fight)
+}
+
+/// Whether a living fighter holds a lightsaber hilt in its hand with no
+/// blade lit. This happens when the fight has drawn the hilt but nothing has
+/// lit it yet, for example when an enemy targets the character, or after a
+/// change of weapons, or in the player's low ready (`holster_view`). Such a
+/// body stands, walks and runs on KOTOR's own clips, as a body with its
+/// weapons put away does (`cast`'s gait), and not on JA's plain stand, walk
+/// and run (the owner's ruling, 2026-12-17).
+///
+/// `blade` is the blade weapon in the hand out (`Wielded::blade`). `hybrid`
+/// says that a blaster is held in the other hand as well (`Wielded::hybrid`).
+/// Such a body keeps JA's pose, because KOTOR's run would swing the blaster.
+/// A sword or a vibroblade is no lightsaber and keeps JA's pose too.
+pub fn unlit_hilt(
+    fighter: &Fighter,
+    blade: Option<sim::combat::saber::Blade>,
+    hybrid: bool,
+) -> bool {
+    fighter.alive()
+        && !fighter.saber.on
+        && fighter.saber.thrown.is_none()
+        && !hybrid
+        && blade.is_some_and(|blade| blade.saber)
 }
 
 /// What weapons draw with: the transforms (shared with the bodies), the

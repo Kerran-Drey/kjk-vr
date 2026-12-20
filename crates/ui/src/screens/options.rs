@@ -886,10 +886,12 @@ const CAMERA_PRESETS: &[(&str, &str)] = &[
 ];
 
 /// How closely the camera follows: JA's damping, a stiffer one, none.
+/// Tight first, since the first choice shows while unset. Pressed, it
+/// cycles Tight, Locked, Loose.
 const CAMERA_FOLLOW: &[(&str, &str)] = &[
-    ("ja", strings::CAMERA_LAG_JA),
     ("tight", strings::CAMERA_LAG_TIGHT),
     ("off", strings::CAMERA_LAG_OFF),
+    ("ja", strings::CAMERA_LAG_JA),
 ];
 
 /// The setting of Collision (`session::Collision`), on the gameplay page.
@@ -925,9 +927,11 @@ const ON_OFF: &[(&str, &str)] = &[
     ("false", strings::BODY_FADE_OFF),
 ];
 
-/// Whether the camera glides between the default, melee and guns cameras
-/// (`camera_tune::GLIDE`).
+/// How the camera moves between the default, melee and guns cameras
+/// (`camera_tune::Glide`), Steady while unset. Pressed, it cycles Steady,
+/// On, Off.
 const CAMERA_GLIDE: &[(&str, &str)] = &[
+    ("steady", strings::CAMERA_GLIDE_STEADY),
     ("true", strings::CAMERA_GLIDE_ON),
     ("false", strings::CAMERA_GLIDE_OFF),
 ];
@@ -940,12 +944,12 @@ const CAMERA_SWAY: &[(&str, &str)] = &[
 ];
 
 /// Whether the character always faces where the camera looks with its
-/// weapons put away (`camera_tune::FACE_FORWARD`), or stands still while
-/// the camera turns around it until it moves.
+/// weapons put away (`camera_tune::FACE_FORWARD`), on while unset, or
+/// stands still while the camera turns around it until it moves.
 const FACE_FORWARD: &str = "camera.face_forward";
 const FACE_FORWARD_CHOICES: &[(&str, &str)] = &[
-    ("false", strings::FACE_FORWARD_OFF),
     ("true", strings::FACE_FORWARD_ON),
+    ("false", strings::FACE_FORWARD_OFF),
 ];
 
 /// Whether the melee or guns camera uses the default camera's settings.

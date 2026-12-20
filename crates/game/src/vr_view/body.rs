@@ -1797,6 +1797,7 @@ mod tests {
             }
         }
         ModelIr {
+            id: 0,
             name: name.into(),
             supermodel: None,
             nodes,
