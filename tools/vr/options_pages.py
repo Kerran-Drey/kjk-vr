@@ -139,6 +139,7 @@ PAGES = [
    tog("grip_draw","Grip draw"),
    m("grip_zone","Zone size",0.05,0.4,0.01),
    share("grip_rumble","Zone rumble",0.0,1.0,0.1,1),
+   ("press","grip_zones_reset","Reset zones","Put the left hip zone and the right shoulder zone back to their start positions. To move a zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip."),
  ]),
  ("options_vr_blades","VR_BLADES","VR: Combat",[
    ("#","1:1 blades"),
@@ -316,6 +317,8 @@ for name,const,title,rows in PAGES:
             lines.append(f"    section({rs_str(row[1])}),")
         elif row[0]=="bind":
             lines.append(f"    bind_row({rs_str(row[2])}, \"scheme.{row[1]}\"),")
+        elif row[0]=="press":
+            lines.append(f"    Line {{ name: Ours({rs_str(row[2])}), help: Ours({rs_str(row[3])}), kind: LineKind::Press(\"vr.{row[1]}\", \"1\") }},")
         elif row[0]=="->":
             lines.append(f"    Line {{ name: Ours({rs_str(row[1])}), help: Ours(\"\"), kind: LineKind::Open({rs_str(row[2])}) }},")
         else:

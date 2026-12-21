@@ -1,9 +1,11 @@
 //! Weapons drawn and put away by hand (`grip_draw` in `vr.ini`): in first
 //! person, under JA rules or Advanced Combat rules (not in Classic KOTOR
 //! combat), two zones on the body hold the two weapon sets.
-//! - The left hip holds weapon set 1, the right shoulder (above and a little
-//!   behind it) weapon set 2. Each is a ball `grip_zone` across from its
-//!   middle, placed from the head and the way it faces (`zone_at`).
+//! - The left hip holds weapon set 1 (the equip screen's first set), the
+//!   right shoulder (above and a little behind it) weapon set 2. Each is a
+//!   ball `grip_zone` across from its middle, placed from the head and the
+//!   way it faces (`zone_at`), where `grip_hip_*` and `grip_shoulder_*` put
+//!   it.
 //! - The right controller rumbles softly while the right hand is in a zone
 //!   (`grip_rumble`).
 //! - With the weapons away, the right grip pressed in a zone and held while
@@ -11,8 +13,13 @@
 //!   zone). Set 2 swaps in first when it is not the active set
 //!   (`Action::SwitchWeapons`), and the draw waits for the swap to show.
 //!   Two weapons in a set come out together, as the game's draw has them.
-//! - With a weapon out, the right grip pressed in either zone puts away all
-//!   that is in hand.
+//! - With a weapon in hand, the right grip pressed in either zone puts away
+//!   all that is in hand. Set 2 put away so swaps back, so set 1 is the
+//!   active set again while the weapons are away.
+//! - The right grip held in a zone for `MOVE_S` takes the zone along with
+//!   the hand (a stronger rumble says so); let go, it stays there, written
+//!   to `vr.ini` (as the menu's changes are). The menu's Reset zones puts
+//!   both back.
 //!
 //! The draws and holsters go through the holster key's system
 //! (`holster_view::ByHand`): a draw comes out in the low ready, so a
@@ -20,11 +27,16 @@
 //! button lights or puts out a lightsaber only (and does nothing with any
 //! other weapon), and the right trigger lights it.
 //!
+//! A weapon in hand is one the view shows there (`OwnHeld`) or one the
+//! game has out: a melee weapon kept out after a fight is in the hand
+//! while the game counts it put away (`Sheath::Fight` with the fight
+//! over). Its holster key would draw it, so it is drawn first and put away
+//! as soon as the game has it out (`Zones::holster_after`).
+//!
 //! The sets keep their zones when they swap: the game swaps a set's
-//! weapons into the active set's slots, so the view follows the swaps it
-//! sees (`Sets`). A swap the player makes another way (the weapon-set
-//! button) moves set 1 to the shoulder's slots, and the hip still draws it.
-//! A loaded game starts again from the active set at the hip.
+//! weapons into the other set's slots, so the view follows the swaps it
+//! sees (`Sets`). Any other change of the sets' weapons (the equip screen)
+//! starts again from the slots: the first set's at the hip.
 //!
 //! A right grip pressed in a zone is the zone's until let go: it shows no
 //! action bar or minimap, and its buttons (the power wheel with the
@@ -35,24 +47,30 @@ use sim::action::Action;
 use sim::inventory::slots;
 
 use super::settings::VrSettings;
+use crate::holster_view::HandAsk;
 
 /// How far (metres) past its zone's edge the right hand must pull, the grip
 /// held, to draw.
 pub(super) const PULL_M: f32 = 0.08;
 
-/// The left hip's place from the head (metres): down, and to the left.
-const HIP: (f32, f32) = (0.65, 0.18);
-/// The right shoulder's place from the head (metres): down, to the right,
-/// and back.
-const SHOULDER: (f32, f32, f32) = (0.1, 0.15, 0.12);
+/// How long (seconds) the right grip held in a zone takes it along.
+pub(super) const MOVE_S: f32 = 3.0;
 
 /// How often (seconds) the hover's rumble is asked again, and how long each
 /// lasts: a little longer, so it plays on without a break.
 const RUMBLE_EVERY_S: f32 = 0.1;
 const RUMBLE_S: f32 = 0.12;
+/// The rumble that says a zone moves with the hand: this many times the
+/// hover's (at most full), this long.
+const MOVE_RUMBLE: f32 = 3.0;
+const MOVE_RUMBLE_S: f32 = 0.25;
 
-/// How long (seconds) a draw of set 2 waits for its swap to show.
+/// How long (seconds) a draw of set 2 waits for its swap to show, a
+/// holster for the weapon to be out, and set 1's swap back for the
+/// weapons to be away.
 const SWAP_WAIT_S: f32 = 1.5;
+const HOLSTER_WAIT_S: f32 = 1.5;
+const BACK_WAIT_S: f32 = 4.0;
 
 /// A zone on the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,16 +91,53 @@ impl Zone {
             Zone::Shoulder => 1,
         }
     }
+
+    /// Its place from the head in `settings`: to the right, up, and back
+    /// (metres).
+    pub(super) fn spot(self, settings: &VrSettings) -> Vec3 {
+        match self {
+            Zone::Hip => Vec3::new(
+                settings.grip_hip_right,
+                settings.grip_hip_up,
+                settings.grip_hip_back,
+            ),
+            Zone::Shoulder => Vec3::new(
+                settings.grip_shoulder_right,
+                settings.grip_shoulder_up,
+                settings.grip_shoulder_back,
+            ),
+        }
+    }
+
+    /// Its `vr.ini` keys: to the right, up, and back.
+    pub(super) fn keys(self) -> [&'static str; 3] {
+        match self {
+            Zone::Hip => ["grip_hip_right", "grip_hip_up", "grip_hip_back"],
+            Zone::Shoulder => [
+                "grip_shoulder_right",
+                "grip_shoulder_up",
+                "grip_shoulder_back",
+            ],
+        }
+    }
 }
 
-/// The middle of `zone` for a head at `head` facing `forward` (level, of
-/// length 1), in the head's space.
-pub(super) fn zone_at(zone: Zone, head: Vec3, forward: Vec3) -> Vec3 {
-    let right = forward.cross(Vec3::Y).normalize_or_zero();
-    match zone {
-        Zone::Hip => head - Vec3::Y * HIP.0 - right * HIP.1,
-        Zone::Shoulder => head - Vec3::Y * SHOULDER.0 + right * SHOULDER.1 - forward * SHOULDER.2,
-    }
+/// The head's right for a head facing `forward` (level, of length 1).
+fn right_of(forward: Vec3) -> Vec3 {
+    forward.cross(Vec3::Y).normalize_or_zero()
+}
+
+/// The middle of a zone at `spot` (`Zone::spot`) for a head at `head`
+/// facing `forward` (level, of length 1), in the head's space.
+pub(super) fn zone_at(spot: Vec3, head: Vec3, forward: Vec3) -> Vec3 {
+    head + right_of(forward) * spot.x + Vec3::Y * spot.y - forward * spot.z
+}
+
+/// The spot (`Zone::spot`) of a zone with its middle `at`, as `zone_at`
+/// places it.
+pub(super) fn spot_of(at: Vec3, head: Vec3, forward: Vec3) -> Vec3 {
+    let from = at - head;
+    Vec3::new(from.dot(right_of(forward)), from.y, -from.dot(forward))
 }
 
 /// The way the head faces, level (of length 1): where its front points,
@@ -101,6 +156,10 @@ pub(super) enum Ask {
     Draw(Zone),
     /// Put away all that is in hand.
     Holster,
+    /// The zone moves with the hand from now.
+    Move(Zone),
+    /// The zone moved stays where the hand let go.
+    Place(Zone),
 }
 
 /// The right grip's work in the zones.
@@ -109,43 +168,58 @@ pub(super) enum Grip {
     /// Not in a zone's work.
     #[default]
     Free,
-    /// Pressed in a zone with the weapons away: it draws once the hand
-    /// pulls out.
-    Drawing(Zone),
-    /// Its work done, or let go of only, until the grip is let go.
+    /// Pressed in a zone `held` seconds ago, the hand still in its reach:
+    /// it draws once the hand pulls out (when it `draws`: the weapons were
+    /// away), and moves the zone once held `MOVE_S`.
+    Pressed { zone: Zone, held: f32, draws: bool },
+    /// The zone moves with the hand.
+    Moving(Zone),
+    /// Its work done until the grip is let go.
     Taken,
 }
 
 impl Grip {
-    /// Steps the grip: `inside` is the zone the hand is in, `pulled_out`
-    /// whether the hand is past a zone's pull distance, `pressed` and
-    /// `held` the grip this frame, `away` whether the weapons are away.
+    /// Steps the grip by `dt` seconds: `inside` is the zone the hand is in,
+    /// `pulled_out` whether the hand is past a zone's pull distance,
+    /// `pressed` and `held` the grip this frame, `out` whether a weapon is
+    /// in hand.
     pub(super) fn step(
         &mut self,
         inside: Option<Zone>,
         pulled_out: impl Fn(Zone) -> bool,
         (pressed, held): (bool, bool),
-        away: bool,
+        out: bool,
+        dt: f32,
     ) -> Option<Ask> {
         if !held {
-            *self = Grip::Free;
-            return None;
+            let was = std::mem::take(self);
+            return match was {
+                Grip::Moving(zone) => Some(Ask::Place(zone)),
+                _ => None,
+            };
         }
         match *self {
-            Grip::Free if pressed => match inside {
-                Some(_) if !away => {
-                    *self = Grip::Taken;
-                    Some(Ask::Holster)
-                }
-                Some(zone) => {
-                    *self = Grip::Drawing(zone);
-                    None
-                }
-                None => None,
-            },
-            Grip::Drawing(zone) if pulled_out(zone) => {
+            Grip::Free if pressed => {
+                let zone = inside?;
+                *self = Grip::Pressed {
+                    zone,
+                    held: 0.0,
+                    draws: !out,
+                };
+                out.then_some(Ask::Holster)
+            }
+            Grip::Pressed { zone, draws, .. } if pulled_out(zone) => {
                 *self = Grip::Taken;
-                away.then_some(Ask::Draw(zone))
+                (draws && !out).then_some(Ask::Draw(zone))
+            }
+            Grip::Pressed { zone, held, draws } => {
+                let held = held + dt;
+                if held >= MOVE_S {
+                    *self = Grip::Moving(zone);
+                    return Some(Ask::Move(zone));
+                }
+                *self = Grip::Pressed { zone, held, draws };
+                None
             }
             _ => None,
         }
@@ -176,7 +250,8 @@ pub(super) struct Sets {
 
 impl Sets {
     /// Notes `who`'s sets `now`: a swap is the two sets changed places
-    /// (an empty set too). Another body starts again with set 1 active.
+    /// (an empty set too). Any other change, or another body, starts again
+    /// with the first set's slots at the hip.
     pub(super) fn note(&mut self, who: sim::SimId, now: SetItems) {
         if self.who != Some(who) {
             *self = Sets {
@@ -187,9 +262,8 @@ impl Sets {
             return;
         }
         if now != self.last {
-            if now[0] == self.last[1] && now[1] == self.last[0] {
-                self.swapped = !self.swapped;
-            }
+            let swap = now[0] == self.last[1] && now[1] == self.last[0];
+            self.swapped = swap && !self.swapped;
             self.last = now;
         }
     }
@@ -202,6 +276,11 @@ impl Sets {
     /// Whether `zone`'s set holds a weapon.
     pub(super) fn armed(&self, zone: Zone) -> bool {
         self.last[self.slots_of(zone)].iter().any(Option::is_some)
+    }
+
+    /// Whether set 2 is the active set.
+    pub(super) fn swapped(&self) -> bool {
+        self.swapped
     }
 }
 
@@ -225,6 +304,15 @@ pub(super) struct Zones {
     sets: Sets,
     /// A draw of this zone waits for its set's swap (seconds left).
     swap: Option<(Zone, f32)>,
+    /// A weapon in hand the game counts put away was drawn, to be put away
+    /// once the game has it out (seconds left).
+    holster_after: Option<f32>,
+    /// Set 1 swaps back in once the weapons are away (seconds left), and
+    /// whether the swap was sent.
+    back: Option<(f32, bool)>,
+    /// The zone that moves with the hand, and the hand's place from its
+    /// middle when it was taken.
+    moving: Option<(Zone, Vec3)>,
     rumble_in: f32,
 }
 
@@ -244,11 +332,12 @@ pub(super) fn draw_zones(
         Query<&Transform, (With<vr::XrCamera>, Without<super::VrHudCamera>)>,
         Query<(&Transform, &vr::Tracked), With<vr::RightGrip>>,
     ),
-    (mut hands, mut grip_taken, mut haptics, outgoing): (
+    (mut hands, mut grip_taken, mut haptics, mut outgoing, mut intents): (
         ResMut<crate::holster_view::ByHand>,
         ResMut<GripTaken>,
         ResMut<vr::VrHaptics>,
         Option<ResMut<crate::loot::Outgoing>>,
+        ResMut<crate::ui_view::UiIntents>,
     ),
     time: Res<Time>,
     mut zones: Local<Zones>,
@@ -257,12 +346,9 @@ pub(super) fn draw_zones(
     let first_person = held.as_ref().is_some_and(|held| held.body.is_some());
     let on = settings.grip_draw >= 0.5 && first_person && !classic.on;
     hands.on = on;
-    hands.saber = held.as_ref().is_some_and(|held| {
-        held.hands
-            .iter()
-            .flatten()
-            .any(|in_hand| in_hand.blade_spec.is_some())
-    });
+    let in_hand = || held.iter().flat_map(|held| held.hands.iter().flatten());
+    hands.saber = in_hand().any(|in_hand| in_hand.blade_spec.is_some());
+    let shown = in_hand().next().is_some();
     let body = presented
         .as_ref()
         .zip(own.as_ref())
@@ -299,12 +385,20 @@ pub(super) fn draw_zones(
     ) else {
         zones.grip = Grip::Free;
         zones.swap = None;
+        zones.holster_after = None;
+        zones.moving = None;
         grip_taken.0 = false;
         return;
     };
+    let out = shown || !away;
     let (head, forward) = (head.0 / head.2, head.1.normalize_or(Vec3::NEG_Z));
     let radius = settings.grip_zone;
-    let from = |zone| hand.distance(zone_at(zone, head, forward));
+    let moving = zones.moving;
+    let middle = |zone: Zone| match moving {
+        Some((moved, grip)) if moved == zone => hand - grip,
+        _ => zone_at(zone.spot(&settings), head, forward),
+    };
+    let from = |zone| hand.distance(middle(zone));
     let inside = Zone::ALL
         .into_iter()
         .filter(|zone| from(*zone) <= radius)
@@ -315,7 +409,7 @@ pub(super) fn draw_zones(
     );
     let asked = zones
         .grip
-        .step(inside, |zone| from(zone) > radius + PULL_M, grip, away);
+        .step(inside, |zone| from(zone) > radius + PULL_M, grip, out, dt);
     grip_taken.0 = zones.grip.taken();
     // The hover's soft rumble.
     zones.rumble_in -= dt;
@@ -327,22 +421,52 @@ pub(super) fn draw_zones(
             seconds: RUMBLE_S,
         });
     }
-    let mut outgoing = outgoing;
     match asked {
-        Some(Ask::Holster) => {
+        Some(Ask::Holster) if !away => {
             info!(target: "weapons", "vr: holstered by hand");
             zones.swap = None;
-            hands.asked = Some(crate::holster_view::HandAsk::Holster);
+            hands.asked = Some(HandAsk::Holster);
+            zones.back = Some((BACK_WAIT_S, false));
+        }
+        Some(Ask::Holster) => {
+            // In hand, but the game counts it away: drawn first.
+            info!(target: "weapons", "vr: a weapon kept out is drawn to be holstered");
+            zones.swap = None;
+            hands.asked = Some(HandAsk::Draw);
+            zones.holster_after = Some(HOLSTER_WAIT_S);
         }
         Some(Ask::Draw(zone)) if zones.sets.armed(zone) => {
+            zones.back = None;
             if zones.sets.slots_of(zone) == 0 {
                 info!(target: "weapons", "vr: drawn by hand from the {zone:?}");
-                hands.asked = Some(crate::holster_view::HandAsk::Draw);
+                hands.asked = Some(HandAsk::Draw);
             } else if let Some(outgoing) = outgoing.as_mut() {
                 info!(target: "weapons", "vr: the {zone:?}'s set swaps in to be drawn");
                 outgoing.0.push(Action::SwitchWeapons);
                 zones.swap = Some((zone, SWAP_WAIT_S));
             }
+        }
+        Some(Ask::Move(zone)) => {
+            info!(target: "vr", "vr: the {zone:?} zone moves with the hand");
+            zones.moving = Some((zone, hand - middle(zone)));
+            if settings.grip_rumble > 0.0 {
+                haptics.0.push(vr::Pulse {
+                    hand: 0,
+                    amplitude: (settings.grip_rumble * MOVE_RUMBLE).min(1.0),
+                    seconds: MOVE_RUMBLE_S,
+                });
+            }
+        }
+        Some(Ask::Place(zone)) => {
+            let spot = spot_of(middle(zone), head, forward);
+            info!(target: "vr", "vr: the {zone:?} zone placed at {spot}");
+            for (key, value) in zone.keys().into_iter().zip(spot.to_array()) {
+                intents.0.push(ui::intent::Intent::Setting(
+                    format!("vr.{key}"),
+                    format!("{value:.3}"),
+                ));
+            }
+            zones.moving = None;
         }
         _ => {}
     }
@@ -352,10 +476,36 @@ pub(super) fn draw_zones(
             zones.swap = None;
         } else if zones.sets.slots_of(zone) == 0 {
             info!(target: "weapons", "vr: drawn by hand from the {zone:?}");
-            hands.asked = Some(crate::holster_view::HandAsk::Draw);
+            hands.asked = Some(HandAsk::Draw);
             zones.swap = None;
         } else {
             zones.swap = (left > dt).then_some((zone, left - dt));
+        }
+    }
+    // A weapon kept out, drawn to be put away: put away once out.
+    if let Some(left) = zones.holster_after {
+        if !away && hands.asked.is_none() {
+            info!(target: "weapons", "vr: holstered by hand");
+            hands.asked = Some(HandAsk::Holster);
+            zones.holster_after = None;
+            zones.back = Some((BACK_WAIT_S, false));
+        } else {
+            zones.holster_after = (left > dt).then_some(left - dt);
+        }
+    }
+    // Set 2 put away by hand: set 1 swaps back in once the weapons are
+    // away, so the equip screen's first set is the active one again.
+    if let Some((left, sent)) = zones.back {
+        if !zones.sets.swapped() || zones.swap.is_some() {
+            zones.back = None;
+        } else if !sent && away && !shown {
+            if let Some(outgoing) = outgoing.as_mut() {
+                info!(target: "weapons", "vr: set 1 swaps back in");
+                outgoing.0.push(Action::SwitchWeapons);
+            }
+            zones.back = Some((left - dt, true));
+        } else {
+            zones.back = (left > dt).then_some((left - dt, sent));
         }
     }
 }
@@ -367,77 +517,132 @@ mod tests {
     const PRESS: (bool, bool) = (true, true);
     const HOLD: (bool, bool) = (false, true);
     const LET_GO: (bool, bool) = (false, false);
+    const DT: f32 = 0.1;
 
     #[test]
     fn a_grip_pressed_in_a_zone_and_pulled_out_draws_that_zones_set() {
         let mut grip = Grip::default();
         let inside = Some(Zone::Shoulder);
-        assert_eq!(grip.step(inside, |_| false, PRESS, true), None);
+        assert_eq!(grip.step(inside, |_| false, PRESS, false, DT), None);
         assert!(grip.taken());
-        assert_eq!(grip.step(inside, |_| false, HOLD, true), None);
+        assert_eq!(grip.step(inside, |_| false, HOLD, false, DT), None);
         assert_eq!(
-            grip.step(None, |_| false, HOLD, true),
+            grip.step(None, |_| false, HOLD, false, DT),
             None,
             "not far enough"
         );
         assert_eq!(
-            grip.step(None, |_| true, HOLD, true),
+            grip.step(None, |_| true, HOLD, false, DT),
             Some(Ask::Draw(Zone::Shoulder))
         );
-        assert_eq!(grip.step(None, |_| true, HOLD, true), None, "once");
+        assert_eq!(grip.step(None, |_| true, HOLD, true, DT), None, "once");
         assert!(grip.taken());
-        assert_eq!(grip.step(None, |_| true, LET_GO, true), None);
+        assert_eq!(grip.step(None, |_| true, LET_GO, true, DT), None);
         assert!(!grip.taken());
     }
 
     #[test]
     fn a_grip_let_go_in_the_zone_draws_nothing() {
         let mut grip = Grip::default();
-        assert_eq!(grip.step(Some(Zone::Hip), |_| false, PRESS, true), None);
-        assert_eq!(grip.step(Some(Zone::Hip), |_| false, LET_GO, true), None);
         assert_eq!(
-            grip.step(None, |_| true, HOLD, true),
+            grip.step(Some(Zone::Hip), |_| false, PRESS, false, DT),
+            None
+        );
+        assert_eq!(
+            grip.step(Some(Zone::Hip), |_| false, LET_GO, false, DT),
+            None
+        );
+        assert_eq!(
+            grip.step(None, |_| true, HOLD, false, DT),
             None,
             "held, not pressed"
         );
     }
 
     #[test]
-    fn a_grip_pressed_in_any_zone_with_a_weapon_out_holsters_once() {
+    fn a_grip_pressed_in_any_zone_with_a_weapon_in_hand_holsters_once() {
         for zone in Zone::ALL {
             let mut grip = Grip::default();
             assert_eq!(
-                grip.step(Some(zone), |_| false, PRESS, false),
+                grip.step(Some(zone), |_| false, PRESS, true, DT),
                 Some(Ask::Holster)
             );
-            assert_eq!(grip.step(Some(zone), |_| true, HOLD, false), None);
-            assert_eq!(grip.step(None, |_| true, HOLD, true), None, "no draw after");
+            assert_eq!(grip.step(Some(zone), |_| false, HOLD, false, DT), None);
+            assert_eq!(
+                grip.step(None, |_| true, HOLD, false, DT),
+                None,
+                "no draw after"
+            );
         }
     }
 
     #[test]
     fn a_grip_pressed_out_of_the_zones_is_not_theirs() {
         let mut grip = Grip::default();
-        assert_eq!(grip.step(None, |_| true, PRESS, true), None);
+        assert_eq!(grip.step(None, |_| true, PRESS, false, DT), None);
         assert!(!grip.taken());
-        assert_eq!(grip.step(Some(Zone::Hip), |_| false, HOLD, true), None);
+        assert_eq!(grip.step(Some(Zone::Hip), |_| false, HOLD, false, DT), None);
         assert!(!grip.taken(), "a hand moved into a zone with the grip held");
     }
 
     #[test]
+    fn a_grip_held_in_a_zone_moves_it_and_places_it_when_let_go() {
+        let mut grip = Grip::default();
+        let inside = Some(Zone::Hip);
+        assert_eq!(grip.step(inside, |_| false, PRESS, false, DT), None);
+        let mut asked = None;
+        let mut held = 0.0;
+        while asked.is_none() && held < MOVE_S + 1.0 {
+            asked = grip.step(inside, |_| false, HOLD, false, DT);
+            held += DT;
+        }
+        assert_eq!(asked, Some(Ask::Move(Zone::Hip)));
+        assert!(held >= MOVE_S - DT, "{held}");
+        // Moving, a hand far away draws nothing.
+        assert_eq!(grip.step(None, |_| true, HOLD, false, DT), None);
+        assert_eq!(
+            grip.step(None, |_| true, LET_GO, false, DT),
+            Some(Ask::Place(Zone::Hip))
+        );
+        assert!(!grip.taken());
+        // Holstered first, it moves the same.
+        let mut grip = Grip::default();
+        assert_eq!(
+            grip.step(inside, |_| false, PRESS, true, DT),
+            Some(Ask::Holster)
+        );
+        let moved = (0..40).find_map(|_| grip.step(inside, |_| false, HOLD, false, DT));
+        assert_eq!(moved, Some(Ask::Move(Zone::Hip)));
+    }
+
+    #[test]
     fn the_zones_sit_at_the_left_hip_and_behind_the_right_shoulder() {
+        let settings = super::super::settings::read("").0;
         let head = Vec3::new(0.0, 1.6, 0.0);
         // Facing -Z: right is +X, back is +Z.
-        let hip = zone_at(Zone::Hip, head, Vec3::NEG_Z);
+        let hip = zone_at(Zone::Hip.spot(&settings), head, Vec3::NEG_Z);
         assert!(hip.x < 0.0 && hip.y < 1.0, "{hip}");
-        let shoulder = zone_at(Zone::Shoulder, head, Vec3::NEG_Z);
+        let shoulder = zone_at(Zone::Shoulder.spot(&settings), head, Vec3::NEG_Z);
         assert!(
             shoulder.x > 0.0 && shoulder.z > 0.0 && shoulder.y > 1.4,
             "{shoulder}"
         );
         // Turned to face +X: the hip goes to -Z.
-        let turned = zone_at(Zone::Hip, head, Vec3::X);
+        let turned = zone_at(Zone::Hip.spot(&settings), head, Vec3::X);
         assert!(turned.z < 0.0 && turned.x.abs() < 1e-5, "{turned}");
+    }
+
+    #[test]
+    fn a_zone_placed_is_where_it_was_let_go() {
+        let head = Vec3::new(0.3, 1.5, -0.2);
+        for forward in [Vec3::NEG_Z, Vec3::X, Vec3::new(0.6, 0.0, 0.8)] {
+            let at = Vec3::new(0.1, 0.9, 0.05);
+            let spot = spot_of(at, head, forward);
+            assert!(
+                (zone_at(spot, head, forward) - at).length() < 1e-5,
+                "{forward}"
+            );
+        }
     }
 
     #[test]
@@ -466,9 +671,8 @@ mod tests {
             (1, 0)
         );
         assert!(sets.armed(Zone::Hip) && sets.armed(Zone::Shoulder));
-        // A new weapon put in a hand is no swap.
-        sets.note(who, [[Some(4), Some(3)], saber]);
-        assert_eq!(sets.slots_of(Zone::Hip), 1);
+        sets.note(who, [saber, pistols]);
+        assert_eq!(sets.slots_of(Zone::Hip), 0, "swapped back");
         // An empty set swaps too.
         let mut sets = Sets::default();
         sets.note(who, [saber, [None, None]]);
@@ -478,6 +682,30 @@ mod tests {
         assert!(!sets.armed(Zone::Shoulder));
         // Another body starts again.
         sets.note(sim::SimId(8), [pistols, saber]);
+        assert_eq!(sets.slots_of(Zone::Hip), 0);
+    }
+
+    #[test]
+    fn the_equip_screen_puts_the_first_set_at_the_hip() {
+        let who = sim::SimId(7);
+        let (saber, pistol, rifle) = ([Some(1), None], [Some(2), None], [Some(3), None]);
+        let mut sets = Sets::default();
+        sets.note(who, [saber, pistol]);
+        sets.note(who, [pistol, saber]);
+        assert!(sets.swapped());
+        // All taken off, then a pistol in the first set and a rifle in the
+        // second.
+        sets.note(who, [[None, None], saber]);
+        sets.note(who, [[None, None], [None, None]]);
+        sets.note(who, [pistol, [None, None]]);
+        sets.note(who, [pistol, rifle]);
+        assert_eq!(
+            (sets.slots_of(Zone::Hip), sets.slots_of(Zone::Shoulder)),
+            (0, 1)
+        );
+        // A new weapon in a swapped set's hand starts again too.
+        sets.note(who, [rifle, pistol]);
+        sets.note(who, [[Some(4), None], pistol]);
         assert_eq!(sets.slots_of(Zone::Hip), 0);
     }
 }

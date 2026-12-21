@@ -166,6 +166,12 @@ pub struct VrSettings {
     pub grip_draw: f32,
     pub grip_zone: f32,
     pub grip_rumble: f32,
+    pub grip_hip_right: f32,
+    pub grip_hip_up: f32,
+    pub grip_hip_back: f32,
+    pub grip_shoulder_right: f32,
+    pub grip_shoulder_up: f32,
+    pub grip_shoulder_back: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
@@ -327,6 +333,12 @@ impl Default for VrSettings {
             grip_draw: 0.0,
             grip_zone: 0.0,
             grip_rumble: 0.0,
+            grip_hip_right: 0.0,
+            grip_hip_up: 0.0,
+            grip_hip_back: 0.0,
+            grip_shoulder_right: 0.0,
+            grip_shoulder_up: 0.0,
+            grip_shoulder_back: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
@@ -352,7 +364,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 147] = [
+const KEYS: [Key; 153] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -632,6 +644,48 @@ const KEYS: [Key; 147] = [
         default: 0.2,
         range: (0.0, 1.0),
         field: |s| &mut s.grip_rumble,
+    },
+    Key {
+        name: "grip_hip_right",
+        about: "The distance of the left hip zone to the right of your eyes, in metres (a negative value is to the left). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.18,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_hip_right,
+    },
+    Key {
+        name: "grip_hip_up",
+        about: "The distance of the left hip zone above your eyes, in metres (a negative value is below). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.65,
+        range: (-1.5, 0.5),
+        field: |s| &mut s.grip_hip_up,
+    },
+    Key {
+        name: "grip_hip_back",
+        about: "The distance of the left hip zone behind your eyes, in metres (a negative value is in front). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.0,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_hip_back,
+    },
+    Key {
+        name: "grip_shoulder_right",
+        about: "The distance of the right shoulder zone to the right of your eyes, in metres (a negative value is to the left). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.15,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_shoulder_right,
+    },
+    Key {
+        name: "grip_shoulder_up",
+        about: "The distance of the right shoulder zone above your eyes, in metres (a negative value is below). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.1,
+        range: (-1.5, 0.5),
+        field: |s| &mut s.grip_shoulder_up,
+    },
+    Key {
+        name: "grip_shoulder_back",
+        about: "The distance of the right shoulder zone behind your eyes, in metres (a negative value is in front). To move the zone, hold the right grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.12,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_shoulder_back,
     },
     Key {
         name: "bolt_blocking",
@@ -1584,7 +1638,17 @@ const CHAPTERS: [(&str, &[&str]); 21] = [
     ),
     (
         "Drawing by hand",
-        &["grip_draw", "grip_zone", "grip_rumble"],
+        &[
+            "grip_draw",
+            "grip_zone",
+            "grip_rumble",
+            "grip_hip_right",
+            "grip_hip_up",
+            "grip_hip_back",
+            "grip_shoulder_right",
+            "grip_shoulder_up",
+            "grip_shoulder_back",
+        ],
     ),
     (
         "Blaster bolts",
@@ -1841,6 +1905,18 @@ pub(super) struct Menu;
 /// The options' prefix for vr.ini's keys (`vr.<key>`), and the start of
 /// the VR pages' names (`ui::screens::options`, `options_vr*`).
 const MENU_PREFIX: &str = "vr.";
+
+/// The Weapons page's Reset zones button (`vr.grip_zones_reset`) and the
+/// keys it puts back.
+const ZONES_RESET: &str = "grip_zones_reset";
+const ZONE_KEYS: [&str; 6] = [
+    "grip_hip_right",
+    "grip_hip_up",
+    "grip_hip_back",
+    "grip_shoulder_right",
+    "grip_shoulder_up",
+    "grip_shoulder_back",
+];
 const MENU_PAGES: &str = "options_vr";
 
 /// The options' VR pages and vr.ini kept as one, both ways: a change on a
@@ -1883,6 +1959,17 @@ fn menu(
         let Some(name) = key.strip_prefix(MENU_PREFIX) else {
             return true;
         };
+        // The Weapons page's Reset zones: the zones of drawing by hand back
+        // where they start (`draw_zones`).
+        if name == ZONES_RESET {
+            for entry in KEYS.iter().filter(|entry| ZONE_KEYS.contains(&entry.name)) {
+                if *(entry.field)(&mut settings) != entry.default {
+                    *(entry.field)(&mut settings) = entry.default;
+                    changed = true;
+                }
+            }
+            return false;
+        }
         // A gesture's power: the row steps through the menu's choices.
         if let Some(n) = GESTURES.iter().position(|(key, _)| *key == name) {
             let choice = (value.trim().parse::<usize>().ok())
@@ -2154,7 +2241,9 @@ mod tests {
             .into_iter()
             .flat_map(ui::screens::options::page_keys)
             .collect();
-        for entry in &KEYS {
+        // The zones' places are set by the hand and by Reset zones.
+        assert!(on_pages.contains(&"vr.grip_zones_reset"));
+        for entry in KEYS.iter().filter(|entry| !ZONE_KEYS.contains(&entry.name)) {
             let key = format!("{MENU_PREFIX}{}", entry.name);
             assert!(on_pages.contains(&key.as_str()), "{key} on no page");
         }

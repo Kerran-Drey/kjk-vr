@@ -126,6 +126,10 @@ enum LineKind {
     /// arrows, and Left and Right, step the binding's gesture
     /// (`BIND_GESTURE_BACK`, `BIND_GESTURE_ON`).
     Bind(&'static str),
+    /// A button (the VR fork's pages): activating it sets the setting
+    /// `key` to `value` once (`Intent::Setting`), as the Weapons page's
+    /// Reset zones does. It shows no value.
+    Press(&'static str, &'static str),
 }
 
 /// What a binding row asks of the game (`LineKind::Bind`).
@@ -331,9 +335,10 @@ impl LineKind {
     /// The setting the row changes.
     fn key(self) -> Option<&'static str> {
         match self {
-            LineKind::Check { key, .. } | LineKind::Step(key, ..) | LineKind::Bind(key) => {
-                Some(key)
-            }
+            LineKind::Check { key, .. }
+            | LineKind::Step(key, ..)
+            | LineKind::Bind(key)
+            | LineKind::Press(key, _) => Some(key),
             LineKind::Section(_) | LineKind::Open(_) => None,
         }
     }
@@ -347,7 +352,9 @@ impl LineKind {
             LineKind::Step(key, values, _) => {
                 !vm.movie_duels && values.stepped(vm, key, false).is_none()
             }
-            LineKind::Section(_) | LineKind::Open(_) | LineKind::Bind(_) => false,
+            LineKind::Section(_) | LineKind::Open(_) | LineKind::Bind(_) | LineKind::Press(..) => {
+                false
+            }
         }
     }
 
@@ -2544,7 +2551,9 @@ pub fn page_rows(name: &str) -> Vec<(&'static str, Vec<&'static str>, Option<&'s
                 Values::Percents(values, unset) => (key, values.to_vec(), Some(unset)),
                 _ => (key, Vec::new(), None),
             }),
-            LineKind::Open(_) | LineKind::Section(_) | LineKind::Bind(_) => None,
+            LineKind::Open(_) | LineKind::Section(_) | LineKind::Bind(_) | LineKind::Press(..) => {
+                None
+            }
         })
         .collect()
 }
@@ -2609,7 +2618,9 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.bolt_reflect_2"
         | "vr.bolt_reflect_3"
         | "vr.bolt_debug" => vm.settings.get("vr.bolt_blocking").map(String::as_str) == Some("0"),
-        "vr.grip_zone" | "vr.grip_rumble" => number("vr.grip_draw") == Some(0),
+        "vr.grip_zone" | "vr.grip_rumble" | "vr.grip_zones_reset" => {
+            number("vr.grip_draw") == Some(0)
+        }
         _ => false,
     }
 }
@@ -2746,6 +2757,9 @@ impl Page {
             LineKind::Bind(key) => {
                 let ask = if back { BIND_GESTURE_BACK } else { BIND_LISTEN };
                 out.push(Intent::Setting(key.into(), ask.into()));
+            }
+            LineKind::Press(key, value) if !back => {
+                out.push(Intent::Setting(key.into(), value.into()));
             }
             _ => return false,
         }
@@ -2891,6 +2905,14 @@ fn list_rows(vm: &ViewModel, lines: &[Line]) -> ListView {
         LineKind::Open(_) => Row {
             look: Look {
                 unmarked: true,
+                ..Look::default()
+            },
+            ..named(line.name, None)
+        },
+        LineKind::Press(..) => Row {
+            look: Look {
+                unmarked: true,
+                greyed: row_greyed(vm, line),
                 ..Look::default()
             },
             ..named(line.name, None)
@@ -3439,7 +3461,7 @@ mod vr_tests {
             vm.settings.insert("vr.flat_scenes".into(), flat.into());
             assert_eq!(vr_greyed(&vm, "vr.talk_first_person"), greyed);
         }
-        let by_hand = ["vr.grip_zone", "vr.grip_rumble"];
+        let by_hand = ["vr.grip_zone", "vr.grip_rumble", "vr.grip_zones_reset"];
         assert!(!by_hand.iter().any(|key| vr_greyed(&vm, key)), "unset");
         for (on, greyed) in [("0", true), ("1", false)] {
             vm.settings.insert("vr.grip_draw".into(), on.into());
