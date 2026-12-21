@@ -54,10 +54,26 @@ Choose one of three body modes:
 - **Calmer foes.** Enemies take turns, back off and circle instead of attacking without pause, which suits fighting with your own arms. This can be tuned or turned off.
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
+- **Drawing weapons by hand** (first person, JA rules or Advanced Combat rules; on by default):
+  - Your weapon set 1 is on your left hip. Your weapon set 2 is over your right shoulder.
+  - To draw a set, put your right hand on its zone, hold the right grip and pull the hand away. A set with two weapons (two pistols, two swords) puts one in each hand.
+  - To holster, put your right hand on either zone and press the right grip.
+  - The right controller vibrates softly when your hand is on a zone.
+  - To move a zone, hold the right grip in it for 3 seconds. The controller vibrates more strongly. Move your hand to the new position and release the grip. **Reset zones** (VR: Weapons) puts both zones back.
+  - When drawing by hand is on, the holster button does not draw or holster. It only turns a lightsaber on or off. The right trigger also turns it on. A lightsaber comes out unlit.
+  - To use the holster button as before, set **Grip draw** to Off (VR: Weapons).
 - **The Force:**
   - Powers come from your left hand.
   - Gestures are optional: hold the left stick in and move your left hand forward, back, left, right, up or down, each for a power you choose.
   - The power wheel opens in front of you.
+
+### Classic KOTOR combat
+With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rounds, queued actions, pause) in a headset:
+- You play in third person. The right stick turns the camera.
+- Point the laser from your right controller at a person or an object and pull the right trigger to select it. Pull the trigger again on a selected enemy to attack it. Point at the ground and pull the trigger to walk there (when click-to-move is on, on the Combat options page; it is on by default).
+- Pull the right trigger twice quickly on a door, container or person to use it, as a double click does.
+- The HUD is laid out as in Jedi Academy combat. The target's menu floats over the target. With the laser on the target's combat options, push the right stick up or down to go through them.
+- Force gestures do not work in Classic. Cast powers from the target's menu or the action bar.
 
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
@@ -66,7 +82,7 @@ Choose one of three body modes:
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 
 ### Settings
-Everything VR-specific (about 120 settings) can be set in the game:
+Everything VR-specific (about 150 settings) can be set in the game:
 - **Options → Gameplay → Virtual Reality**, from the main menu and in play;
 - or by editing `vr.ini`. The game picks up changes while running.
 
@@ -109,7 +125,8 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Weapon set | Y (tap), or right grip + Y |
 | Solo mode | Y (double tap) |
 | Stealth | Y (long press) |
-| Holster | right stick click (tap) |
+| Draw / holster | right grip on the left hip (set 1) or right shoulder (set 2): pull away to draw, press to holster |
+| Lightsaber on / off | right stick click (tap); right trigger turns it on. With Grip draw Off, the tap holsters and draws |
 | Saber style (staff single/double) | right stick click (long press) |
 | Power wheel | grip + trigger of the same hand |
 | Skip a movie or cutscene line | A |
@@ -119,6 +136,23 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Swoop race | left stick across steers; right trigger, A, right stick up |
 | Ebon Hawk turret | right stick turns and tilts; right trigger fires |
 | Menus | point with the right controller, A button chooses |
+
+### Classic KOTOR combat (Meta Touch)
+
+| Action | Controls |
+|---|---|
+| Select, attack, walk to a point | point the right controller, right trigger |
+| Use a door, container or person | right trigger twice quickly, or A |
+| Turn the camera | right stick across |
+| Pause | left stick click |
+| Next / previous target | left trigger / left grip + left trigger |
+| Cancel the next queued action | B |
+| Clear the action queue | right grip + B |
+| Target menu | left grip + left stick; A chooses |
+| Your own menu | right grip + right stick; right grip + A chooses |
+| Combat options over the HUD | right stick up / down |
+
+These are on the Controls page under "Classic KOTOR combat".
 
 ### Other controllers
 
@@ -141,6 +175,8 @@ Controllers without buttons the game uses lose those controls by default: Vive w
 - A few of KOTOR 2's terminals move your character onto their spot when used. Your view stays put while the console is open, then catches up when it closes.
 - Some story moments are untested in VR: disguises, the Handmaiden's sparring, the suit on KOTOR 2's Peragus asteroid walk (it may show in third person), Malachor's Remote, party splits.
 - Scenes that the game stages with its own camera work still use the game's cameras, also with **Talk view** on Own eyes.
+- Classic KOTOR combat: co-op is untested. Damage numbers can show a little off their target.
+- Drawing by hand is tested with Meta Touch only. With Vive wands, holding the grip can be difficult; set **Grip draw** to Off if it is.
 - Comments you add to `vr.ini` by hand are lost when the in-game menu saves it.
 - Windows only. kjk VR is built for PC VR through OpenXR; there is no standalone Quest version.
 
