@@ -4,7 +4,7 @@
 use collision::Contents;
 
 use crate::sabers::{duel_rules, meter, power, throw};
-use sim_world::combat::fighter::keep_out;
+use sim_world::combat::fighter::{Sheath, keep_out};
 use sim_world::input::{buttons, holds};
 use sim_world::math::{self, Vec3};
 use sim_world::motion::anim::{
@@ -305,8 +305,10 @@ impl Step<'_, '_> {
         self.style_button(arms, forced);
         // A melee blade held in a tracked hand (the VR fork's) is ready as
         // it is held: the attack that readies one is dropped while it is
-        // (`world::command`), and it has no light to switch.
-        if !blade.saber && !arms.fighter.saber.on && self.tracked_blades() {
+        // (`world::command`), and it has no light to switch. Not once its
+        // player put it away: it would stay in the hand.
+        let put_away = matches!(arms.fighter.sheath, Sheath::Holstered | Sheath::Holstering);
+        if !blade.saber && !arms.fighter.saber.on && self.tracked_blades() && !put_away {
             self.ignite(arms);
         }
         Self::duel_broken(arms, forced);
