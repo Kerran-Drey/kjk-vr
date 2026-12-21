@@ -326,7 +326,8 @@ const MENU_GRACE_S: f32 = 0.75;
 const GOING_BACK: [vr::Control; 2] = [vr::Control::Menu, vr::Control::B];
 
 /// `layered`, kept up every frame; for `MENU_GRACE_S` after a menu opens
-/// the going-back controls press nothing, nor after until let go.
+/// the going-back controls press nothing, nor after until let go. An A
+/// held as the pointer comes presses nothing until let go (`HeldOver`).
 fn layer_buttons(
     (claim, classic): (Res<vr::PointerClaim>, Res<classic::ClassicVr>),
     listening: Res<remap::Listening>,
@@ -334,17 +335,21 @@ fn layer_buttons(
     controls: Res<vr::VrControls>,
     time: Res<Time<Real>>,
     mut bindings: ResMut<vr::VrBindings>,
-    mut grace: Local<MenuGrace>,
+    (mut grace, mut held_over): (Local<MenuGrace>, Local<HeldOver>),
 ) {
+    // In Classic KOTOR combat's play the pointer is the right hand's,
+    // and A and B are the scheme's (`classic`).
+    let pointing = claim.0 && !classic.play;
     // The Controls page listening for a control: the press binds, and
     // presses nothing in the menu.
     let mut wanted = if listening.on() {
         vr::VrBindings([None; vr::Control::COUNT])
     } else {
-        // In Classic KOTOR combat's play the pointer is the right hand's,
-        // and A and B are the scheme's (`classic`).
-        layered(claim.0 && !classic.play)
+        layered(pointing)
     };
+    if held_over.step(pointing, controls.held(vr::Control::A)) {
+        wanted.0[vr::Control::A.index()] = None;
+    }
     for control in grace.step(
         open.is_some_and(|open| open.0),
         time.elapsed_secs(),
@@ -354,6 +359,33 @@ fn layer_buttons(
     }
     if *bindings != wanted {
         *bindings = wanted;
+    }
+}
+
+/// `layer_buttons`' hold on an A already down as a menu or a conversation
+/// takes the pointer. With `use` bound to A (`scheme.ini`), the press that
+/// opened a terminal also took the reply its list's cursor was on (the
+/// first, or the one under the beam). Where that was "End Access", the
+/// terminal closed at once: Kashyyyk's supply station (`kas22_droid1_01`),
+/// whose offline page has no other reply. A page without replies only
+/// skips, which the sim refuses for `dialogue.lines.skip_after_ms`, so
+/// Dantooine's stayed open.
+#[derive(Default)]
+struct HeldOver {
+    was_pointing: bool,
+    blocked: bool,
+}
+
+impl HeldOver {
+    /// Whether A presses nothing this frame: from the pointer's coming
+    /// with A `held` until it is let go.
+    fn step(&mut self, pointing: bool, held: bool) -> bool {
+        if pointing && !self.was_pointing {
+            self.blocked = true;
+        }
+        self.was_pointing = pointing;
+        self.blocked &= pointing && held;
+        self.blocked
     }
 }
 
@@ -3978,6 +4010,25 @@ mod piece_tests {
         // Closed and opened again: held off anew.
         assert!(grace.step(false, 3.0, none).is_empty());
         assert_eq!(grace.step(true, 4.0, none), GOING_BACK.to_vec());
+    }
+
+    #[test]
+    fn an_a_held_as_the_pointer_comes_chooses_nothing_until_let_go() {
+        let mut over = HeldOver::default();
+        // Pressed in play (it uses a terminal), held as the terminal opens.
+        assert!(!over.step(false, true));
+        assert!(over.step(true, true));
+        assert!(over.step(true, true));
+        // Let go, and pressed anew: it chooses.
+        assert!(!over.step(true, false));
+        assert!(!over.step(true, true));
+        // The next one opened with A held off anew.
+        assert!(!over.step(false, true));
+        assert!(over.step(true, true));
+        // Opened with A up (the trigger, X): the first press chooses.
+        let mut over = HeldOver::default();
+        assert!(!over.step(true, false));
+        assert!(!over.step(true, true));
     }
 
     #[test]
