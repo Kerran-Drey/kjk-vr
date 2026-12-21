@@ -117,6 +117,12 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<PanelOver>()
             .add_systems(PostUpdate, window_mirror)
             .add_systems(
+                PostUpdate,
+                no_reticle
+                    .after(crate::target_view::TargetViewUpdated)
+                    .before(crate::target_view::TargetViewProjected),
+            )
+            .add_systems(
                 Last,
                 log_timings
                     .run_if(|| std::env::var("KJK_GPU_TIMES").is_ok_and(|value| value == "1")),
@@ -470,6 +476,28 @@ fn into_actions(
     hold.0 = wheeling || turret;
     if wheeling && sticks.right != Vec2::ZERO {
         actions.aim = sticks.right;
+    }
+}
+
+/// The game's reticle round the target (KOTOR's ring or square, on people
+/// and things to use as on foes) only in Classic KOTOR combat: in a
+/// headset under JA rules or Advanced Combat rules the hands and the
+/// beam aim, and the ring floats on the HUD's panel away from what it is
+/// round.
+fn no_reticle(classic: Res<classic::ClassicVr>, ui: Option<ResMut<crate::ui_view::Ui>>) {
+    let Some(mut ui) = ui else {
+        return;
+    };
+    if classic.on {
+        return;
+    }
+    let drawn = ui.vm.reticle_fading.is_some()
+        || ui.vm.target.as_ref().is_some_and(|target| target.reticle.is_some());
+    if drawn {
+        ui.vm.reticle_fading = None;
+        if let Some(target) = ui.vm.target.as_mut() {
+            target.reticle = None;
+        }
     }
 }
 
