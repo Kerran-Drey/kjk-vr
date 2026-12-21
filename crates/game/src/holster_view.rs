@@ -28,6 +28,12 @@
 //! starts the option's wait again (`raised_ms`).
 //!
 //! The console's `ui holster` sends `Action::Holster` as it is.
+//!
+//! A headset's hands may draw and holster instead (`ByHand`, the VR fork's
+//! grip draw). The key then neither draws nor holsters: a tap with a
+//! lightsaber out puts it in the low ready or takes it out, which puts the
+//! blade out or lights it, and a tap with any other weapon does nothing.
+//! A lightsaber may stay unlit in a fight too, and a gun is never held low.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,13 +53,15 @@ pub struct HolsterViewPlugin;
 
 impl Plugin for HolsterViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LowReady>().add_systems(
-            PreUpdate,
-            holster
-                .in_set(Holstered)
-                .after(crate::pad::Sampled)
-                .after(crate::hud_api::BarUsed),
-        );
+        app.init_resource::<LowReady>()
+            .init_resource::<ByHand>()
+            .add_systems(
+                PreUpdate,
+                holster
+                    .in_set(Holstered)
+                    .after(crate::pad::Sampled)
+                    .after(crate::hud_api::BarUsed),
+            );
     }
 }
 
@@ -81,6 +89,42 @@ pub struct LowReady {
     /// Controlled actor whose weapon was just lowered or holstered; consumed
     /// by `play_view` to smoothly fade out any active flourish clip.
     pub cancel_flourish: Option<sim::SimId>,
+}
+
+/// The weapons drawn and put away by hand (`vr_view::draw_zones`): while
+/// `on`, the key neither draws nor holsters, and a tap of it does something
+/// only with a lightsaber out (`saber`). The hands' draw and holster of this
+/// frame are `asked`; a draw comes out in the low ready, as the key's does.
+#[derive(Resource, Default, Debug)]
+pub struct ByHand {
+    pub on: bool,
+    /// A lightsaber is in hand.
+    pub saber: bool,
+    pub asked: Option<HandAsk>,
+}
+
+/// What the hands ask of the weapon in hand (`ByHand::asked`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandAsk {
+    /// Draw it (it is away).
+    Draw,
+    /// Put it away (it is out).
+    Holster,
+}
+
+/// What the key asks while the hands draw and holster (`ByHand`): only a
+/// tap with a lightsaber out still counts.
+fn by_hand(asked: Option<Asked>, saber: bool) -> Option<Asked> {
+    asked.filter(|asked| *asked == Asked::Toggle && saber)
+}
+
+/// What the hands ask as the key would (`HandAsk`), with the weapon `away`
+/// or out: a draw of a weapon out or a holster of one away asks nothing.
+fn hand_asks(asked: HandAsk, away: bool) -> Option<Asked> {
+    match asked {
+        HandAsk::Draw => away.then_some(Asked::DrawLow),
+        HandAsk::Holster => (!away).then_some(Asked::Holster),
+    }
 }
 
 /// How long (seconds) a draw into the low ready keeps the low ready while
@@ -198,9 +242,10 @@ fn holster(
         Option<ResMut<CameraAim>>,
         Res<Time>,
     ),
-    mut low: ResMut<LowReady>,
+    (mut low, mut hands): (ResMut<LowReady>, ResMut<ByHand>),
     (presented, own): (Option<Res<PresentedSnapshot>>, Option<Res<OwnSeat>>),
 ) {
+    let hand_asked = hands.asked.take();
     if mode_caps
         .as_deref()
         .is_some_and(|caps| caps.has(sim::hooks::ModeCaps::COMBAT_ACTION))
@@ -275,7 +320,11 @@ fn holster(
         } else {
             0.0
         };
-        if ends || in_combat || (away && low.drawing_s <= 0.0) {
+        // Drawn by hand, a lightsaber may stay unlit in a fight, and a gun
+        // is never held low.
+        let fight_ends = in_combat && !hands.on;
+        let gun_out = hands.on && !hands.saber && !away;
+        if ends || fight_ends || gun_out || (away && low.drawing_s <= 0.0) {
             low.on = false;
         }
         // A screen, a conversation or a movie takes the key for itself:
@@ -284,7 +333,11 @@ fn holster(
             low.key = self::Key::default();
         } else {
             let keys = (actions.pressed(Key::Holster), actions.held(Key::Holster));
-            match low.key.step(keys, away, time.delta_secs()) {
+            let mut asked = low.key.step(keys, away, time.delta_secs());
+            if hands.on {
+                asked = by_hand(asked, hands.saber);
+            }
+            match hand_asked.map_or(asked, |asked| hand_asks(asked, away)) {
                 Some(Asked::Holster) => {
                     info!(target: "weapons", "holster");
                     low.on = false;
@@ -389,4 +442,28 @@ pub fn probes() -> sim::probe::Checks {
             ),
         ),
     )]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawn_by_hand_the_key_only_lights_or_puts_out_a_lightsaber() {
+        for asked in [Asked::Holster, Asked::DrawLow] {
+            assert_eq!(by_hand(Some(asked), true), None);
+            assert_eq!(by_hand(Some(asked), false), None);
+        }
+        assert_eq!(by_hand(Some(Asked::Toggle), true), Some(Asked::Toggle));
+        assert_eq!(by_hand(Some(Asked::Toggle), false), None);
+        assert_eq!(by_hand(None, true), None);
+    }
+
+    #[test]
+    fn the_hands_draw_only_what_is_away_and_holster_only_what_is_out() {
+        assert_eq!(hand_asks(HandAsk::Draw, true), Some(Asked::DrawLow));
+        assert_eq!(hand_asks(HandAsk::Draw, false), None);
+        assert_eq!(hand_asks(HandAsk::Holster, false), Some(Asked::Holster));
+        assert_eq!(hand_asks(HandAsk::Holster, true), None);
+    }
 }

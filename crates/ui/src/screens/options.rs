@@ -2579,7 +2579,8 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
 }
 
 /// The VR fork's rows greyed while what they tune is off: 1:1 blaster
-/// blocking's own rows while it is off; the eyes' size while no upscaler
+/// blocking's own rows while it is off; drawing by hand's zone size and
+/// rumble while it is off; the eyes' size while no upscaler
 /// of the headset's own draws them (`Upscaler` Off, or Same as window,
 /// which takes the window's size); a suit's helmet and the view's place in
 /// it without the full body; conversations' view while scenes show on the
@@ -2608,6 +2609,7 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.bolt_reflect_2"
         | "vr.bolt_reflect_3"
         | "vr.bolt_debug" => vm.settings.get("vr.bolt_blocking").map(String::as_str) == Some("0"),
+        "vr.grip_zone" | "vr.grip_rumble" => number("vr.grip_draw") == Some(0),
         _ => false,
     }
 }
@@ -3436,6 +3438,13 @@ mod vr_tests {
         for (flat, greyed) in [("0", false), ("1", true)] {
             vm.settings.insert("vr.flat_scenes".into(), flat.into());
             assert_eq!(vr_greyed(&vm, "vr.talk_first_person"), greyed);
+        }
+        let by_hand = ["vr.grip_zone", "vr.grip_rumble"];
+        assert!(!by_hand.iter().any(|key| vr_greyed(&vm, key)), "unset");
+        for (on, greyed) in [("0", true), ("1", false)] {
+            vm.settings.insert("vr.grip_draw".into(), on.into());
+            assert!(by_hand.iter().all(|key| vr_greyed(&vm, key) == greyed));
+            assert!(!vr_greyed(&vm, "vr.grip_draw"));
         }
     }
 

@@ -163,6 +163,9 @@ pub struct VrSettings {
     pub grenade_full_speed: f32,
     pub grenade_most: f32,
     pub hit_rumble: f32,
+    pub grip_draw: f32,
+    pub grip_zone: f32,
+    pub grip_rumble: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
@@ -321,6 +324,9 @@ impl Default for VrSettings {
             grenade_full_speed: 0.0,
             grenade_most: 0.0,
             hit_rumble: 0.0,
+            grip_draw: 0.0,
+            grip_zone: 0.0,
+            grip_rumble: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
@@ -346,7 +352,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 144] = [
+const KEYS: [Key; 147] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -605,6 +611,27 @@ const KEYS: [Key; 144] = [
         default: 0.6,
         range: (0.0, 1.0),
         field: |s| &mut s.hit_rumble,
+    },
+    Key {
+        name: "grip_draw",
+        about: "Draw and holster weapons with your right hand (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. To draw a weapon set, put your right hand on a zone, hold the right grip and pull the hand away. The left hip zone draws weapon set 1. The right shoulder zone draws weapon set 2. To holster, put your right hand on a zone and push the right grip. When this setting is on, the holster button does not draw or holster. It only turns a lightsaber on or off. The right trigger also turns a lightsaber on.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.grip_draw,
+    },
+    Key {
+        name: "grip_zone",
+        about: "The size of the zones on your left hip and right shoulder (metres from the center of the zone). A larger zone is easier to find, but you can touch it by accident.",
+        default: 0.15,
+        range: (0.05, 0.4),
+        field: |s| &mut s.grip_zone,
+    },
+    Key {
+        name: "grip_rumble",
+        about: "How strongly the right controller vibrates when your right hand is on a zone (0 to 1; 0 = off).",
+        default: 0.2,
+        range: (0.0, 1.0),
+        field: |s| &mut s.grip_rumble,
     },
     Key {
         name: "bolt_blocking",
@@ -1376,7 +1403,7 @@ const LAYOUT: &str = "# kjk VR settings (layout 3).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 20] = [
+const CHAPTERS: [(&str, &[&str]); 21] = [
     (
         "Comfort and view",
         &[
@@ -1554,6 +1581,10 @@ const CHAPTERS: [(&str, &[&str]); 20] = [
             "hit_rumble",
             "blade_marks",
         ],
+    ),
+    (
+        "Drawing by hand",
+        &["grip_draw", "grip_zone", "grip_rumble"],
     ),
     (
         "Blaster bolts",

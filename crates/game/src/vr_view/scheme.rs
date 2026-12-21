@@ -523,6 +523,10 @@ pub(super) struct Context {
     /// Classic KOTOR combat plays (`Does::plays_in`): the right trigger is
     /// the pointer, nothing bound to it plays.
     pub classic: bool,
+    /// The right grip draws or holsters a weapon in a zone on the body
+    /// (`draw_zones::GripTaken`): it plays nothing until let go, not even
+    /// as a layer.
+    pub grip_taken: bool,
 }
 
 /// The actions the controllers press this frame.
@@ -652,6 +656,9 @@ impl Scheme {
         }
         for (blocked, &held) in self.blocked.iter_mut().zip(&down) {
             *blocked &= held;
+        }
+        if context.grip_taken {
+            self.blocked[Control::RightGrip.index()] = true;
         }
         let on: [bool; Control::COUNT] = std::array::from_fn(|n| down[n] && !self.blocked[n]);
         let is_on = |control: Control| on[control.index()];
@@ -950,7 +957,30 @@ mod tests {
             kinds,
             choices: true,
             classic: false,
+            grip_taken: false,
         }
+    }
+
+    #[test]
+    fn a_right_grip_a_zone_took_plays_nothing_until_let_go() {
+        let taken = Context {
+            grip_taken: true,
+            ..context()
+        };
+        let mut scheme = Scheme::default();
+        let held = outs(
+            &mut scheme,
+            &taken,
+            &[
+                &[Control::RightGrip],
+                &[Control::RightGrip, Control::RightTrigger],
+            ],
+        );
+        assert!(held.iter().all(|out| !out.layer), "{held:?}");
+        assert!(!held.iter().any(|out| out.held.contains(&Action::Wheel)));
+        // Let go, it is a layer again.
+        let free = outs(&mut scheme, &context(), &[&[], &[Control::RightGrip]]);
+        assert!(free[1].layer);
     }
 
     fn pressed_any(frames: &[(Vec<Action>, Vec<Action>)], action: Action) -> bool {

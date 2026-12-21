@@ -135,6 +135,10 @@ PAGES = [
    share("grenade_most","Hardest",0.1,1.0,0.05),
    m("grenade_out","Out of palm",-0.1,0.1,0.01),
    m("grenade_side","Sideways",-0.1,0.1,0.01),
+   ("#","Drawing by hand"),
+   tog("grip_draw","Grip draw"),
+   m("grip_zone","Zone size",0.05,0.4,0.01),
+   share("grip_rumble","Zone rumble",0.0,1.0,0.1,1),
  ]),
  ("options_vr_blades","VR_BLADES","VR: Combat",[
    ("#","1:1 blades"),

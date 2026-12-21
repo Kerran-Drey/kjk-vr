@@ -68,6 +68,7 @@ mod body;
 mod bolt_cones;
 mod classic;
 mod coop;
+mod draw_zones;
 mod gestures;
 mod hands;
 mod helmet;
@@ -215,6 +216,14 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
                     .in_set(crate::pad::Sampled)
                     .after(into_actions)
                     .after(point_and_click),
+            )
+            .init_resource::<draw_zones::GripTaken>()
+            .add_systems(
+                PreUpdate,
+                draw_zones::draw_zones
+                    .in_set(crate::pad::Sampled)
+                    .after(into_actions)
+                    .before(play_scheme),
             )
             .add_systems(
                 Update,
@@ -506,6 +515,7 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
+    grip_taken: Res<draw_zones::GripTaken>,
 ) {
     let dt = time.delta_secs();
     // Classic KOTOR combat in play: the right hand points (`classic`), and
@@ -544,6 +554,7 @@ fn play_scheme(
         kinds,
         choices,
         classic: classic.on,
+        grip_taken: grip_taken.0,
     };
     let out = scheme.step(&controls, &context, dt);
     if *across != out.sticks_taken {
