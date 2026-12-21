@@ -119,8 +119,8 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .add_systems(
                 PostUpdate,
                 no_reticle
-                    .after(crate::target_view::TargetViewUpdated)
-                    .before(crate::target_view::TargetViewProjected),
+                    .after(crate::target_view::TargetViewProjected)
+                    .before(crate::ui_view::Floated),
             )
             .add_systems(
                 Last,
@@ -483,7 +483,7 @@ fn into_actions(
 /// and things to use as on foes) only in Classic KOTOR combat: in a
 /// headset under JA rules or Advanced Combat rules the hands and the
 /// beam aim, and the ring floats on the HUD's panel away from what it is
-/// round.
+/// round. After `target_view::project` places it, before the HUD draws.
 fn no_reticle(classic: Res<classic::ClassicVr>, ui: Option<ResMut<crate::ui_view::Ui>>) {
     let Some(mut ui) = ui else {
         return;
