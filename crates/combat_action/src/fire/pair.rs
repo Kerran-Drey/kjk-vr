@@ -71,6 +71,40 @@ pub fn pull_with_rules(
     Some(hand as u8)
 }
 
+/// Two guns each fired by its own trigger (`holds::OWN_HANDS`): each hand
+/// at its own gun's rate while its trigger is `pulled` (right, left). Both
+/// held fire as often as the pair on one trigger does.
+pub fn pull_each(
+    shooting: &mut Shooting,
+    main_ms: &mut i32,
+    pulled: [bool; 2],
+    hands: Hands,
+    msec: u32,
+) -> [Option<Shot>; 2] {
+    shooting.alt_held = false;
+    let mut timers = [*main_ms, shooting.off_ms];
+    let fired: [bool; 2] = std::array::from_fn(|hand| {
+        let ready = weapons::count_down(&mut timers[hand], msec);
+        if ready && pulled[hand] {
+            timers[hand] += hands.refires[hand] as i32;
+        } else if ready {
+            timers[hand] = 0;
+        }
+        ready && pulled[hand]
+    });
+    [*main_ms, shooting.off_ms] = timers;
+    let bits = u8::from(fired[0]) | u8::from(fired[1]) << 1;
+    if bits != 0 {
+        shooting.hands = bits;
+    }
+    std::array::from_fn(|hand| {
+        fired[hand].then_some(Shot {
+            special: None,
+            cadence_ms: hands.paces[hand],
+        })
+    })
+}
+
 /// Advances a dual-pistol trigger with feat specials using the default
 /// rulebook.
 #[inline]
@@ -188,4 +222,32 @@ pub fn pull_special_with_rules(
         shooting.next_off = fired == 1;
     }
     shots
+}
+
+#[cfg(test)]
+mod own_hands_tests {
+    use super::*;
+
+    #[test]
+    fn each_gun_fires_by_its_own_trigger_at_its_own_rate() {
+        let hands = Hands {
+            refires: [400, 200],
+            paces: [400, 200],
+        };
+        let shots = |pulled: [bool; 2]| {
+            let (mut shooting, mut main) = (Shooting::default(), 0);
+            let mut count = [0; 2];
+            for _ in 0..50 {
+                let fired = pull_each(&mut shooting, &mut main, pulled, hands, 40);
+                for hand in 0..2 {
+                    count[hand] += usize::from(fired[hand].is_some());
+                }
+            }
+            count
+        };
+        assert_eq!(shots([false, false]), [0, 0]);
+        assert_eq!(shots([true, false]), [5, 0]);
+        assert_eq!(shots([false, true]), [0, 10]);
+        assert_eq!(shots([true, true]), [5, 10]);
+    }
 }

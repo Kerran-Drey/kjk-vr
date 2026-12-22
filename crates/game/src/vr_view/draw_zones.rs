@@ -38,6 +38,9 @@
 //! sees (`Sets`). Any other change of the sets' weapons (the equip screen)
 //! starts again from the slots: the first set's at the hip.
 //!
+//! With `grip_each` too, each weapon is drawn by itself, by its own hand:
+//! `draw_each` plays instead, with this module's zones, grips and sets.
+//!
 //! A right grip pressed in a zone is the zone's until let go: it shows no
 //! action bar or minimap, and its buttons (the power wheel with the
 //! trigger) play nothing (`GripTaken`, `scheme::Context::grip_taken`).
@@ -58,7 +61,7 @@ pub(super) const MOVE_S: f32 = 3.0;
 
 /// How often (seconds) the hover's rumble is asked again, and how long each
 /// lasts: a little longer, so it plays on without a break.
-const RUMBLE_EVERY_S: f32 = 0.1;
+pub(super) const RUMBLE_EVERY_S: f32 = 0.1;
 const RUMBLE_S: f32 = 0.12;
 /// The rumble that says a zone moves with the hand: this many times the
 /// hover's (at most full), this long.
@@ -75,20 +78,35 @@ const BACK_WAIT_S: f32 = 4.0;
 /// A zone on the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Zone {
-    /// The left hip: weapon set 1.
+    /// The left hip: weapon set 1 (`draw_each`: its right hand's weapon).
     Hip,
-    /// Over the right shoulder: weapon set 2.
+    /// Over the right shoulder: weapon set 2 (its right hand's).
     Shoulder,
+    /// The right hip: set 1's left hand's weapon (`draw_each` only).
+    HipOff,
+    /// Over the left shoulder: set 2's left hand's (`draw_each` only).
+    ShoulderOff,
 }
 
 impl Zone {
+    /// The zones of whole sets.
     pub(super) const ALL: [Zone; 2] = [Zone::Hip, Zone::Shoulder];
+    /// The zones of each weapon by itself (`draw_each`).
+    pub(super) const EACH: [Zone; 4] = [Zone::Hip, Zone::Shoulder, Zone::HipOff, Zone::ShoulderOff];
 
     /// The weapon set it holds (0 the first).
-    fn set(self) -> usize {
+    pub(super) fn set(self) -> usize {
         match self {
-            Zone::Hip => 0,
-            Zone::Shoulder => 1,
+            Zone::Hip | Zone::HipOff => 0,
+            Zone::Shoulder | Zone::ShoulderOff => 1,
+        }
+    }
+
+    /// Whose weapon it holds, by itself: 0 the right hand's, 1 the left's.
+    pub(super) fn hand(self) -> usize {
+        match self {
+            Zone::Hip | Zone::Shoulder => 0,
+            Zone::HipOff | Zone::ShoulderOff => 1,
         }
     }
 
@@ -106,6 +124,16 @@ impl Zone {
                 settings.grip_shoulder_up,
                 settings.grip_shoulder_back,
             ),
+            Zone::HipOff => Vec3::new(
+                settings.grip_hip2_right,
+                settings.grip_hip2_up,
+                settings.grip_hip2_back,
+            ),
+            Zone::ShoulderOff => Vec3::new(
+                settings.grip_shoulder2_right,
+                settings.grip_shoulder2_up,
+                settings.grip_shoulder2_back,
+            ),
         }
     }
 
@@ -117,6 +145,12 @@ impl Zone {
                 "grip_shoulder_right",
                 "grip_shoulder_up",
                 "grip_shoulder_back",
+            ],
+            Zone::HipOff => ["grip_hip2_right", "grip_hip2_up", "grip_hip2_back"],
+            Zone::ShoulderOff => [
+                "grip_shoulder2_right",
+                "grip_shoulder2_up",
+                "grip_shoulder2_back",
             ],
         }
     }
@@ -231,10 +265,40 @@ impl Grip {
     }
 }
 
-/// The right grip is the zones' until let go (`Grip::taken`): the control
-/// scheme plays nothing of it.
+/// The right and the left grip are the zones' until let go
+/// (`Grip::taken`): the control scheme plays nothing of them.
 #[derive(Resource, Default, Debug)]
-pub(super) struct GripTaken(pub bool);
+pub(super) struct GripTaken(pub [bool; 2]);
+
+/// The rumble of `hand` (0 right, 1 left) over a zone, `strong` of full.
+pub(super) fn hover(hand: usize, strong: f32) -> vr::Pulse {
+    vr::Pulse {
+        hand,
+        amplitude: strong,
+        seconds: RUMBLE_S,
+    }
+}
+
+/// The rumble that says a zone moves with `hand` now.
+pub(super) fn moves(hand: usize, strong: f32) -> vr::Pulse {
+    vr::Pulse {
+        hand,
+        amplitude: (strong * MOVE_RUMBLE).min(1.0),
+        seconds: MOVE_RUMBLE_S,
+    }
+}
+
+/// `zone` stays at `spot` (`Zone::spot`), kept in `vr.ini` as a change in
+/// the menu is.
+pub(super) fn place(intents: &mut crate::ui_view::UiIntents, zone: Zone, spot: Vec3) {
+    info!(target: "vr", "vr: the {zone:?} zone placed at {spot}");
+    for (key, value) in zone.keys().into_iter().zip(spot.to_array()) {
+        intents.0.push(ui::intent::Intent::Setting(
+            format!("vr.{key}"),
+            format!("{value:.3}"),
+        ));
+    }
+}
 
 /// The weapon sets' slots: each set's right and left hand's items.
 pub(super) type SetItems = [[Option<u32>; 2]; 2];
@@ -273,8 +337,13 @@ impl Sets {
         zone.set() ^ usize::from(self.swapped)
     }
 
-    /// Whether `zone`'s set holds a weapon.
+    /// Whether `zone`'s own slot holds a weapon (`Zone::hand`).
     pub(super) fn armed(&self, zone: Zone) -> bool {
+        self.last[self.slots_of(zone)][zone.hand()].is_some()
+    }
+
+    /// Whether `zone`'s set holds any weapon.
+    pub(super) fn any_armed(&self, zone: Zone) -> bool {
         self.last[self.slots_of(zone)].iter().any(Option::is_some)
     }
 
@@ -285,7 +354,7 @@ impl Sets {
 }
 
 /// `body`'s weapon sets' items in `goods`.
-fn set_items(goods: &sim::inventory::Goods, body: u32) -> SetItems {
+pub(super) fn set_items(goods: &sim::inventory::Goods, body: u32) -> SetItems {
     let mut sets = SetItems::default();
     for (id, item) in goods.items.iter().filter(|(_, item)| item.holder == body) {
         for (set, hands) in slots::SETS.iter().enumerate() {
@@ -342,6 +411,12 @@ pub(super) fn draw_zones(
     time: Res<Time>,
     mut zones: Local<Zones>,
 ) {
+    // Each weapon by itself: `draw_each` has the zones, and all below.
+    if super::draw_each::chosen(&settings) {
+        hands.on = false;
+        *zones = Zones::default();
+        return;
+    }
     let dt = time.delta_secs();
     let first_person = held.as_ref().is_some_and(|held| held.body.is_some());
     let on = settings.grip_draw >= 0.5 && first_person && !classic.on;
@@ -387,7 +462,7 @@ pub(super) fn draw_zones(
         zones.swap = None;
         zones.holster_after = None;
         zones.moving = None;
-        grip_taken.0 = false;
+        grip_taken.0 = [false; 2];
         return;
     };
     let out = shown || !away;
@@ -410,16 +485,12 @@ pub(super) fn draw_zones(
     let asked = zones
         .grip
         .step(inside, |zone| from(zone) > radius + PULL_M, grip, out, dt);
-    grip_taken.0 = zones.grip.taken();
+    grip_taken.0 = [zones.grip.taken(), false];
     // The hover's soft rumble.
     zones.rumble_in -= dt;
     if inside.is_some() && settings.grip_rumble > 0.0 && zones.rumble_in <= 0.0 {
         zones.rumble_in = RUMBLE_EVERY_S;
-        haptics.0.push(vr::Pulse {
-            hand: 0,
-            amplitude: settings.grip_rumble,
-            seconds: RUMBLE_S,
-        });
+        haptics.0.push(hover(0, settings.grip_rumble));
     }
     match asked {
         Some(Ask::Holster) if !away => {
@@ -435,7 +506,7 @@ pub(super) fn draw_zones(
             hands.asked = Some(HandAsk::Draw);
             zones.holster_after = Some(HOLSTER_WAIT_S);
         }
-        Some(Ask::Draw(zone)) if zones.sets.armed(zone) => {
+        Some(Ask::Draw(zone)) if zones.sets.any_armed(zone) => {
             zones.back = None;
             if zones.sets.slots_of(zone) == 0 {
                 info!(target: "weapons", "vr: drawn by hand from the {zone:?}");
@@ -450,22 +521,11 @@ pub(super) fn draw_zones(
             info!(target: "vr", "vr: the {zone:?} zone moves with the hand");
             zones.moving = Some((zone, hand - middle(zone)));
             if settings.grip_rumble > 0.0 {
-                haptics.0.push(vr::Pulse {
-                    hand: 0,
-                    amplitude: (settings.grip_rumble * MOVE_RUMBLE).min(1.0),
-                    seconds: MOVE_RUMBLE_S,
-                });
+                haptics.0.push(moves(0, settings.grip_rumble));
             }
         }
         Some(Ask::Place(zone)) => {
-            let spot = spot_of(middle(zone), head, forward);
-            info!(target: "vr", "vr: the {zone:?} zone placed at {spot}");
-            for (key, value) in zone.keys().into_iter().zip(spot.to_array()) {
-                intents.0.push(ui::intent::Intent::Setting(
-                    format!("vr.{key}"),
-                    format!("{value:.3}"),
-                ));
-            }
+            place(&mut intents, zone, spot_of(middle(zone), head, forward));
             zones.moving = None;
         }
         _ => {}

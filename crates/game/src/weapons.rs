@@ -2256,6 +2256,9 @@ pub struct Wielded {
     /// The slot of the hand out, as last drawn.
     out: usize,
     /// What the last frame drew, for dumps.
+    /// The weapons out of a player who draws each by itself, as last drawn
+    /// (`sim::holds::own_hands`); none for everyone else.
+    own: Option<[bool; 2]>,
     drawn: Drawn,
 }
 
@@ -2719,6 +2722,7 @@ impl Wielded {
             slots,
             unhung,
             out: 0,
+            own: None,
             drawn: Drawn::default(),
         }
     }
@@ -2806,7 +2810,7 @@ impl Wielded {
     /// (`Shooting::hands`): a pair's right and left; hybrid's left-hand
     /// blaster; else the gun in the hand out first.
     pub fn guns(&self) -> [Option<(Entity, Vec3)>; 2] {
-        if self.hold.pair {
+        if self.hold.pair && !self.alone() {
             return std::array::from_fn(|slot| {
                 let wield = self.slots[slot].as_ref()?;
                 Some((wield.root, wield.gun.as_ref()?.muzzle))
@@ -2845,7 +2849,7 @@ impl Wielded {
     /// that carries its guns.
     pub fn holsters(&self) -> [Option<(usize, Transform)>; 2] {
         let slot = |slot: usize| self.slots[slot].as_ref().and_then(|wield| wield.holster);
-        if self.hold.pair {
+        if self.hold.pair && !self.alone() {
             [slot(0), slot(1)]
         } else if self.hold.hybrid {
             [None, slot(1)]
@@ -2857,7 +2861,7 @@ impl Wielded {
     /// What each hand holds up (right, left): a pair's two guns, a hybrid's
     /// left-hand pistol, else the hand out's (`held_up`) first.
     pub fn held_ups(&self) -> [Option<(Option<Gun>, &GunShape)>; 2] {
-        if self.hold.pair {
+        if self.hold.pair && !self.alone() {
             return std::array::from_fn(|slot| {
                 let gun = match self.kit.hands[slot] {
                     sim::combat::saber::Held::Blaster(gun) => gun,
@@ -2877,6 +2881,12 @@ impl Wielded {
             return [None, left];
         }
         [self.held_up(), None]
+    }
+
+    /// Whether its player, drawing each weapon by itself, has only one out
+    /// (`sim::holds::OWN_HANDS`): the sim's main weapon, in slot `out`.
+    fn alone(&self) -> bool {
+        self.own.is_some_and(|[main, off]| main != off)
     }
 
     /// The weapon each hand holds out as last drawn, the right hand's
@@ -2933,6 +2943,8 @@ impl Wielded {
     /// its grip up its +Z.
     pub fn blades_in(&self, out: u8, hand: Hand) -> Vec<BladeEnd> {
         let slot = match hand {
+            Hand::Right if self.alone() => Some(self.out),
+            _ if self.alone() => None,
             Hand::Right if self.hold.dual => Some(0),
             Hand::Right => Some(usize::from(out.min(1))),
             Hand::Left => self.hold.dual.then_some(1),
@@ -2962,16 +2974,30 @@ impl Wielded {
     /// from the hand, at `at`.
     pub fn draw(&mut self, at: &Moment, transforms: &mut Query<&mut Transform>, props: &mut Props) {
         let fighter = at.fighter;
-        let out = usize::from(fighter.hand.min(1));
+        // A player who draws each weapon by itself: which are out. The left
+        // one alone is the sim's main weapon, and still the left hand's.
+        let own = sim::holds::own_hands(fighter.last_command.holds);
+        self.own = own;
+        let left_alone = own == Some([false, true]);
+        let out = match own {
+            Some([false, true]) => 1,
+            Some([true, false]) => 0,
+            _ => usize::from(fighter.hand.min(1)),
+        };
         self.out = out;
         let hidden = fighter.hidden;
         let saber = &fighter.saber;
         // The slot in the right hand, and whose blades a throw takes.
-        let right = if self.hold.dual { 0 } else { out };
+        let right = if self.hold.dual && !left_alone {
+            0
+        } else {
+            out
+        };
         let lit = if hidden {
             [None; 2]
         } else {
-            blades::slots(&self.kit, saber, fighter.hand)
+            let hand = if left_alone { 1 } else { fighter.hand };
+            blades::slots(&self.kit, saber, hand)
         };
         let trail_ms = asset_ja::saber_trail_ms(at.torso).max(at.odyssey_trail_ms);
         let mut drawn = Drawn::default();
@@ -2983,11 +3009,19 @@ impl Wielded {
                 (Some(drawn), Some(_)) => drawn && !hiding,
                 _ => in_hand(at.armed, lowering, (self.carries, hiding)),
             };
-            let (placed, resting) = self.hold.place(
-                (slot, out),
-                (held, at.armed, lowering, wield.rest.is_some()),
-                at.hidden,
-            );
+            let (placed, resting) = match own {
+                // Out as the sim has them: a conversation or a readied
+                // grenade puts them away a while.
+                Some(own) => {
+                    let held = own[slot] && at.armed && !hiding;
+                    (place(at.hidden, own[slot], held), false)
+                }
+                None => self.hold.place(
+                    (slot, out),
+                    (held, at.armed, lowering, wield.rest.is_some()),
+                    at.hidden,
+                ),
+            };
             let shown = !hidden && placed == Place::Hand;
             // Not in hand, it is carried (`Stow`), a lightsaber unlit.
             let belted = !hidden
@@ -3009,10 +3043,18 @@ impl Wielded {
             } else {
                 Hung::Hand
             };
-            let hand = if slot == right {
+            let hand = match own {
+                Some(_) if slot == 1 => Hand::Left,
+                Some(_) => Hand::Right,
+                None if slot == right => Hand::Right,
+                None => Hand::Left,
+            };
+            // The hand the kit's blades call it: both slots are the kit's,
+            // whichever is out, but a blade the kit has alone is its right.
+            let lit_hand = if own.is_some() && !self.hold.dual {
                 Hand::Right
             } else {
-                Hand::Left
+                hand
             };
             // A large pistol in hand before its holder's own eyes is drawn
             // shrunk (`eye_scale`). Anything else keeps its model's size.
@@ -3110,7 +3152,7 @@ impl Wielded {
             }
             for (index, (&spec, &n)) in wield.blades.iter().zip(&wield.follows).enumerate() {
                 let sim = lit.iter().position(|lit| {
-                    lit.is_some_and(|lit| lit.id.hand == hand && lit.id.blade == n)
+                    lit.is_some_and(|lit| lit.id.hand == lit_hand && lit.id.blade == n)
                 });
                 // A staff thrown with its second blade off flies with the
                 // first alone (`cg_players.c`: the others drawn at length 0).
@@ -3120,6 +3162,8 @@ impl Wielded {
                 // cuts.
                 let main = index == n;
                 if let Some(sim) = sim.filter(|_| on && !flying && main) {
+                    // The left one alone is the sim's first blade.
+                    let sim = if left_alone && self.hold.dual { 0 } else { sim };
                     drawn.blades.push((sim, spec));
                 }
                 if let Some(live) = props.lives.0.get_mut(spec) {

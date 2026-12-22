@@ -118,7 +118,7 @@ impl Command {
             force: self.force,
             reply: self.reply,
             aim: self.aim,
-            holds: self.holds & (holds::KEEP_OUT | holds::LOWERED | holds::EYES),
+            holds: self.holds & (holds::KEEP_OUT | holds::LOWERED | holds::EYES | holds::OWN),
             ..Command::default()
         }
     }
@@ -136,7 +136,7 @@ impl Command {
     #[inline]
     pub fn attacks(&self) -> bool {
         self.buttons & (buttons::ATTACK | buttons::ALT_ATTACK) != 0
-            || self.holds & (holds::FEAT | holds::GRAB) != 0
+            || self.holds & (holds::FEAT | holds::GRAB | holds::OFF_FIRE) != 0
     }
 
     /// Lets go of every attack: [Attack] and [Alt attack], a blaster's
@@ -256,6 +256,28 @@ pub mod holds {
     /// holds the gun, rather than from beside the eyes
     /// (`sim_world::muzzle::shot_muzzle`).
     pub const EYES: u16 = 1 << 10;
+    /// The player draws each hand's weapon by itself (the VR fork's
+    /// `vr_view::draw_each`). Only the weapons drawn (`OWN_MAIN`, `OWN_OFF`)
+    /// are then in hand: the others count as an unworn weapon does
+    /// (`script::items::State::hold_own`), and a hand with none is empty.
+    pub const OWN_HANDS: u16 = 1 << 11;
+    /// With `OWN_HANDS`: the active set's right hand weapon is drawn.
+    pub const OWN_MAIN: u16 = 1 << 12;
+    /// With `OWN_HANDS`: the active set's left hand weapon is drawn. Drawn
+    /// alone, it fights as the main weapon.
+    pub const OWN_OFF: u16 = 1 << 13;
+    /// With `OWN_HANDS` and two guns drawn: fire the left one. The attack
+    /// button fires the right one only.
+    pub const OFF_FIRE: u16 = 1 << 14;
+    /// What `OWN_HANDS` says is drawn.
+    pub const OWN: u16 = OWN_HANDS | OWN_MAIN | OWN_OFF;
+
+    /// The weapons a player who draws each by itself has drawn, right and
+    /// left; none for everyone else.
+    #[inline]
+    pub fn own_hands(holds: u16) -> Option<[bool; 2]> {
+        (holds & OWN_HANDS != 0).then_some([holds & OWN_MAIN != 0, holds & OWN_OFF != 0])
+    }
 }
 
 #[cfg(test)]

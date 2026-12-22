@@ -609,6 +609,8 @@ pub fn left_at_start(save: &Save) -> Vec<&'static str> {
         lock_turn: _,
         lock_head: _,
         always_update: _,
+        // Made from the commands each step.
+        own_hands: _,
         occupants: _,
         spawned: _,
         perceived: _,

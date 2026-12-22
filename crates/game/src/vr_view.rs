@@ -68,6 +68,7 @@ mod body;
 mod bolt_cones;
 mod classic;
 mod coop;
+mod draw_each;
 mod draw_zones;
 mod gestures;
 mod hands;
@@ -224,9 +225,11 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
                     .after(point_and_click),
             )
             .init_resource::<draw_zones::GripTaken>()
+            .init_resource::<draw_each::Drawn>()
             .add_systems(
                 PreUpdate,
-                draw_zones::draw_zones
+                (draw_zones::draw_zones, draw_each::draw_each)
+                    .chain()
                     .in_set(crate::pad::Sampled)
                     .after(into_actions)
                     .before(play_scheme),
@@ -575,7 +578,11 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
-    grip_taken: Res<draw_zones::GripTaken>,
+    (grip_taken, drawn, aim): (
+        Res<draw_zones::GripTaken>,
+        Res<draw_each::Drawn>,
+        Option<ResMut<crate::sim_host::CameraAim>>,
+    ),
 ) {
     let dt = time.delta_secs();
     // Classic KOTOR combat in play: the right hand points (`classic`), and
@@ -615,8 +622,30 @@ fn play_scheme(
         choices,
         classic: classic.on,
         grip_taken: grip_taken.0,
+        left_gun: drawn.left_gun,
     };
-    let out = scheme.step(&controls, &context, dt);
+    let mut out = scheme.step(&controls, &context, dt);
+    // A gun in the left hand is fired by the left trigger (`draw_each`),
+    // but with the grip held, which has the power wheel.
+    let left_pulled = !context.pointing
+        && !classic.on
+        && controls.held(vr::Control::LeftTrigger)
+        && !controls.held(vr::Control::LeftGrip);
+    let attack = crate::settings::Action::Attack;
+    let (fires, off_fires) = draw_each::triggers(&drawn, out.held.contains(&attack), left_pulled);
+    if fires != out.held.contains(&attack) {
+        out.held.retain(|action| *action != attack);
+        out.pressed.retain(|action| *action != attack);
+        if fires {
+            out.held.push(attack);
+        }
+    }
+    if let Some(mut aim) = aim {
+        let bit = if off_fires { sim::holds::OFF_FIRE } else { 0 };
+        if aim.1 & sim::holds::OFF_FIRE != bit {
+            aim.1 = (aim.1 & !sim::holds::OFF_FIRE) | bit;
+        }
+    }
     if *across != out.sticks_taken {
         *across = out.sticks_taken;
     }

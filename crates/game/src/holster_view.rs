@@ -110,6 +110,9 @@ pub enum HandAsk {
     Draw,
     /// Put it away (it is out).
     Holster,
+    /// One drawn by its own hand (`vr_view::draw_each`, which tells the sim
+    /// itself) comes out in the low ready.
+    Low,
 }
 
 /// What the key asks while the hands draw and holster (`ByHand`): only a
@@ -124,6 +127,7 @@ fn hand_asks(asked: HandAsk, away: bool) -> Option<Asked> {
     match asked {
         HandAsk::Draw => away.then_some(Asked::DrawLow),
         HandAsk::Holster => (!away).then_some(Asked::Holster),
+        HandAsk::Low => None,
     }
 }
 
@@ -327,6 +331,11 @@ fn holster(
         if ends || fight_ends || gun_out || (away && low.drawing_s <= 0.0) {
             low.on = false;
         }
+        if hand_asked == Some(HandAsk::Low) {
+            low.on = true;
+            low.drawing_s = DRAW_GRACE_S;
+            low.flourish = None;
+        }
         // A screen, a conversation or a movie takes the key for itself:
         // cancel any hold under way so the timer never ticks while busy.
         if busy {
@@ -465,5 +474,6 @@ mod tests {
         assert_eq!(hand_asks(HandAsk::Draw, false), None);
         assert_eq!(hand_asks(HandAsk::Holster, false), Some(Asked::Holster));
         assert_eq!(hand_asks(HandAsk::Holster, true), None);
+        assert_eq!(hand_asks(HandAsk::Low, true), None);
     }
 }

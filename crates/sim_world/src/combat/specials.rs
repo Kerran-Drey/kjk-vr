@@ -167,6 +167,12 @@ pub struct Shooting {
 }
 
 impl Shooting {
+    /// Whether a feat attack is charging or its burst still goes on.
+    #[inline]
+    pub fn special_under_way(&self) -> bool {
+        self.charging_from.is_some() || self.burst > 0 || self.off_burst
+    }
+
     pub const AIM_FULL: u32 = rules::weapons::aim::IN_MS * rules::weapons::aim::OUT_MS;
 
     #[inline]

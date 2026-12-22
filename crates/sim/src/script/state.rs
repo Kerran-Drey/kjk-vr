@@ -183,6 +183,10 @@ pub struct State {
     /// finds one of them as a line's speaker however far it stands from the
     /// owner (`dialogue::Step::speaker_for`).
     pub always_update: BTreeSet<u32>,
+    /// The bodies whose players draw each weapon by itself (the VR fork's),
+    /// and which are drawn, right and left (`items::State::hold_own`). Made
+    /// from the commands each step, so neither saved nor sent.
+    pub own_hands: BTreeMap<u32, [bool; 2]>,
     /// Who stands in each trigger (by the trigger's id), for its enter and
     /// exit events.
     pub occupants: BTreeMap<u32, Vec<u32>>,

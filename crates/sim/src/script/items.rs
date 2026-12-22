@@ -524,13 +524,23 @@ impl State {
     }
 
     /// What `who` wears: (slot, template, upgrades fitted), by slot.
+    /// Of a player who draws each weapon by itself (`hold_own`), its
+    /// weapons where they count now (`slots::drawn`).
     pub(crate) fn worn(&self, who: u32) -> Vec<Worn> {
+        let own = self.own_hands.get(&who).map(|[main, off]| {
+            let filled = |slot| self.in_slot(who, slot).is_some();
+            [
+                *main && filled(slots::RIGHT_WEAPON),
+                *off && filled(slots::LEFT_WEAPON),
+            ]
+        });
+        let at = |slot| own.map_or(slot, |drawn| slots::drawn(drawn, slot));
         let mut worn: Vec<Worn> = self
             .items
             .held_by(who)
             .filter_map(|(_, item)| {
                 Some((
-                    item.slot?,
+                    at(item.slot?),
                     item.template.clone(),
                     item.upgrades,
                     item.fitted.clone(),
@@ -1391,6 +1401,29 @@ impl State {
         held
     }
 
+    /// The bodies whose players draw each weapon by itself now, and what
+    /// each has drawn (`input::holds::own_hands`): the others' weapons are
+    /// all worn again. Those it changed are dressed anew at the end of the
+    /// step. Not saved: a loaded game's sheets are armed anew (`rearmed`).
+    pub(crate) fn hold_own(&mut self, out: &mut Out, drawn: &[(ObjectId, [bool; 2])]) {
+        let over: Vec<u32> = self
+            .own_hands
+            .keys()
+            .copied()
+            .filter(|who| !drawn.iter().any(|(body, _)| body.0 == *who))
+            .collect();
+        for who in over {
+            self.wearing(out, who);
+            self.own_hands.remove(&who);
+        }
+        for (who, hands) in drawn {
+            if self.own_hands.get(&who.0) != Some(hands) {
+                self.wearing(out, who.0);
+                self.own_hands.insert(who.0, *hands);
+            }
+        }
+    }
+
     /// Takes `item` out of play.
     pub(crate) fn destroy_item(&mut self, out: &mut Out, item: ObjectId) {
         if let Some((from, Some(_))) = self.items.get(&item.0).map(|item| (item.holder, item.slot))
@@ -1514,5 +1547,73 @@ impl State {
         let before = self.worn(who);
         self.wear_with_limits(catalog, &mut out, (who, wearer), action, limits, book)?;
         Ok(self.redress(catalog, sheet, &before, &self.worn(who)))
+    }
+}
+
+#[cfg(test)]
+mod own_hands_tests {
+    use super::{ObjectId, Out, State, slots};
+    use crate::inventory::Item;
+
+    fn slots_worn(state: &State, who: u32) -> Vec<(u8, String)> {
+        let worn = state.worn(who).into_iter();
+        worn.map(|(slot, template, ..)| (slot, template)).collect()
+    }
+
+    #[test]
+    fn only_the_weapons_a_player_drew_are_worn() {
+        let body: u32 = 7;
+        let mut state = State::default();
+        for (id, template, slot) in [
+            (1, "right", slots::RIGHT_WEAPON),
+            (2, "left", slots::LEFT_WEAPON),
+            (3, "belt", slots::BELT),
+        ] {
+            state.items.insert(
+                id,
+                Item {
+                    template: template.into(),
+                    holder: body,
+                    slot: Some(slot),
+                    stack: 1,
+                    charges: 0,
+                    droppable: false,
+                    plot: false,
+                    identified: true,
+                    infinite: false,
+                    non_equippable: false,
+                    upgrades: 0,
+                    fitted: Vec::new(),
+                },
+            );
+        }
+        let mut out = Out::default();
+        let whole = slots_worn(&state, body);
+        assert_eq!(whole.len(), 3);
+        let worn = |state: &State, slot| {
+            let worn = slots_worn(state, body).into_iter();
+            worn.filter(|(at, _)| *at == slot)
+                .map(|(_, template)| template)
+                .collect::<Vec<_>>()
+        };
+        let who = ObjectId(body);
+        for (drawn, right, left) in [
+            ([true, true], vec!["right"], vec!["left"]),
+            ([true, false], vec!["right"], vec![]),
+            // The left one alone fights as the only weapon there is.
+            ([false, true], vec!["left"], vec![]),
+            ([false, false], vec![], vec![]),
+        ] {
+            state.hold_own(&mut out, &[(who, drawn)]);
+            assert_eq!(worn(&state, slots::RIGHT_WEAPON), right, "{drawn:?}");
+            assert_eq!(worn(&state, slots::LEFT_WEAPON), left, "{drawn:?}");
+            assert_eq!(worn(&state, slots::BELT), ["belt"]);
+            assert!(!slots::worn(slots::STOWED));
+        }
+        // What it wore first is what it is dressed anew from.
+        assert_eq!(out.worn_before[&body].len(), 3);
+        // No longer drawing by itself, all is worn again.
+        state.hold_own(&mut out, &[]);
+        assert_eq!(slots_worn(&state, body), whole);
     }
 }

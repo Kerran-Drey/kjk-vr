@@ -106,7 +106,27 @@ pub mod slots {
     /// all but the second set's (TSL's `EquipItem` applies no item
     /// properties for slots `0x40000`, `0x80000`).
     pub fn worn(slot: u8) -> bool {
-        !SETS[1].contains(&slot)
+        !SETS[1].contains(&slot) && slot != STOWED
+    }
+
+    /// Where a weapon of the first set counts while the player who draws
+    /// each weapon by itself (`input::holds::OWN_HANDS`) has it put away:
+    /// not worn. Never an item's own slot.
+    pub const STOWED: u8 = COUNT;
+
+    /// Where an item in `slot` counts for a player who draws each weapon by
+    /// itself, with `drawn` drawn (right, left): a weapon drawn in its hand,
+    /// the left one drawn alone in the main hand (it fights as the only
+    /// weapon there is), one put away nowhere (`STOWED`), and anything else
+    /// in its own slot.
+    pub fn drawn(drawn: [bool; 2], slot: u8) -> u8 {
+        match (slot, drawn) {
+            (RIGHT_WEAPON, [true, _]) => RIGHT_WEAPON,
+            (LEFT_WEAPON, [true, true]) => LEFT_WEAPON,
+            (LEFT_WEAPON, [false, true]) => RIGHT_WEAPON,
+            (RIGHT_WEAPON | LEFT_WEAPON, _) => STOWED,
+            (other, _) => other,
+        }
     }
 }
 
@@ -824,6 +844,32 @@ impl Goods {
     /// module's (`facts_in_play`).
     pub fn facts<'a>(&'a self, catalog: &'a Catalog, template: &str) -> Option<&'a ItemFacts> {
         facts_in_play(catalog, &self.known, template)
+    }
+
+    /// `sheet` of `who` as it is with both hands' weapons drawn, whichever
+    /// its player has drawn by itself (`script::items::State::hold_own`):
+    /// what the equip screen shows and the view keeps armed.
+    pub fn whole(&self, catalog: &Catalog, who: u32, mut sheet: Sheet) -> Sheet {
+        let worn: Vec<(u8, ItemFacts)> = self
+            .items
+            .iter()
+            .filter(|(_, item)| item.holder == who)
+            .filter_map(|(_, item)| {
+                let facts = self.facts(catalog, &item.template)?;
+                let facts = facts.fitted(item.upgrades, &item.fitted, catalog, &self.known);
+                Some((item.slot?, facts))
+            })
+            .collect();
+        let after: Vec<(u8, &ItemFacts)> =
+            worn.iter().map(|(slot, facts)| (*slot, facts)).collect();
+        let hands = slots::SETS[0];
+        let before: Vec<(u8, &ItemFacts)> = after
+            .iter()
+            .copied()
+            .filter(|(slot, _)| !hands.contains(slot))
+            .collect();
+        sheet.weapons = [None; 2];
+        rewear(sheet, &before, &after)
     }
 
     /// The trade player `player` has under way.

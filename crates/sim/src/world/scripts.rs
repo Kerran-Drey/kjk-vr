@@ -1341,6 +1341,23 @@ pub(super) fn scripts(
         &mut scripts.notices,
         &mut out,
     );
+    // The players who draw each weapon by itself wear only those drawn
+    // (`holds::OWN_HANDS`; not in Classic combat, which strips them).
+    let own_hands: Vec<(ObjectId, [bool; 2])> =
+        if modes.replaced_now(crate::hooks::ModeCaps::COMBAT_ACTION, held.world) {
+            Vec::new()
+        } else {
+            view.seats
+                .iter()
+                .filter_map(|(seat, body)| {
+                    let command = inputs.0.get(crate::input::Seat(*seat))?;
+                    Some((*body, crate::input::holds::own_hands(command.holds)?))
+                })
+                .collect()
+        };
+    if !own_hands.is_empty() || !state.own_hands.is_empty() {
+        state.hold_own(&mut out, &own_hands);
+    }
     // The arena's orders and the console's cheats (`cheats`).
     let rules = level.arena_rules();
     let cheating = (inputs.0.actions().iter())

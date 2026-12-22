@@ -365,9 +365,10 @@ fn arm_with(
     let objects = Instances::in_snapshot(&swap.level, current);
     let catalog = swap.level.scripts().map(|library| library.items());
     for entity in &current.entities {
-        let Some(sheet) = entity.sheet.as_ref() else {
+        let Some(sheet) = entity.sheet else {
             continue;
         };
+        let sheet = &crate::cast::whole_sheet(current, entity, sheet, &swap.level);
         let owner = match entity.kind {
             Kind::Avatar(seat) => Owner::Seat(seat.0),
             Kind::Object(_, index) => Owner::Creature(index),

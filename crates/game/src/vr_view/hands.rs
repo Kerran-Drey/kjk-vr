@@ -285,10 +285,11 @@ pub(super) fn hold(
         Option<ResMut<crate::cast::HeldAway>>,
     ),
     (mut taken, mut measured, mut logged): (Local<Taken>, Local<Measured>, Local<Logged>),
-    (mut hold_space, mut from_hand, mut turned): (
+    (mut hold_space, mut from_hand, mut turned, each): (
         ResMut<vr::HoldSpace>,
         ResMut<crate::play_view::AimFromHand>,
         ResMut<AimTurn>,
+        Res<super::draw_each::Drawn>,
     ),
 ) {
     let third_gun = held.as_deref().is_some_and(|held| held.third_gun);
@@ -900,6 +901,12 @@ pub(super) fn hold(
         let mut sent = aimed.map(|aimed| {
             aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
         });
+        // The left hand's weapon drawn alone is the sim's main one
+        // (`draw_each`): its gun's shots, its blades.
+        let left_alone = each.left_alone();
+        if left_alone {
+            sent[0] = sent[1];
+        }
         sent[1] = sent[1].or(casting);
         // What the shots leave from, now and then (for a character whose
         // shots still follow the head).
@@ -917,7 +924,11 @@ pub(super) fn hold(
         // blade, then a staff's other end or the left hand's blade.
         let one_to_one = settings.one_to_one >= 0.5 && !menu && taken.body.is_some();
         let [right, left] = held_blades;
-        let slots = [right[0], right[1].or(left[0])];
+        let slots = if left_alone {
+            left
+        } else {
+            [right[0], right[1].or(left[0])]
+        };
         camera_aim.3 = if one_to_one {
             slots.map(|slot| {
                 slot.zip(crosshair)

@@ -2618,7 +2618,7 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.bolt_reflect_2"
         | "vr.bolt_reflect_3"
         | "vr.bolt_debug" => vm.settings.get("vr.bolt_blocking").map(String::as_str) == Some("0"),
-        "vr.grip_zone" | "vr.grip_rumble" | "vr.grip_zones_reset" => {
+        "vr.grip_each" | "vr.grip_zone" | "vr.grip_rumble" | "vr.grip_zones_reset" => {
             number("vr.grip_draw") == Some(0)
         }
         _ => false,
@@ -3461,7 +3461,12 @@ mod vr_tests {
             vm.settings.insert("vr.flat_scenes".into(), flat.into());
             assert_eq!(vr_greyed(&vm, "vr.talk_first_person"), greyed);
         }
-        let by_hand = ["vr.grip_zone", "vr.grip_rumble", "vr.grip_zones_reset"];
+        let by_hand = [
+            "vr.grip_each",
+            "vr.grip_zone",
+            "vr.grip_rumble",
+            "vr.grip_zones_reset",
+        ];
         assert!(!by_hand.iter().any(|key| vr_greyed(&vm, key)), "unset");
         for (on, greyed) in [("0", true), ("1", false)] {
             vm.settings.insert("vr.grip_draw".into(), on.into());

@@ -1044,6 +1044,10 @@ fn members(
         ) else {
             continue;
         };
+        // With both hands' weapons, whichever the player has drawn.
+        let sheet = level.map_or(sheet, |level| {
+            crate::cast::whole_sheet(snapshot, entity, sheet, level)
+        });
         // A player's: its persona and its career (character creation's).
         let persona = match entity.kind {
             sim::Kind::Avatar(seat) => sim::persona::of(&snapshot.personas, seat),

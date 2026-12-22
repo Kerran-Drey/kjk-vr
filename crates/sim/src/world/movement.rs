@@ -759,6 +759,29 @@ pub(super) fn move_actors(
         {
             fighting.0.sheath = Sheath::Drawn;
         }
+        // A player who draws each weapon by itself (`holds::OWN_HANDS`)
+        // has out what it holds, and nothing else: out of a conversation a
+        // weapon drawn stays out until its hand puts it away, and with none
+        // drawn the hands are empty, no blade lit.
+        let own_hands = seat
+            .and_then(|seat| inputs.0.get(seat.0))
+            .and_then(|command| crate::input::holds::own_hands(command.holds));
+        if let Some(drawn) = own_hands
+            && !classic_combat
+            && !in_talk
+            && !restricted
+            && fighting.0.alive()
+            && fighting.0.sheath != Sheath::Lit
+        {
+            if !drawn.contains(&true) {
+                fighting.0.sheath = Sheath::Holstered;
+                if fighting.0.saber.thrown.is_none() {
+                    fighting.0.saber.on = false;
+                }
+            } else if fighting.0.pack.readied == crate::combat::items::Readied::Off {
+                fighting.0.sheath = Sheath::Drawn;
+            }
+        }
         // In a conversation such a party member puts its weapon away and
         // stands in the conversation's pose: a blade to its sheath
         // (`weapon::sheathes`), and any weapon still out, a blaster or a

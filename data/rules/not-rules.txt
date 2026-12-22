@@ -418,6 +418,10 @@ crates/sim_world/src/input.rs LAUNCHER  # bit flag: a held command button
 crates/sim_world/src/input.rs LAY_MINE  # bit flag: a command button
 crates/sim_world/src/input.rs LOWERED  # bit flag: a held command state (the player lowered the weapon)
 crates/sim_world/src/input.rs MEDPAC  # bit flag: a command button
+crates/sim_world/src/input.rs OFF_FIRE  # bit flag: a held command state (the trigger of the off-hand gun, drawn by itself)
+crates/sim_world/src/input.rs OWN_HANDS  # bit flag: a held command state (the player draws each weapon by itself)
+crates/sim_world/src/input.rs OWN_MAIN  # bit flag: a held command state (the main weapon is drawn)
+crates/sim_world/src/input.rs OWN_OFF  # bit flag: a held command state (the off-hand weapon is drawn)
 crates/sim_world/src/input.rs SABER_STYLE  # bit flag: a command button
 crates/sim_world/src/input.rs SEATS  # a wire size: the seats a `Seat` can name
 crates/sim_world/src/input.rs SHIELD  # bit flag: a command button

@@ -172,6 +172,13 @@ pub struct VrSettings {
     pub grip_shoulder_right: f32,
     pub grip_shoulder_up: f32,
     pub grip_shoulder_back: f32,
+    pub grip_each: f32,
+    pub grip_hip2_right: f32,
+    pub grip_hip2_up: f32,
+    pub grip_hip2_back: f32,
+    pub grip_shoulder2_right: f32,
+    pub grip_shoulder2_up: f32,
+    pub grip_shoulder2_back: f32,
     pub one_to_one: f32,
     pub map_scale: f32,
     pub smooth_turn: f32,
@@ -339,6 +346,13 @@ impl Default for VrSettings {
             grip_shoulder_right: 0.0,
             grip_shoulder_up: 0.0,
             grip_shoulder_back: 0.0,
+            grip_each: 0.0,
+            grip_hip2_right: 0.0,
+            grip_hip2_up: 0.0,
+            grip_hip2_back: 0.0,
+            grip_shoulder2_right: 0.0,
+            grip_shoulder2_up: 0.0,
+            grip_shoulder2_back: 0.0,
             one_to_one: 0.0,
             map_scale: 0.0,
             smooth_turn: 0.0,
@@ -364,7 +378,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 153] = [
+const KEYS: [Key; 160] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -626,21 +640,21 @@ const KEYS: [Key; 153] = [
     },
     Key {
         name: "grip_draw",
-        about: "Draw and holster weapons with your right hand (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. To draw a weapon set, put your right hand on a zone, hold the right grip and pull the hand away. The left hip zone draws weapon set 1. The right shoulder zone draws weapon set 2. To holster, put your right hand on a zone and push the right grip. When this setting is on, the holster button does not draw or holster. It only turns a lightsaber on or off. The right trigger also turns a lightsaber on.",
+        about: "Draw and holster weapons with your hands (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. To draw a weapon, put your hand on a zone, hold the grip and pull the hand away. To holster, put your hand on a zone and push the grip. When Separate weapons is off, only the right hand draws: the left hip zone draws weapon set 1, and the right shoulder zone draws weapon set 2. When this setting is on, the holster button does not draw or holster. It only turns a lightsaber on or off. The right trigger also turns a lightsaber on.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.grip_draw,
     },
     Key {
         name: "grip_zone",
-        about: "The size of the zones on your left hip and right shoulder (metres from the center of the zone). A larger zone is easier to find, but you can touch it by accident.",
+        about: "The size of the zones on your hips and shoulders (metres from the center of the zone). A larger zone is easier to find, but you can touch it by accident.",
         default: 0.15,
         range: (0.05, 0.4),
         field: |s| &mut s.grip_zone,
     },
     Key {
         name: "grip_rumble",
-        about: "How strongly the right controller vibrates when your right hand is on a zone (0 to 1; 0 = off).",
+        about: "How strongly the controller vibrates when your hand is on a zone (0 to 1; 0 = off).",
         default: 0.2,
         range: (0.0, 1.0),
         field: |s| &mut s.grip_rumble,
@@ -686,6 +700,55 @@ const KEYS: [Key; 153] = [
         default: 0.12,
         range: (-0.8, 0.8),
         field: |s| &mut s.grip_shoulder_back,
+    },
+    Key {
+        name: "grip_each",
+        about: "Draw each weapon separately (1 = on; 0 = off). Grip draw must be on. Each of the four weapon slots has its own zone, and each hand draws its own weapons. Right hand: the left hip (weapon set 1) and the right shoulder (weapon set 2). Left hand: the right hip (weapon set 1) and the left shoulder (weapon set 2). To draw or holster, use the grip of the hand that you move. Only the weapons in your hands count for damage, hit chance and item bonuses. When the left hand holds a gun, the left trigger fires it and does not use the Force. You cannot hold weapons from different sets at the same time.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.grip_each,
+    },
+    Key {
+        name: "grip_hip2_right",
+        about: "The distance of the right hip zone to the right of your eyes, in metres (a negative value is to the left). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.18,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_hip2_right,
+    },
+    Key {
+        name: "grip_hip2_up",
+        about: "The distance of the right hip zone above your eyes, in metres (a negative value is below). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.65,
+        range: (-1.5, 0.5),
+        field: |s| &mut s.grip_hip2_up,
+    },
+    Key {
+        name: "grip_hip2_back",
+        about: "The distance of the right hip zone behind your eyes, in metres (a negative value is in front). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.0,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_hip2_back,
+    },
+    Key {
+        name: "grip_shoulder2_right",
+        about: "The distance of the left shoulder zone to the right of your eyes, in metres (a negative value is to the left). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.15,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_shoulder2_right,
+    },
+    Key {
+        name: "grip_shoulder2_up",
+        about: "The distance of the left shoulder zone above your eyes, in metres (a negative value is below). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: -0.1,
+        range: (-1.5, 0.5),
+        field: |s| &mut s.grip_shoulder2_up,
+    },
+    Key {
+        name: "grip_shoulder2_back",
+        about: "The distance of the left shoulder zone behind your eyes, in metres (a negative value is in front). To move the zone, hold the left grip in the zone for 3 seconds. Then move your hand and release the grip. The Reset zones button on the Weapons page sets this value back.",
+        default: 0.12,
+        range: (-0.8, 0.8),
+        field: |s| &mut s.grip_shoulder2_back,
     },
     Key {
         name: "bolt_blocking",
@@ -1648,6 +1711,13 @@ const CHAPTERS: [(&str, &[&str]); 21] = [
             "grip_shoulder_right",
             "grip_shoulder_up",
             "grip_shoulder_back",
+            "grip_each",
+            "grip_hip2_right",
+            "grip_hip2_up",
+            "grip_hip2_back",
+            "grip_shoulder2_right",
+            "grip_shoulder2_up",
+            "grip_shoulder2_back",
         ],
     ),
     (
@@ -1909,13 +1979,19 @@ const MENU_PREFIX: &str = "vr.";
 /// The Weapons page's Reset zones button (`vr.grip_zones_reset`) and the
 /// keys it puts back.
 const ZONES_RESET: &str = "grip_zones_reset";
-const ZONE_KEYS: [&str; 6] = [
+const ZONE_KEYS: [&str; 12] = [
     "grip_hip_right",
     "grip_hip_up",
     "grip_hip_back",
     "grip_shoulder_right",
     "grip_shoulder_up",
     "grip_shoulder_back",
+    "grip_hip2_right",
+    "grip_hip2_up",
+    "grip_hip2_back",
+    "grip_shoulder2_right",
+    "grip_shoulder2_up",
+    "grip_shoulder2_back",
 ];
 const MENU_PAGES: &str = "options_vr";
 

@@ -4970,13 +4970,15 @@ fn looking_fallback_at_target() -> Result<String, String> {
 /// - `KEEP_OUT` is always held, so the weapon in hand stays out after a
 ///   fight until the holster key puts it away.
 /// - The low ready's `LOWERED` stays as the holster key left it
-///   (`holster_view`).
+///   (`holster_view`), and the hands' own weapons as the headset's hands
+///   have them (`vr_view::draw_each`).
 /// - `EYES` is held while the player looks through the own eyes. A gun
 ///   raised to the eye then fires from the crosshair line, under which the
 ///   view holds it, so its bolt flies along the sights (`sim::shot_muzzle`).
 pub(crate) fn own_holds(was: u16, eyes: bool) -> u16 {
     let eyes = if eyes { sim::holds::EYES } else { 0 };
-    sim::holds::KEEP_OUT | (was & sim::holds::LOWERED) | eyes
+    let hands = sim::holds::LOWERED | sim::holds::OWN | sim::holds::OFF_FIRE;
+    sim::holds::KEEP_OUT | (was & hands) | eyes
 }
 
 /// The probe of the own commands' hold bits (`own_holds`, `kjk sim probes

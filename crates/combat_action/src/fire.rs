@@ -405,14 +405,29 @@ pub fn fire(
                 paces: blasters
                     .map(|own| paced.unwrap_or_else(|| weapons::pace_ms_with_rules(own, rulebook))),
             };
-            let shots = pair::pull_special_with_rules(
-                &mut fighter.shooting,
-                (&mut fighter.weapon_wait_ms, &mut pool),
-                (special, bar.cost),
-                trigger,
-                hands,
-                rulebook,
-            );
+            // A player who draws each gun by itself fires each by its own
+            // trigger, but for the feat attack, which is the pair's.
+            let own = holds::own_hands(fighter.last_command.holds)
+                .filter(|_| !creature && !trigger.alt && !fighter.shooting.special_under_way());
+            let off_pulled = fighter.alive() && fighter.last_command.holds & holds::OFF_FIRE != 0;
+            let shots = if own.is_some() {
+                pair::pull_each(
+                    &mut fighter.shooting,
+                    &mut fighter.weapon_wait_ms,
+                    [trigger.attack, off_pulled],
+                    hands,
+                    clock.msec,
+                )
+            } else {
+                pair::pull_special_with_rules(
+                    &mut fighter.shooting,
+                    (&mut fighter.weapon_wait_ms, &mut pool),
+                    (special, bar.cost),
+                    trigger,
+                    hands,
+                    rulebook,
+                )
+            };
             [0, 1].map(|hand| shots[usize::from(hand)].map(|shot| (shot, hand)))
         } else {
             weapons::count_down(&mut fighter.shooting.off_ms, clock.msec);

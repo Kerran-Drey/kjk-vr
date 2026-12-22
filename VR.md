@@ -55,11 +55,21 @@ Choose one of three body modes:
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
 - **Drawing weapons by hand** (first person, JA rules or Advanced Combat rules; on by default):
-  - Your weapon set 1 is on your left hip. Your weapon set 2 is over your right shoulder.
-  - To draw a set, put your right hand on its zone, hold the right grip and pull the hand away. A set with two weapons (two pistols, two swords) puts one in each hand.
-  - To holster, put your right hand on either zone and press the right grip.
-  - The right controller vibrates softly when your hand is on a zone.
-  - To move a zone, hold the right grip in it for 3 seconds. The controller vibrates more strongly. Move your hand to the new position and release the grip. **Reset zones** (VR: Weapons) puts both zones back.
+  - Each hand has its own weapons and its own zones. Set 1 is on your hips and set 2 is over your shoulders:
+
+    | | Right hand | Left hand |
+    |---|---|---|
+    | Set 1 | left hip | right hip |
+    | Set 2 | right shoulder | left shoulder |
+
+  - To draw a weapon, put the hand on its zone, hold that hand's grip and pull the hand away. The other weapon of the set stays in its zone until you draw it.
+  - To holster a weapon, put the hand that holds it on one of its two zones and press the grip.
+  - Only the weapons in your hands count. If you draw one pistol of two, you attack as with one pistol: no two-weapon penalty, and no bonuses from the pistol that you did not draw.
+  - The right trigger fires the gun in your right hand and the left trigger fires the gun in your left hand. While your left hand holds a gun, the left trigger does not cast a Force power. Gestures and the power wheel still do.
+  - Both weapons in your hands are always from the same set. To change to the other set, holster both weapons first.
+  - The controller vibrates softly when your hand is on a zone that it can use.
+  - To move a zone, hold the grip in it for 3 seconds. The controller vibrates more strongly. Move your hand to the new position and release the grip. **Reset zones** (VR: Weapons) puts all zones back.
+  - To draw a full set with the right hand only, set **Separate weapons** to Off (VR: Weapons). Set 1 is then on the left hip and set 2 over the right shoulder.
   - When drawing by hand is on, the holster button does not draw or holster. It only turns a lightsaber on or off. The right trigger also turns it on. A lightsaber comes out unlit.
   - To use the holster button as before, set **Grip draw** to Off (VR: Weapons).
 - **The Force:**
@@ -113,7 +123,8 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Grenade throw | grenade ready: right trigger held, throw, let go |
 | Saber lock | press the right trigger fast |
 | Two-handed grip | left grip on the right hand's weapon |
-| Force power | left trigger: the action bar's left slot |
+| Force power | left trigger: the action bar's left slot (not while the left hand holds a gun) |
+| Fire the left hand's gun | left trigger |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
 | Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); X uses it |
@@ -125,7 +136,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Weapon set | Y (tap), or right grip + Y |
 | Solo mode | Y (double tap) |
 | Stealth | Y (long press) |
-| Draw / holster | right grip on the left hip (set 1) or right shoulder (set 2): pull away to draw, press to holster |
+| Draw / holster | right hand: right grip on the left hip (set 1) or right shoulder (set 2). Left hand: left grip on the right hip (set 1) or left shoulder (set 2). Pull away to draw, press to holster |
 | Lightsaber on / off | right stick click (tap); right trigger turns it on. With Grip draw Off, the tap holsters and draws |
 | Saber style (staff single/double) | right stick click (long press) |
 | Power wheel | grip + trigger of the same hand |

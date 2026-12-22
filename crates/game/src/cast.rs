@@ -1095,6 +1095,26 @@ pub fn worn_sheet(snapshot: &Snapshot, entity: &EntityState, level: &sim::Level)
     }
 }
 
+/// `entity`'s `sheet` with both its hands' weapons, when its player draws
+/// each by itself (`sim::holds::OWN_HANDS`) and may have only one out: its
+/// weapon models are armed so, and the ones put away carried or hidden
+/// (`weapons::Wielded::draw`), and the equip screen shows both.
+pub fn whole_sheet(
+    snapshot: &Snapshot,
+    entity: &EntityState,
+    sheet: Sheet,
+    level: &sim::Level,
+) -> Sheet {
+    let own = entity
+        .fighter
+        .as_ref()
+        .and_then(|fighter| sim::holds::own_hands(fighter.last_command.holds));
+    match (own, level.scripts()) {
+        (Some(_), Some(library)) => (snapshot.goods).whole(library.items(), entity.id.0, sheet),
+        _ => sheet,
+    }
+}
+
 /// The party as `seat` sees it, as the bar, the HUD, the pages and their 3D
 /// view list it: its body (`Snapshot::body`: its avatar, the companion it
 /// drives, I31, or the one leading) first. The party's own order is the
@@ -4317,7 +4337,7 @@ impl Cast {
             };
             self.holdings.wield(
                 (entity.id, owner),
-                &sheet(entity, &objects),
+                &whole_sheet(snapshot, entity, sheet(entity, &objects), level),
                 hands,
                 commands,
             );
@@ -4403,7 +4423,7 @@ impl Cast {
             let Some(Some(mut member)) = self.members.remove(&id) else {
                 continue;
             };
-            let sheet = sheet(entity, &objects);
+            let sheet = whole_sheet(snapshot, entity, sheet(entity, &objects), level);
             let droid = droid(entity, &objects);
             if same_body {
                 let hands = self.fit(

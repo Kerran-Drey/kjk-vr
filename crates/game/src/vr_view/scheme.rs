@@ -523,10 +523,13 @@ pub(super) struct Context {
     /// Classic KOTOR combat plays (`Does::plays_in`): the right trigger is
     /// the pointer, nothing bound to it plays.
     pub classic: bool,
-    /// The right grip draws or holsters a weapon in a zone on the body
-    /// (`draw_zones::GripTaken`): it plays nothing until let go, not even
-    /// as a layer.
-    pub grip_taken: bool,
+    /// The right and the left grip draw or holster a weapon in a zone on
+    /// the body (`draw_zones::GripTaken`): they play nothing until let go,
+    /// not even as a layer.
+    pub grip_taken: [bool; 2],
+    /// A gun drawn by itself is in the left hand (`draw_each::Drawn`): the
+    /// left trigger fires it, and plays nothing else without a grip.
+    pub left_gun: bool,
 }
 
 /// The actions the controllers press this frame.
@@ -657,8 +660,14 @@ impl Scheme {
         for (blocked, &held) in self.blocked.iter_mut().zip(&down) {
             *blocked &= held;
         }
-        if context.grip_taken {
-            self.blocked[Control::RightGrip.index()] = true;
+        for (taken, grip) in context
+            .grip_taken
+            .into_iter()
+            .zip([Control::RightGrip, Control::LeftGrip])
+        {
+            if taken {
+                self.blocked[grip.index()] = true;
+            }
         }
         let on: [bool; Control::COUNT] = std::array::from_fn(|n| down[n] && !self.blocked[n]);
         let is_on = |control: Control| on[control.index()];
@@ -671,6 +680,9 @@ impl Scheme {
             (context.choices || !matches!(binding.does, Does::NextAction | Does::PreviousAction))
                 && binding.does.plays_in(context.classic)
                 && !(context.classic && binding.control == Control::RightTrigger)
+                && !(context.left_gun
+                    && binding.control == Control::LeftTrigger
+                    && binding.grip == Grip::None)
         };
         let grip_of = |control: Control| {
             let bound = |grip| {
@@ -957,14 +969,43 @@ mod tests {
             kinds,
             choices: true,
             classic: false,
-            grip_taken: false,
+            grip_taken: [false; 2],
+            left_gun: false,
         }
+    }
+
+    #[test]
+    fn a_gun_in_the_left_hand_takes_its_trigger_from_the_force_slot() {
+        let gun = Context {
+            left_gun: true,
+            ..context()
+        };
+        let pulled: &[&[Control]] = &[&[Control::LeftTrigger], &[Control::LeftTrigger]];
+        let play = |context: &Context| {
+            let mut scheme = Scheme::default();
+            let outs = outs(&mut scheme, context, pulled);
+            outs.iter()
+                .any(|out| !out.held.is_empty() || !out.pressed.is_empty())
+        };
+        assert!(play(&context()));
+        assert!(!play(&gun));
+        // With the grip it is the power wheel's as ever.
+        let mut scheme = Scheme::default();
+        let wheel = outs(
+            &mut scheme,
+            &gun,
+            &[
+                &[Control::LeftGrip],
+                &[Control::LeftGrip, Control::LeftTrigger],
+            ],
+        );
+        assert!(wheel[1].held.contains(&Action::Wheel));
     }
 
     #[test]
     fn a_right_grip_a_zone_took_plays_nothing_until_let_go() {
         let taken = Context {
-            grip_taken: true,
+            grip_taken: [true, false],
             ..context()
         };
         let mut scheme = Scheme::default();
