@@ -318,6 +318,29 @@ pub(super) fn draw_each(
             .filter(|zone| each.hold.usable(*zone, &each.sets))
             .min_by(|a, b| from(*a).total_cmp(&from(*b)));
         let grip = [vr::Control::RightGrip, vr::Control::LeftGrip][n];
+        // Every press is logged, also one that does nothing: where the hand
+        // is from its two zones, and why they rest.
+        if controls.pressed(grip) {
+            let zones = Zone::EACH.into_iter().filter(|zone| zone.hand() == n);
+            let zones: Vec<String> = zones
+                .map(|zone| {
+                    format!(
+                        "{zone:?} {:.2} m away, armed {}, usable {}",
+                        from(zone),
+                        each.sets.armed(zone),
+                        each.hold.usable(zone, &each.sets)
+                    )
+                })
+                .collect();
+            info!(
+                target: "weapons",
+                "vr: hand {n} grips at {:.2} from the head, in {inside:?} ({}; on the other hand's weapon: {on_the_other}; {:?}, {:?}; items {items:?})",
+                spot_of(hand, head, forward),
+                zones.join("; "),
+                each.grips[n],
+                each.hold,
+            );
+        }
         let asked = each.grips[n].step(
             inside,
             |zone| from(zone) > settings.grip_zone + PULL_M,
