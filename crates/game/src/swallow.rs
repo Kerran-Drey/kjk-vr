@@ -34,6 +34,13 @@ impl Swallowed {
         }
     }
 
+    /// `button` let go, or pressed anew, by a hand that sends no
+    /// `MouseButtonInput` (a headset's trigger, `vr_view::point_and_click`):
+    /// `hold_up` would never hear it let go, and hold up every later press.
+    pub(crate) fn forget_button(&mut self, button: MouseButton) {
+        self.buttons.remove(&button);
+    }
+
     /// Every button pressed this frame, taken (`buttons`' presses cleared,
     /// so nothing later in the frame sees them); whether there was one.
     pub(crate) fn pressed_buttons(&mut self, buttons: &mut ButtonInput<MouseButton>) -> bool {

@@ -3067,7 +3067,10 @@ fn point_and_click(
     mut claim: ResMut<vr::PointerClaim>,
     mut laser: ResMut<vr::VrLaser>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    (mut mouse, mut swallowed): (
+        ResMut<ButtonInput<MouseButton>>,
+        Option<ResMut<crate::swallow::Swallowed>>,
+    ),
     sticks: Res<vr::VrSticks>,
     (mut held, mut still, mut nav_from): (Local<bool>, Local<Option<Vec2>>, Local<Option<Vec2>>),
     listening: Res<remap::Listening>,
@@ -3201,6 +3204,14 @@ fn point_and_click(
     // The Controls page listening: the trigger binds, and clicks nothing.
     let pulled =
         wanted && !listening.on() && triggers.right > if *held { LET_GO_AT } else { CLICK_AT };
+    // A press something took (`swallow`: the one that closed a menu or
+    // picked a reply) is over with the trigger let go or pulled anew. No
+    // mouse event says so, and the trigger clicked nothing more until then.
+    if pulled != *held
+        && let Some(swallowed) = swallowed.as_deref_mut()
+    {
+        swallowed.forget_button(MouseButton::Left);
+    }
     // Classic play: a second pull soon after one on an object in the world
     // is a double click: KOTOR's confirm on the selected target (a
     // container opens), not a second click (by then its target block may
@@ -4217,6 +4228,74 @@ mod piece_tests {
         check(body::find_arms);
         check(body::reach);
         check(body::uncull);
+    }
+
+    /// A trigger pull that something took (`swallow`: it closed a menu while
+    /// held) does not hold up the pulls after it: no mouse event ever says
+    /// that a headset's trigger was let go.
+    #[test]
+    fn a_taken_pull_does_not_stop_the_trigger_clicking() {
+        #[derive(Resource, Default)]
+        struct Clicks(u32);
+        fn count(mouse: Res<ButtonInput<MouseButton>>, mut clicks: ResMut<Clicks>) {
+            clicks.0 += u32::from(mouse.just_pressed(MouseButton::Left));
+        }
+        fn take(
+            mouse: Res<ButtonInput<MouseButton>>,
+            mut swallowed: ResMut<crate::swallow::Swallowed>,
+            mut taken: Local<bool>,
+        ) {
+            if !*taken && mouse.pressed(MouseButton::Left) {
+                swallowed.button(MouseButton::Left, &mouse);
+                *taken = true;
+            }
+        }
+        // Whichever of the two reads the frame first.
+        for swallow_first in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<vr::VrPointer>()
+                .init_resource::<vr::VrTriggers>()
+                .init_resource::<vr::VrSticks>()
+                .init_resource::<vr::VrControls>()
+                .init_resource::<vr::PointerClaim>()
+                .init_resource::<vr::VrLaser>()
+                .init_resource::<classic::ClassicVr>()
+                .init_resource::<classic::ConfirmPulse>()
+                .init_resource::<remap::Listening>()
+                .init_resource::<Time>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<crate::swallow::Swallowed>()
+                .init_resource::<Clicks>()
+                .insert_resource(crate::ui_view::UiOpen(true))
+                .add_message::<bevy::input::mouse::MouseWheel>()
+                .add_message::<bevy::input::mouse::MouseButtonInput>()
+                .add_message::<bevy::input::keyboard::KeyboardInput>()
+                .add_message::<bevy::input::keyboard::KeyboardFocusLost>()
+                .add_systems(
+                    First,
+                    |mut mouse: ResMut<ButtonInput<MouseButton>>| mouse.clear(),
+                )
+                .add_systems(Update, (count, take).chain());
+            if swallow_first {
+                app.add_systems(
+                    PreUpdate,
+                    (crate::swallow::hold_up, point_and_click).chain(),
+                );
+            } else {
+                app.add_systems(
+                    PreUpdate,
+                    (point_and_click, crate::swallow::hold_up).chain(),
+                );
+            }
+            for _ in 0..4 {
+                for pull in [1.0, 1.0, 0.0, 0.0] {
+                    app.world_mut().resource_mut::<vr::VrTriggers>().right = pull;
+                    app.update();
+                }
+            }
+            assert_eq!(app.world().resource::<Clicks>().0, 4, "{swallow_first}");
+        }
     }
 
     #[test]
