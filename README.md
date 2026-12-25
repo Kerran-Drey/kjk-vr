@@ -69,7 +69,7 @@ Choose one of three body modes:
 - **Hands only:** no body. You have floating hands, which stay visible while they grip a weapon.
 
 ### VR Combat
-- **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks.
+- **1:1 lightsabers.** The blade is where your hand holds it, and it cuts wherever you swing it fast enough. Foes block only with their own blade, and you block only by putting yours in the way. Saber staffs work, as do two-handed grips (hold the left grip on the hilt). You can throw your lightsaber, and blades lock together in saber locks. It is recommended to set your combat rules to "JA rules" rather than to "Advanced", since kjk's advanced combat adds a stamina system that can prevent you from landing hits for a lengthy amount of times in VR.
 - **Blasters:** aim with your hand. Pistols can be dual-wielded. Rifles take a second hand on the barrel. A crosshair and an aim laser are optional.
 - **Grenades:** ready one, then throw it overhand. The harder you throw, the further it flies.
 - **The Force:**
@@ -153,6 +153,10 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 ## FAQ
 *Can I use mods with this?*
 Most KOTOR and TSL mods (especially those that only change elements such as models or textures) are compatible, install them to your KOTOR/TSL local folders as usual. Visit the kjk Discord's modding section to learn about playtested mods.
+*Enemies seem to be blocking me all the time?*
+kjk vr is recommended to be played with the combat rules set to "JA rules". If your game's combat is set to "Advanced", enemies in melee combat will use kjk's stamina system, which makes combat a lot more drawn out.
+*What do melee feats like Power Attack or Flurry do in VR?*
+In regular kjk, these feats unlock the game's different saber styles. In VR first person you're wielding your sabers 1:1, so the feats do not add anything to your VR gameplay experience unless you're playing in VR third person.  
 
 
 ## Credits
