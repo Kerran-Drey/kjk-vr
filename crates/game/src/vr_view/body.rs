@@ -91,6 +91,11 @@ pub(crate) struct BodyArms {
     pub drawn: bool,
 }
 
+/// The empty right hand points (`commlink`): its index finger's joints with
+/// their rest turns, and how far it is opened to them (0 to 1).
+#[derive(Resource, Default)]
+pub(crate) struct Pointing(pub Vec<(Entity, Quat)>, pub f32);
+
 /// A model's arms and upper torso by their node indices, and its left
 /// hand's fingers with their rest turns.
 #[derive(Clone)]
@@ -123,9 +128,9 @@ const TORSO: [&str; 3] = ["torsoupr_g", "torso_g", "torso"];
 /// An arm's bones by their node indices, and its hand's offset.
 #[derive(Clone, Copy)]
 pub(super) struct ArmIr {
-    nodes: [usize; 3],
+    pub(super) nodes: [usize; 3],
     hook: Option<usize>,
-    offset: Quat,
+    pub(super) offset: Quat,
     chain: [Option<usize>; CHAIN],
     rigid: bool,
 }
@@ -404,7 +409,7 @@ pub(super) fn uncull(
 
 /// A model's arms, if it has all six bones, each arm's bicep over its
 /// forearm over its hand.
-fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
+pub(super) fn arms_of(ir: &asset_odyssey::model::ModelIr) -> Option<[ArmIr; 2]> {
     let side = |n: usize| {
         // By name, any case (a droid's skeleton may write them otherwise).
         let named = |name: &str| {
@@ -628,6 +633,7 @@ pub(super) fn reach(
         Res<super::ConsoleHold>,
         Res<super::helmet::Suit>,
     ),
+    pointing: Res<Pointing>,
 ) {
     changed.put_back(&mut transforms);
     let who = held.as_deref().and_then(|held| held.who);
@@ -1130,6 +1136,15 @@ pub(super) fn reach(
                 changed.note(*finger, &transforms);
                 if let Ok(mut local) = transforms.get_mut(*finger) {
                     local.rotation = local.rotation.slerp(*turn, weight);
+                }
+            }
+        }
+        // Pointing at the Commlink: the index finger straight.
+        if !left && holding.is_none() && !grenade && pointing.1 > 0.0 {
+            for (finger, turn) in &pointing.0 {
+                changed.note(*finger, &transforms);
+                if let Ok(mut local) = transforms.get_mut(*finger) {
+                    local.rotation = local.rotation.slerp(*turn, weight * pointing.1);
                 }
             }
         }

@@ -36,7 +36,7 @@ pub mod profiles;
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
 use bevy_mod_openxr::{add_xr_plugins, reference_space::OxrReferenceSpacePlugin};
-use bevy_mod_xr::session::XrTrackingRoot;
+pub use bevy_mod_xr::session::XrTrackingRoot;
 
 pub use bevy_mod_xr::camera::{XrCamera, XrProjection};
 pub use controls::{
@@ -44,7 +44,7 @@ pub use controls::{
     RightAim, RightGrip, SnapHold, SticksTaken, Tracked, VirtualPad, VrBindings, VrControls,
     VrHaptics, VrSticks, VrTriggers,
 };
-pub use hologram::{Holo, HoloAt, VrHolograms};
+pub use hologram::{ArmPlace, Beam, Holo, HoloAt, HologramsPlaced, VrHolograms, on_bone};
 pub use laser::VrLaser;
 pub use mirror::{Mirroring, WindowMirror};
 pub use panel::{

@@ -88,12 +88,12 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
 - **Forearm HUD:** health and Force bars on your left forearm.
-- **Commlink** (first person, JA rules or Advanced Combat rules; on by default): three hologram buttons on the upper side of your left forearm.
+- **Commlink** (first person, JA rules or Advanced Combat rules; on by default): three hologram buttons on the upper side of your character's left forearm.
   - Lift your left arm and look at it, as you look at a watch. The buttons become clear. Push a button from above with your right index finger. This also works with a weapon in your right hand.
   - From the elbow to the hand: area map, stealth mode, solo mode. A button that is on is brighter. A red flash and two vibrations tell you that the button cannot be used now (for example, no stealth unit, or an area without a map).
-  - The map floats above your forearm and always points to your head. To close it, push the button again or lower your left arm to your hip.
+  - The map floats above your forearm, in the light of its button, and always points to your head. To close it, push the button again or lower your left arm to your hip.
   - The buttons are off while you hold a weapon with two hands.
-  - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Buttons up**. With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
+  - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 

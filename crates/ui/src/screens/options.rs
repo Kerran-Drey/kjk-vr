@@ -2622,7 +2622,9 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.commlink_solid"
         | "vr.commlink_size"
         | "vr.commlink_back"
-        | "vr.commlink_up"
+        | "vr.commlink_lift"
+        | "vr.commlink_color"
+        | "vr.commlink_beam"
         | "vr.commlink_roll"
         | "vr.commlink_map"
         | "vr.commlink_map_up"
@@ -3492,7 +3494,7 @@ mod vr_tests {
             .into_iter()
             .filter(|key| key.starts_with("vr.commlink_"))
             .collect();
-        assert_eq!(rows.len(), 10);
+        assert_eq!(rows.len(), 12);
         for (on, greyed) in [("0", true), ("1", false)] {
             vm.settings.insert("vr.commlink".into(), on.into());
             assert!(rows.iter().all(|key| vr_greyed(&vm, key) == greyed));

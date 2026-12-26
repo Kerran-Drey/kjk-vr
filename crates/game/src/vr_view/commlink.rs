@@ -10,8 +10,12 @@
 //! - The map (`map_view::page`: the map page's own, not the minimap) floats
 //!   over the forearm, follows it, and faces the head. It closes by its
 //!   button, or with the arm lowered (`commlink_drop`).
-//! - All of it is one colour, in both games: the pictures give only their
-//!   brightness (`outline`, `hologram`).
+//! - It lies on the drawn body's forearm (`forearm`), in one place there
+//!   however the arm is held; without that body, behind the controller.
+//! - All of it is one colour, the game's own or the player's choice
+//!   (`commlink_color`): the pictures give only their brightness
+//!   (`outline`, `hologram`). Light fans out from the map's button to the
+//!   map (`rays`, `vr::Beam`).
 //!
 //! It rests with both hands on a weapon, and is gone in menus,
 //! conversations, minigames, the chase camera and Classic combat.
@@ -25,12 +29,39 @@ use ui::raster::Pixels;
 use ui::skin::Source;
 use ui::vm::{FogView, MapView};
 
+use super::forearm::Limbs;
 use super::settings::VrSettings;
 
-/// The hologram's blue, its lit parts, and a refusal's red.
-const BLUE: Vec3 = Vec3::new(0.18, 0.62, 1.0);
-const LIT: Vec3 = Vec3::new(0.72, 0.93, 1.0);
+/// The hologram's colour, and that of its lit parts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scheme {
+    base: Vec3,
+    lit: Vec3,
+}
+
+/// KOTOR 1's blue, and KOTOR 2's green.
+const BLUE: Scheme = Scheme {
+    base: Vec3::new(0.18, 0.62, 1.0),
+    lit: Vec3::new(0.72, 0.93, 1.0),
+};
+const GREEN: Scheme = Scheme {
+    base: Vec3::new(0.2, 1.0, 0.76),
+    lit: Vec3::new(0.78, 1.0, 0.92),
+};
+/// A refusal's.
 const RED: Vec3 = Vec3::new(1.0, 0.2, 0.15);
+
+impl Scheme {
+    /// As `commlink_color` says: 0 the game's own, 1 blue, 2 green.
+    fn of(color: f32, game: vfs::Game) -> Scheme {
+        match color.round() as i32 {
+            1 => BLUE,
+            2 => GREEN,
+            _ if game == vfs::Game::Kotor2 => GREEN,
+            _ => BLUE,
+        }
+    }
+}
 
 /// The gap between two buttons, as a share of a button.
 const GAP: f32 = 0.2;
@@ -55,11 +86,20 @@ const TIP_CLOSED_M: f32 = 0.03;
 /// arm from below.
 const FROM_M: f32 = 0.018;
 const PUSHED_M: f32 = 0.004;
-const DEEPEST_M: f32 = -0.09;
+const DEEPEST_M: f32 = -0.1;
 /// The finger this near (metres) shows its mark on the button under it.
 const NEAR_M: f32 = 0.09;
 /// The most a button sinks (metres).
-const SINKS_M: f32 = 0.008;
+const SINKS_M: f32 = 0.005;
+
+/// How far behind the aim point the wrist is (`body::WRIST_M`), from which
+/// the drawn forearm's places count.
+const WRIST_M: f32 = super::body::WRIST_M;
+/// How far over the controller's middle the arm's surface is taken to be
+/// without a drawn body (metres).
+const NO_ARM_UP_M: f32 = 0.055;
+/// The empty right hand this near the buttons (metres) points.
+const POINTS_M: f32 = 0.3;
 
 /// How long a push flashes, and a refusal (seconds).
 const FLASH_S: f32 = 0.3;
@@ -97,6 +137,8 @@ const BUTTONS: [Button; 3] = [Button::Map, Button::Stealth, Button::Solo];
 struct Art {
     game: vfs::Game,
     plate: Handle<Image>,
+    glow: Handle<Image>,
+    rays: Handle<Image>,
     icons: [Handle<Image>; 3],
     arrow: Handle<Image>,
     member: Handle<Image>,
@@ -151,10 +193,12 @@ fn looked_at(arm: &Transform, head: Vec3, forward: Vec3) -> f32 {
 
 /// The forearm's place under the left controller's aim pose: `commlink_back`
 /// behind it, `commlink_roll` round the arm (clockwise looking down it from
-/// behind) and `commlink_up` out from it, facing out. Its +X is towards the
-/// hand: the way a watch's face is read with the arm across the chest.
+/// behind) and `commlink_lift` out from it, facing out. Its +X is towards
+/// the hand: the way a watch's face is read with the arm across the chest.
+/// For a body with no arm drawn (else `Forearm::lay`).
 fn on_arm(settings: &VrSettings) -> Transform {
-    let top = Transform::from_xyz(0.0, settings.commlink_up, settings.commlink_back).with_rotation(
+    let up = NO_ARM_UP_M + settings.commlink_lift;
+    let top = Transform::from_xyz(0.0, up, settings.commlink_back).with_rotation(
         Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)
             * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
     );
@@ -235,6 +279,41 @@ fn plate(x: f32, y: f32) -> f32 {
     (pane + glow).max(rim)
 }
 
+/// A soft spot: where the map's light comes from.
+fn glow(x: f32, y: f32) -> f32 {
+    let near = (1.0 - x.hypot(y)).max(0.0);
+    near * near * (0.55 + 0.45 * near)
+}
+
+/// The map's light (256 by 64: across, repeating; and from its point to the
+/// map): rays of different strengths, brightest at the point, gone at the
+/// map's middle.
+fn rays() -> Image {
+    let mut image = image(256, 64, |x, y| {
+        let u = (x as f32 + 0.5) / 256.0 * std::f32::consts::TAU;
+        let v = (y as f32 + 0.5) / 64.0;
+        // Whole waves round, so that it repeats without a seam.
+        let waves = [
+            (3.0, 0.4, 0.5),
+            (7.0, 1.9, 0.6),
+            (13.0, 4.2, 0.5),
+            (23.0, 0.7, 0.35),
+        ];
+        let sum: f32 = waves
+            .iter()
+            .map(|(times, from, strong)| (u * times + from).sin() * strong)
+            .sum();
+        let ray = 0.3 + 0.7 * (0.5 + sum * 0.42).clamp(0.0, 1.0).powf(1.6);
+        let fade = 1.0 - v;
+        ray * fade.powf(1.3) * (v * 24.0).min(1.0)
+    });
+    image.sampler = ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        address_mode_u: bevy::image::ImageAddressMode::Repeat,
+        ..bevy::image::ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
 /// The player's arrow, pointing up.
 fn arrow(x: f32, y: f32) -> f32 {
     let across = (0.85 - y) * 0.42;
@@ -297,7 +376,8 @@ fn explored(fog: Option<&FogView>, at: Vec2) -> f32 {
 
 /// The map's picture as a hologram: the part `used` of its width, its
 /// brightness spread over what it has of dark and light, nothing of what is
-/// not explored but a faint pane, fine lines across, and a rim.
+/// not explored but a faint pane, and fine lines across; it fades out at
+/// its edges.
 fn hologram(pixels: &Pixels, used: f32, fog: Option<&FogView>) -> Option<Image> {
     let from_wide = ((pixels.width as f32 * used).round() as u32).clamp(1, pixels.width.max(1));
     let tall = pixels.height.max(1);
@@ -327,12 +407,9 @@ fn hologram(pixels: &Pixels, used: f32, fog: Option<&FogView>) -> Option<Image> 
         let shade = ((shades[(y * width + x) as usize] - dark) / spread).clamp(0.0, 1.0);
         let seen = explored(fog, at);
         let line = if y % 4 == 3 { 0.8 } else { 1.0 };
-        let rim = x < 2 || y < 2 || x + 2 >= width || y + 2 >= height;
-        if rim {
-            0.8
-        } else {
-            (0.07 + seen * (0.07 + 0.82 * shade.powf(0.8))) * line
-        }
+        let side = at.min(Vec2::ONE - at) * Vec2::new(width as f32 / height as f32, 1.0);
+        let edge = between([0.0, 0.14], side.min_element());
+        (0.012 + seen * (0.03 + 0.88 * shade.powf(0.8))) * line * edge
     }))
 }
 
@@ -386,6 +463,8 @@ impl Art {
         Art {
             game: assets.game,
             plate: images.add(shape(plate)),
+            glow: images.add(shape(glow)),
+            rays: images.add(rays()),
             icons,
             arrow: images.add(shape(arrow)),
             member: images.add(shape(ring)),
@@ -436,7 +515,12 @@ fn tinted(color: Vec3, alpha: f32) -> LinearRgba {
 }
 
 /// The map's quads, `width` metres across, showing `alpha` of itself.
-fn chart_quads(art: &Art, chart: &Chart, width: f32, alpha: f32) -> Vec<vr::Holo> {
+fn chart_quads(
+    art: &Art,
+    chart: &Chart,
+    scheme: Scheme,
+    (width, alpha): (f32, f32),
+) -> Vec<vr::Holo> {
     let (Some(view), Some(picture)) = (&chart.view, &chart.picture) else {
         return Vec::new();
     };
@@ -457,15 +541,21 @@ fn chart_quads(art: &Art, chart: &Chart, width: f32, alpha: f32) -> Vec<vr::Holo
         let color = tinted(color, (alpha * 1.4).min(1.0));
         quad(image, at, Vec2::splat(width * share), spin, color)
     };
-    let mut quads = vec![quad(picture, Vec2::ZERO, size, 0.0, tinted(BLUE, alpha))];
+    let mut quads = vec![quad(
+        picture,
+        Vec2::ZERO,
+        size,
+        0.0,
+        tinted(scheme.base, alpha),
+    )];
     let notes = view.notes.iter().filter_map(|note| on(note.at));
-    quads.extend(notes.map(|at| mark(&art.note, at, NOTE, 0.0, LIT)));
+    quads.extend(notes.map(|at| mark(&art.note, at, NOTE, 0.0, scheme.lit)));
     let party = view.party.iter().filter_map(|at| on(*at));
-    quads.extend(party.map(|at| mark(&art.member, at, MEMBER, 0.0, LIT)));
+    quads.extend(party.map(|at| mark(&art.member, at, MEMBER, 0.0, scheme.lit)));
     if let Some((at, spin)) = view.player
         && let Some(at) = on(at)
     {
-        quads.push(mark(&art.arrow, at, ARROW, spin, LIT));
+        quads.push(mark(&art.arrow, at, ARROW, spin, scheme.lit));
     }
     quads
 }
@@ -495,6 +585,13 @@ pub(super) fn commlink(
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
         Option<Res<crate::scene::SceneContent>>,
+    ),
+    (arms, places, roots, mut limbs, mut pointing): (
+        Res<super::body::BodyArms>,
+        Query<&GlobalTransform>,
+        Query<Entity, With<vr::XrTrackingRoot>>,
+        Local<super::body::ByBody<Option<Limbs>>>,
+        ResMut<super::body::Pointing>,
     ),
     (mut stealth, mut solo, mut haptics, mut holograms): (
         ResMut<crate::combat_modes::StealthToggleLatch>,
@@ -560,9 +657,40 @@ pub(super) fn commlink(
         .sum::<Vec3>()
         .normalize_or(Vec3::NEG_Z);
 
+    // The drawn body's forearm and index finger, as last drawn: the arms
+    // are posed after this, and both a frame old they still fit together.
+    let kotor = held.as_ref().and_then(|held| held.kotor.as_ref());
+    let limbs = kotor.filter(|_| arms.shown).and_then(|(model, nodes)| {
+        let ir = &scene.as_ref()?.0.models.get(*model)?.ir;
+        let limbs = limbs.of(*model, nodes, || Limbs::of(ir))?.as_ref()?;
+        Some((limbs, nodes))
+    });
+    let root = roots.single().ok().and_then(|root| places.get(root).ok());
+    let bone = |nodes: &[Entity], node: usize| {
+        let entity = *nodes.get(node)?;
+        Some((entity, root?, places.get(entity).ok()?))
+    };
+    let size = settings.commlink_size;
+    let row = Vec2::new(along(2, size) * 2.0 + size, size);
+    let back = settings.commlink_back - WRIST_M;
+    let on_body = limbs.and_then(|(limbs, nodes)| {
+        let forearm = &limbs.forearm;
+        let roll = settings.commlink_roll.to_radians();
+        let place = forearm.lay(back, roll, row, settings.commlink_lift);
+        let (entity, root, at) = bone(nodes, forearm.node)?;
+        let now = vr::on_bone(&root.affine(), &at.affine(), &place)?;
+        let node = Some(entity);
+        Some((vr::ArmPlace { node, place }, now))
+    });
     // The arm looked at, and lowered. One lost from sight keeps what it had.
-    let place = on_arm(&settings);
-    let arm = hands[1].map(|aim| aim * place);
+    let (place, arm) = match on_body {
+        Some((place, now)) => (place, hands[1].map(|_| now)),
+        None => {
+            let place = on_arm(&settings);
+            let arm = hands[1].map(|aim| aim * place);
+            (vr::ArmPlace { node: None, place }, arm)
+        }
+    };
     if let Some(arm) = &arm {
         let wanted = if two_handed.0 {
             0.0
@@ -591,6 +719,7 @@ pub(super) fn commlink(
     if link.art.as_ref().is_none_or(|art| art.game != assets.game) {
         link.art = Some(Art::new(assets, &mut images));
     }
+    let scheme = Scheme::of(settings.commlink_color, assets.game);
     let mut read = |chart: &mut Chart, images: &mut Assets<Image>| {
         let map = scene.as_ref().and_then(|scene| scene.0.map.as_ref());
         let view = swap
@@ -601,7 +730,6 @@ pub(super) fn commlink(
     };
 
     // The finger.
-    let size = settings.commlink_size;
     link.next_in = (link.next_in - dt).max(0.0);
     for n in 0..BUTTONS.len() {
         link.flash[n] = (link.flash[n] - dt).max(0.0);
@@ -621,11 +749,47 @@ pub(super) fn commlink(
         }
     }
     let holds = held.as_ref().is_some_and(|held| held.hands[0].is_some());
-    let reach = if holds { TIP_CLOSED_M } else { TIP_OPEN_M };
-    let tip = hands[0].zip(arm).map(|(aim, arm)| {
-        let tip = aim.transform_point(Vec3::NEG_Z * reach);
-        arm.rotation.inverse() * (tip - arm.translation)
+    // The drawn index finger's end, and closed round a weapon whichever of
+    // its joints is lowest over the arm; else where a finger would be.
+    let finger = limbs.and_then(|(limbs, nodes)| {
+        let finger = limbs.finger.as_ref()?;
+        let joints: Option<Vec<_>> = (finger.joints.iter())
+            .map(|(node, rest)| Some((bone(nodes, *node)?, *rest)))
+            .collect();
+        let joints = joints?;
+        let ((_, root, last), _) = *joints.last()?;
+        let into = root.affine().inverse();
+        let mut points = vec![into.transform_point3(last.transform_point(finger.end))];
+        if holds {
+            let at = |((_, _, at), _): &((_, _, &GlobalTransform), _)| at.translation();
+            points.extend(joints.iter().map(at).map(|at| into.transform_point3(at)));
+        }
+        let turns: Vec<(Entity, Quat)> = (joints.iter())
+            .map(|((entity, ..), rest)| (*entity, *rest))
+            .collect();
+        Some((points, turns))
     });
+    let tip = hands[0].zip(arm).and_then(|(aim, arm)| {
+        let reach = if holds { TIP_CLOSED_M } else { TIP_OPEN_M };
+        let points = match &finger {
+            Some((points, _)) => points.clone(),
+            None => vec![aim.transform_point(Vec3::NEG_Z * reach)],
+        };
+        points
+            .into_iter()
+            .map(|at| arm.rotation.inverse() * (at - arm.translation))
+            .min_by(|a, b| a.z.total_cmp(&b.z))
+    });
+    // The empty hand near the buttons points.
+    let points = !holds
+        && link.shown > 0.3
+        && hands[0]
+            .zip(arm)
+            .is_some_and(|(aim, arm)| aim.translation.distance(arm.translation) < POINTS_M);
+    let wanted = if points { 1.0 } else { 0.0 };
+    let turn = pointing.1 + (wanted - pointing.1) * (1.0 - (-SHOWS * dt).exp());
+    pointing.1 = if turn < 0.01 { 0.0 } else { turn };
+    pointing.0 = finger.map_or_else(Vec::new, |(_, turns)| turns);
     let tip = tip.filter(|_| link.shown >= READY);
     if tip.is_none() {
         link.ready = [false; 3];
@@ -701,7 +865,7 @@ pub(super) fn commlink(
         let flash = link.flash[n] / FLASH_S;
         let refused = link.refused[n] / REFUSED_S;
         let glow = flash.max(near * 0.6).max(if on { 0.75 } else { 0.0 });
-        let color = BLUE.lerp(LIT, glow).lerp(RED, refused.min(1.0));
+        let color = (scheme.base.lerp(scheme.lit, glow)).lerp(RED, refused.min(1.0));
         let alpha = if on { clear_of.max(0.3) } else { clear_of };
         let alpha = alpha + (1.0 - alpha) * flash.max(refused) * 0.8;
         let quad = |image: &Handle<Image>, side: f32, up: f32, alpha: f32| vr::Holo {
@@ -717,27 +881,53 @@ pub(super) fn commlink(
         if let Some(tip) = over.filter(|tip| (0.0..NEAR_M).contains(&tip.z)) {
             quads.push(vr::Holo {
                 image: art.member.clone(),
-                color: tinted(LIT, near * 0.7),
+                color: tinted(scheme.lit, near * 0.7),
                 at: vr::HoloAt::Arm,
                 place: Transform::from_xyz(tip.x, tip.y, 0.002),
                 size: Vec2::splat(size * (0.25 + tip.z / NEAR_M)),
             });
         }
     }
+    let mut beam = None;
     if link.opened > 0.0 && arm.is_some() && !two_handed.0 {
-        let alpha = settings.commlink_map_solid * link.opened;
-        quads.extend(chart_quads(art, &link.chart, settings.commlink_map, alpha));
+        // The light from the map's button, with a slight unrest.
+        let now = time.elapsed_secs_wrapped();
+        let unrest = 0.94 + 0.04 * (now * 9.1).sin() + 0.02 * (now * 23.7).sin();
+        let strong = settings.commlink_beam * link.opened * unrest;
+        let from = Vec3::new(along(0, size), 0.0, 0.002);
+        if strong > 0.0 && link.chart.picture.is_some() {
+            quads.push(vr::Holo {
+                image: art.glow.clone(),
+                color: tinted(scheme.lit, strong * 1.3),
+                at: vr::HoloAt::Arm,
+                place: Transform::from_translation(from),
+                size: Vec2::splat(size * 1.5),
+            });
+            beam = Some(vr::Beam {
+                image: art.rays.clone(),
+                color: tinted(scheme.base, strong),
+                from,
+                width: settings.commlink_map * 0.96,
+            });
+        }
+        let look = (
+            settings.commlink_map,
+            settings.commlink_map_solid * link.opened * unrest,
+        );
+        quads.extend(chart_quads(art, &link.chart, scheme, look));
     }
     let above = settings.commlink_map_up + settings.commlink_map * link.chart.tall / 2.0;
     holograms.quads = quads;
     holograms.arm = place;
+    holograms.beam = beam;
     holograms.above = above;
     holograms.tested = settings.wrist_hidden >= 0.5;
 }
 
 fn clear(holograms: &mut ResMut<vr::VrHolograms>) {
-    if !holograms.quads.is_empty() {
+    if !holograms.quads.is_empty() || holograms.beam.is_some() {
         holograms.quads.clear();
+        holograms.beam = None;
     }
 }
 
@@ -839,6 +1029,47 @@ mod tests {
     }
 
     #[test]
+    fn the_map_has_no_rim() {
+        let pixels = Pixels {
+            width: 512,
+            height: 256,
+            rgba: [200, 200, 200, 255].repeat(512 * 256),
+            shape: false,
+        };
+        let map = hologram(&pixels, 1.0, None).unwrap();
+        for (x, y) in [(0, 100), (511, 100), (200, 0), (200, 255)] {
+            assert!(shade(&map, x, y) < 12, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn the_colour_is_the_games_own_or_the_one_chosen() {
+        use vfs::Game::{Kotor1, Kotor2};
+        assert_eq!(Scheme::of(0.0, Kotor1), BLUE);
+        assert_eq!(Scheme::of(0.0, Kotor2), GREEN);
+        for game in [Kotor1, Kotor2] {
+            assert_eq!(Scheme::of(1.0, game), BLUE);
+            assert_eq!(Scheme::of(2.0, game), GREEN);
+        }
+    }
+
+    #[test]
+    fn the_light_repeats_across_and_ends_at_the_map() {
+        let light = rays();
+        let row = |y: u32| {
+            (0..256)
+                .map(|x| u32::from(shade(&light, x, y)))
+                .sum::<u32>()
+        };
+        assert!(row(8) > row(30) && row(30) > row(55));
+        assert!(row(63) < 256 * 4, "{}", row(63));
+        assert!(
+            shade(&light, 0, 8).abs_diff(shade(&light, 255, 8)) < 20,
+            "no seam"
+        );
+    }
+
+    #[test]
     fn an_icon_all_dark_is_no_icon() {
         let icon = |rgba: [u8; 4]| Pixels {
             width: 2,
@@ -879,6 +1110,8 @@ mod tests {
         let art = Art {
             game: vfs::Game::Kotor1,
             plate: Handle::default(),
+            glow: Handle::default(),
+            rays: Handle::default(),
             icons: Default::default(),
             arrow: Handle::default(),
             member: Handle::default(),
@@ -894,7 +1127,7 @@ mod tests {
             tall: 0.5,
             read_in: 0.0,
         };
-        let quads = chart_quads(&art, &chart, 0.4, 0.7);
+        let quads = chart_quads(&art, &chart, BLUE, (0.4, 0.7));
         assert_eq!(quads.len(), 3, "the picture, one member on it, the arrow");
         assert_eq!(quads[0].size, Vec2::new(0.4, 0.2));
         assert_eq!(quads[1].place.translation, Vec3::ZERO);

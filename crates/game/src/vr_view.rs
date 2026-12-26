@@ -71,6 +71,7 @@ mod commlink;
 mod coop;
 mod draw_each;
 mod draw_zones;
+mod forearm;
 mod gestures;
 mod hands;
 mod helmet;
@@ -153,6 +154,8 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
             .init_resource::<commlink::Commlink>()
+            .init_resource::<body::Pointing>()
+            .configure_sets(PostUpdate, vr::HologramsPlaced.after(body::reach))
             .add_systems(
                 Update,
                 commlink::commlink.run_if(resource_exists::<vr::VirtualPad>),

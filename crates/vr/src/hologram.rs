@@ -1,6 +1,10 @@
 //! See-through pictures in one colour that hang from the left forearm
 //! (`VrHolograms`): on it, turning with it (`HoloAt::Arm`), or over it,
-//! following only its place and always facing the head (`HoloAt::Above`).
+//! following only its place and always facing the head (`HoloAt::Above`);
+//! and the light that carries what is over it up from the arm (`Beam`).
+//!
+//! The forearm is the drawn body's bone where the game names one
+//! (`ArmPlace::node`), else the left controller's aim pose.
 //!
 //! An image gives only the shape, in its alpha (its colour white); the
 //! quad's own colour tints it. Drawn as the panel's pieces are
@@ -34,12 +38,33 @@ pub struct Holo {
     pub size: Vec2,
 }
 
+/// Where the forearm is: `place` under the bone `node` (its scale left
+/// out), or without one under the left controller's aim pose.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ArmPlace {
+    pub node: Option<Entity>,
+    pub place: Transform,
+}
+
+/// Light fanning out from a point on the arm to the middle of the picture
+/// over it, as a projector's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beam {
+    /// Its strength across (repeating) and along it (from the point, v 0,
+    /// to the picture), in the alpha.
+    pub image: Handle<Image>,
+    pub color: LinearRgba,
+    /// The point (the arm's space), and the picture's width (metres).
+    pub from: Vec3,
+    pub width: f32,
+}
+
 /// The holograms shown, back to front; the game writes them each frame.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct VrHolograms {
     pub quads: Vec<Holo>,
-    /// The forearm's place under the left controller's aim pose.
-    pub arm: Transform,
+    pub arm: ArmPlace,
+    pub beam: Option<Beam>,
     /// How far over the forearm's place (metres, straight up) the middle
     /// of what hangs `Above` is.
     pub above: f32,
@@ -53,14 +78,20 @@ const FOLLOWS: f32 = 22.0;
 /// Farther than this (metres) from where it should be, it is put there.
 const JUMP_M: f32 = 0.4;
 
+/// The holograms are placed in this set (`PostUpdate`), after the play
+/// space is; the game puts it after what poses the body's arms.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HologramsPlaced;
+
 pub(crate) struct HologramPlugin;
 
 impl Plugin for HologramPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VrHolograms>().add_systems(
             PostUpdate,
-            show.before(TransformSystems::Propagate)
-                .before(crate::FollowAnchor),
+            show.in_set(HologramsPlaced)
+                .after(crate::FollowAnchor)
+                .before(TransformSystems::Propagate),
         );
     }
 }
@@ -78,6 +109,100 @@ struct Shown {
     quads: Vec<Drawn>,
     tested: bool,
     over: Option<Vec3>,
+    beam: Option<DrawnBeam>,
+}
+
+struct DrawnBeam {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<PanelMaterial>,
+}
+
+/// The beam's fans, one before the other, how far apart they are at the
+/// picture (metres), and how each is cut.
+const FANS: usize = 3;
+const FANS_APART_M: f32 = 0.035;
+const ACROSS: usize = 20;
+const ALONG: usize = 6;
+/// How fast the rays drift across (shares of the image a second).
+const DRIFTS: f32 = 0.035;
+/// How much of its width at each side the beam fades over.
+const SIDE_FADE: f32 = 0.22;
+
+/// The beam's mesh in the play space: `from` its point, `over` the picture's
+/// place, `width` across; its rays drifted by `at` seconds.
+fn beam_mesh(from: Vec3, over: &Transform, width: f32, at: f32) -> Mesh {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (mut positions, mut normals, mut uvs, mut colors) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut indices = Vec::new();
+    let facing = over.rotation * Vec3::Z;
+    let wide = ACROSS as u32 + 1;
+    for fan in 0..FANS {
+        let side = fan as f32 - (FANS as f32 - 1.0) / 2.0;
+        let first = positions.len() as u32;
+        // Each drifts its own way.
+        let drift = at * DRIFTS * if fan % 2 == 0 { 1.0 } else { -1.4 } + fan as f32 * 0.37;
+        for row in 0..=ALONG {
+            let v = row as f32 / ALONG as f32;
+            for column in 0..=ACROSS {
+                let u = column as f32 / ACROSS as f32;
+                let end = over.translation
+                    + over.rotation * Vec3::X * (u - 0.5) * width
+                    + facing * side * FANS_APART_M;
+                positions.push(from.lerp(end, v).to_array());
+                normals.push(facing.to_array());
+                uvs.push([u + drift, v]);
+                let edge = (u.min(1.0 - u) / SIDE_FADE).clamp(0.0, 1.0);
+                colors.push([1.0, 1.0, 1.0, edge * edge * (3.0 - 2.0 * edge)]);
+            }
+        }
+        for row in 0..ALONG as u32 {
+            for column in 0..ACROSS as u32 {
+                let a = first + row * wide + column;
+                indices.extend([a, a + 1, a + wide, a + 1, a + wide + 1, a + wide]);
+            }
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// `entity`'s place in the world as its parents' transforms have it now,
+/// before they propagate.
+fn world_of(
+    entity: Entity,
+    transforms: &Query<&Transform>,
+    parents: &Query<&ChildOf>,
+) -> Option<bevy::math::Affine3A> {
+    let mut place = transforms.get(entity).ok()?.compute_affine();
+    let mut at = entity;
+    while let Ok(parent) = parents.get(at) {
+        at = parent.parent();
+        place = transforms.get(at).ok()?.compute_affine() * place;
+    }
+    Some(place)
+}
+
+/// `place` under a bone at `bone` (the world), in the play space of a root
+/// at `root`: turned and placed with it, never scaled.
+pub fn on_bone(
+    root: &bevy::math::Affine3A,
+    bone: &bevy::math::Affine3A,
+    place: &Transform,
+) -> Option<Transform> {
+    let at = root.inverse() * *bone * place.compute_affine();
+    let (_, turn, middle) = at.to_scale_rotation_translation();
+    (turn.is_finite() && middle.is_finite())
+        .then(|| Transform::from_translation(middle).with_rotation(turn.normalize()))
 }
 
 /// The way a picture at `from` faces to look at `eyes`, upright.
@@ -123,7 +248,8 @@ fn placed(holo: &Holo) -> Transform {
 fn show(
     mut commands: Commands,
     wanted: Res<VrHolograms>,
-    arms: Query<(Entity, &Transform), (With<LeftAim>, Without<XrCamera>)>,
+    arms: Query<&Transform, With<LeftAim>>,
+    (transforms, parents): (Query<&Transform>, Query<&ChildOf>),
     roots: Query<Entity, With<XrTrackingRoot>>,
     eyes: Query<&Transform, With<XrCamera>>,
     alive: Query<Entity>,
@@ -134,7 +260,7 @@ fn show(
     mut shown: Local<Shown>,
 ) {
     let shown = &mut *shown;
-    let (Ok((arm, arm_at)), Ok(root)) = (arms.single(), roots.single()) else {
+    let (Ok(aim), Ok(root)) = (arms.single(), roots.single()) else {
         return;
     };
     // The anchors, made once, and again after a session ended with them.
@@ -144,27 +270,36 @@ fn show(
             for entity in old.into_iter().flatten().filter(|at| alive.contains(*at)) {
                 commands.entity(entity).despawn();
             }
+            // What hung from them went with them.
             shown.quads.clear();
+            shown.beam = None;
             if wanted.quads.is_empty() {
                 shown.anchors = None;
                 return;
             }
-            let mut anchor = |parent| {
+            let mut anchor = || {
                 commands
-                    .spawn((Transform::default(), Visibility::Inherited, ChildOf(parent)))
+                    .spawn((Transform::default(), Visibility::Inherited, ChildOf(root)))
                     .id()
             };
-            let made = [anchor(arm), anchor(root)];
+            let made = [anchor(), anchor()];
             shown.anchors = Some(made);
             made
         }
     };
     // Where they are now.
-    commands.entity(anchors[0]).insert(wanted.arm);
+    let place = wanted.arm.place;
+    let on_node = |node| {
+        let root = world_of(root, &transforms, &parents)?;
+        on_bone(&root, &world_of(node, &transforms, &parents)?, &place)
+    };
+    let arm = (wanted.arm.node.and_then(on_node)).unwrap_or_else(|| *aim * place);
+    commands.entity(anchors[0]).insert(arm);
+    let mut over = None;
     let count = eyes.iter().count();
     if count > 0 {
         let head = eyes.iter().map(|eye| eye.translation).sum::<Vec3>() / count as f32;
-        let middle = arm_at.transform_point(wanted.arm.translation) + Vec3::Y * wanted.above;
+        let middle = arm.translation + Vec3::Y * wanted.above;
         let any = wanted.quads.iter().any(|holo| holo.at == HoloAt::Above);
         let at = match shown
             .over
@@ -174,14 +309,67 @@ fn show(
             None => middle,
         };
         shown.over = any.then_some(at);
-        commands
-            .entity(anchors[1])
-            .insert(Transform::from_translation(at).with_rotation(facing(at, head)));
+        let place = Transform::from_translation(at).with_rotation(facing(at, head));
+        commands.entity(anchors[1]).insert(place);
+        over = any.then_some(place);
+    }
+    // The beam, its mesh made anew each frame: both its ends move.
+    if let Some((beam, over)) = wanted.beam.as_ref().zip(over) {
+        let from = arm.transform_point(beam.from);
+        let made = beam_mesh(from, &over, beam.width, time.elapsed_secs_wrapped());
+        if let Some(drawn) = &shown.beam {
+            let _ = meshes.insert(&drawn.mesh, made);
+            if let Some(mut material) = materials.get_mut(&drawn.material) {
+                material.base.base_color = beam.color.into();
+                material.base.base_color_texture = Some(beam.image.clone());
+            }
+        } else {
+            let mesh = meshes.add(made);
+            let material = materials.add(on_top_or_tested(
+                StandardMaterial {
+                    base_color: beam.color.into(),
+                    base_color_texture: Some(beam.image.clone()),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Add,
+                    cull_mode: None,
+                    // Under the buttons and the picture.
+                    depth_bias: -0.5,
+                    ..default()
+                },
+                wanted.tested,
+            ));
+            let layer = if wanted.tested {
+                PANEL_TESTED_LAYER
+            } else {
+                PANEL_LAYER
+            };
+            let entity = commands
+                .spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::default(),
+                    bevy::camera::visibility::NoFrustumCulling,
+                    RenderLayers::layer(layer),
+                    ChildOf(root),
+                ))
+                .id();
+            shown.beam = Some(DrawnBeam {
+                entity,
+                mesh,
+                material,
+            });
+        }
+    } else if let Some(drawn) = shown.beam.take() {
+        commands.entity(drawn.entity).try_despawn();
     }
     if shown.tested != wanted.tested {
         shown.tested = wanted.tested;
         for quad in shown.quads.drain(..) {
             commands.entity(quad.entity).despawn();
+        }
+        // Made anew next frame.
+        if let Some(drawn) = shown.beam.take() {
+            commands.entity(drawn.entity).try_despawn();
         }
     }
     for quad in shown
@@ -291,18 +479,68 @@ mod tests {
         app.world_mut().resource_mut::<VrHolograms>().quads.pop();
         app.update();
         assert_eq!(quads(&mut app), 1);
-        // The controller gone with its session and back: made anew.
-        let arm = app
+        // The play space gone with its session and back: made anew.
+        let root = app
             .world_mut()
-            .query_filtered::<Entity, With<LeftAim>>()
+            .query_filtered::<Entity, With<XrTrackingRoot>>()
             .single(app.world())
             .unwrap();
-        app.world_mut().entity_mut(arm).despawn();
+        app.world_mut().entity_mut(root).despawn();
         app.update();
+        assert_eq!(quads(&mut app), 0);
         app.world_mut()
-            .spawn((LeftAim, Transform::from_xyz(0.0, 1.2, -0.3)));
+            .spawn((XrTrackingRoot, Transform::default()));
         app.update();
         app.update();
         assert_eq!(quads(&mut app), 1);
+        // The beam comes with the picture over the arm, and goes.
+        {
+            let mut wanted = app.world_mut().resource_mut::<VrHolograms>();
+            wanted.quads.push(holo(HoloAt::Above));
+            wanted.above = 0.2;
+            wanted.beam = Some(Beam {
+                image: Handle::default(),
+                color: LinearRgba::BLUE,
+                from: Vec3::ZERO,
+                width: 0.3,
+            });
+        }
+        app.update();
+        app.update();
+        assert_eq!(quads(&mut app), 3);
+        app.world_mut().resource_mut::<VrHolograms>().beam = None;
+        app.update();
+        assert_eq!(quads(&mut app), 2);
+    }
+
+    #[test]
+    fn the_beam_runs_from_its_point_to_the_pictures_middle() {
+        let from = Vec3::new(0.0, 1.0, -0.3);
+        let over = Transform::from_xyz(0.05, 1.25, -0.3);
+        let mesh = beam_mesh(from, &over, 0.4, 0.0);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        assert_eq!(at.len(), FANS * (ACROSS + 1) * (ALONG + 1));
+        let low = at.iter().filter(|p| p[1] < 1.0 + 1e-5).count();
+        assert_eq!(low, FANS * (ACROSS + 1), "each fan's first row, its point");
+        let wide = at.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        assert!((wide - 0.25).abs() < 1e-5);
+        assert!(at.iter().all(|p| p[1] <= 1.25 + 1e-5));
+    }
+
+    #[test]
+    fn what_hangs_from_a_bone_goes_with_it_unscaled() {
+        let root = Transform::from_xyz(5.0, 0.0, 2.0).with_rotation(Quat::from_rotation_y(1.0));
+        let bone = Transform::from_xyz(5.0, 1.0, 1.0)
+            .with_rotation(Quat::from_rotation_z(0.4))
+            .with_scale(Vec3::splat(1.3));
+        let place = Transform::from_xyz(0.1, 0.05, 0.0);
+        let at = on_bone(&root.compute_affine(), &bone.compute_affine(), &place).unwrap();
+        assert_eq!(at.scale, Vec3::ONE);
+        let world = root.transform_point(at.translation);
+        assert!(world.distance(bone.transform_point(place.translation)) < 1e-5);
     }
 }

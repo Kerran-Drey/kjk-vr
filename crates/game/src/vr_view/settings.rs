@@ -58,7 +58,9 @@ pub struct VrSettings {
     pub commlink_solid: f32,
     pub commlink_size: f32,
     pub commlink_back: f32,
-    pub commlink_up: f32,
+    pub commlink_lift: f32,
+    pub commlink_color: f32,
+    pub commlink_beam: f32,
     pub commlink_roll: f32,
     pub commlink_map: f32,
     pub commlink_map_up: f32,
@@ -243,7 +245,9 @@ impl Default for VrSettings {
             commlink_solid: 0.0,
             commlink_size: 0.0,
             commlink_back: 0.0,
-            commlink_up: 0.0,
+            commlink_lift: 0.0,
+            commlink_color: 0.0,
+            commlink_beam: 0.0,
             commlink_roll: 0.0,
             commlink_map: 0.0,
             commlink_map_up: 0.0,
@@ -401,7 +405,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 171] = [
+const KEYS: [Key; 173] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -606,11 +610,11 @@ const KEYS: [Key; 171] = [
         field: |s| &mut s.commlink_back,
     },
     Key {
-        name: "commlink_up",
-        about: "The height of the Commlink buttons above your forearm (metres). Increase this value if your sleeve hides the buttons.",
-        default: 0.06,
-        range: (-0.05, 0.2),
-        field: |s| &mut s.commlink_up,
+        name: "commlink_lift",
+        about: "The distance between your forearm and the Commlink buttons (metres; 0 = directly on the sleeve). Increase this value if your sleeve hides the buttons.",
+        default: 0.006,
+        range: (-0.03, 0.1),
+        field: |s| &mut s.commlink_lift,
     },
     Key {
         name: "commlink_roll",
@@ -639,6 +643,20 @@ const KEYS: [Key; 171] = [
         default: 0.7,
         range: (0.1, 1.0),
         field: |s| &mut s.commlink_map_solid,
+    },
+    Key {
+        name: "commlink_beam",
+        about: "The strength of the light between the map button and the Commlink map (0 = no light; 1 = strong).",
+        default: 0.5,
+        range: (0.0, 1.0),
+        field: |s| &mut s.commlink_beam,
+    },
+    Key {
+        name: "commlink_color",
+        about: "The color of the Commlink (0 = the color of the game: blue in KOTOR 1, green in KOTOR 2; 1 = always blue; 2 = always green).",
+        default: 0.0,
+        range: (0.0, 2.0),
+        field: |s| &mut s.commlink_color,
     },
     Key {
         name: "commlink_drop",
@@ -1603,8 +1621,10 @@ const KEYS: [Key; 171] = [
 
 /// Keys of older builds, skipped without a word: `melee_turn` (its 180
 /// degrees now fixed), `terminal_scale` (now `terminal_width`),
-/// `wrist_steady` and `wrist_parallel` (tried and dropped).
-const RETIRED: [&str; 7] = [
+/// `wrist_steady` and `wrist_parallel` (tried and dropped), `commlink_up`
+/// (now `commlink_lift`, from the sleeve).
+const RETIRED: [&str; 8] = [
+    "commlink_up",
     "wrist_steady",
     "wrist_parallel",
     "melee_turn",
@@ -1706,13 +1726,15 @@ const CHAPTERS: [(&str, &[&str]); 22] = [
             "commlink",
             "commlink_rest",
             "commlink_solid",
+            "commlink_color",
             "commlink_size",
             "commlink_back",
-            "commlink_up",
+            "commlink_lift",
             "commlink_roll",
             "commlink_map",
             "commlink_map_up",
             "commlink_map_solid",
+            "commlink_beam",
             "commlink_drop",
         ],
     ),
