@@ -504,6 +504,8 @@ struct Keys {
     /// How far under the crosshair the tracked blade starts (units; the
     /// `d` key): 30, at the waist, unless told.
     blade_drop: Option<f32>,
+    /// How far ahead of the crosshair it starts (units; the `o` key).
+    blade_ahead: f32,
 }
 
 /// `Command::buttons` by names joined by `+`, or a number, with the
@@ -554,6 +556,7 @@ fn hold_names(word: &str) -> Result<u16, String> {
             "feat" => crate::input::holds::FEAT,
             "low" => crate::input::holds::LOWERED,
             "grab" => crate::input::holds::GRAB,
+            "fists" => crate::input::holds::OWN_FISTS,
             // The right hand's weapon drawn by hand (the VR fork's).
             "own" => {
                 use crate::input::holds::{EYES, KEEP_OUT, OWN_HANDS, OWN_MAIN};
@@ -1029,6 +1032,9 @@ impl Duel {
                 None => (0.0, me.view[1]),
             };
             let pitch = pitch + k.pitch;
+            let ahead = |share: f32| {
+                (k.blade_ahead * share / crate::combat::mind::AIM_STEP).clamp(-128.0, 127.0) as i8
+            };
             let command = Command {
                 forward: k.forward,
                 right: k.right,
@@ -1042,8 +1048,8 @@ impl Duel {
                         // At the waist: 30 units under the crosshair,
                         // unless told (`d`).
                         from: [
-                            0,
-                            0,
+                            ahead(yaw.to_radians().cos()),
+                            ahead(yaw.to_radians().sin()),
                             (-k.blade_drop.unwrap_or(30.0) / crate::combat::mind::AIM_STEP)
                                 .clamp(-128.0, 127.0) as i8,
                         ],
@@ -1211,6 +1217,7 @@ fn tick_keys(a: &[String], seats: usize) -> Result<(u64, Vec<Keys>), String> {
             "x" => k.blade = Some(float(value)?),
             "z" => k.blade_pitch = float(value)?,
             "d" => k.blade_drop = Some(float(value)?),
+            "o" => k.blade_ahead = float(value)?,
             other => return Err(format!("tick: no key {other}")),
         }
     }

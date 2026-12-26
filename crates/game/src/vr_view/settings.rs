@@ -809,7 +809,7 @@ const KEYS: [Key; 179] = [
     },
     Key {
         name: "one_to_one",
-        about: "Your lightsaber or melee weapon cuts where you hold it, as fast as you swing it (1 = on; 0 = off: a fast swing picks one of the character's own attacks, swing_speed).",
+        about: "Your lightsaber or melee weapon cuts where you hold it, as fast as you swing it (1 = on; 0 = off: a fast swing picks one of the character's own attacks, swing_speed). Bare hands: hold the right trigger and swing your left or right arm. Each swing hits the enemy that your fist touches.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.one_to_one,

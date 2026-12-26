@@ -241,6 +241,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<draw_zones::GripTaken>()
             .init_resource::<belt::Belt>()
             .init_resource::<gestures::Armed>()
+            .init_resource::<gestures::LastFist>()
             .init_resource::<belt::ItemUse>()
             .init_resource::<belt::Pictures>()
             .init_resource::<shoulders::Shoulders>()
@@ -1007,8 +1008,9 @@ fn gestures(
         Option<Res<crate::ui_view::UiOpen>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    (claim, belt, mut grenade, aim, drawn, kotor): (
+    (claim, classic, belt, mut grenade, aim, drawn, kotor): (
         Res<vr::PointerClaim>,
+        Res<classic::ClassicVr>,
         Res<belt::Belt>,
         ResMut<gestures::Armed>,
         Option<Res<crate::play_view::Aim>>,
@@ -1032,7 +1034,11 @@ fn gestures(
         ResMut<vr::VrHaptics>,
         Option<ResMut<crate::sound::ClipLengths>>,
     ),
-    (body_arms, bones): (Res<body::BodyArms>, Query<&GlobalTransform>),
+    (body_arms, bones, mut last_fist): (
+        Res<body::BodyArms>,
+        Query<&GlobalTransform>,
+        ResMut<gestures::LastFist>,
+    ),
     time: Res<Time>,
     (mut motion, mut tips, mut whooshes): (
         Local<gestures::Motion>,
@@ -1153,21 +1159,44 @@ fn gestures(
         Some(Some(kotor.row(body, snapshot, &objects)?))
     };
     let blade_way = Quat::from_rotation_x(settings.saber_angle.to_radians()) * Vec3::NEG_Z;
+    // Both hands bare: they fight as they really move, while the right
+    // trigger is held (`sim::holds::OWN_FISTS`).
+    let fists = in_hands.iter().all(Option::is_none)
+        && who.is_some()
+        && !menu
+        && !readied
+        && settings.one_to_one >= 0.5
+        && !classic.on;
+    let mut punches = [None; 2];
     let mut heard = Vec::new();
     for n in 0..2 {
         let sound = places[n]
             .filter(|_| who.is_some() && !menu)
-            .and_then(|_| swings(n));
-        let tip = places[n]
-            .filter(|_| sound.is_some())
-            .map(|(local, _)| local.translation + local.rotation * blade_way);
+            .and_then(|_| if fists { Some(Some(0)) } else { swings(n) });
+        let tip = places[n].filter(|_| sound.is_some()).map(|(local, _)| {
+            let out = if fists { Vec3::ZERO } else { blade_way };
+            local.translation + local.rotation * out
+        });
         let velocity = tips[n].step(tip, dt);
-        let swung = whooshes[n].step(
-            velocity,
-            settings.swing_sound,
-            settings.swing_sound_distance,
-            dt,
-        );
+        let (start, distance) = if fists {
+            (gestures::FIST_SPEED, gestures::FIST_SWING_M)
+        } else {
+            (settings.swing_sound, settings.swing_sound_distance)
+        };
+        let mut swung = whooshes[n].step(velocity, start, distance, dt);
+        if fists {
+            swung = swung.filter(|_| trigger.0 && settings.swing_sound > 0.0);
+            if swung.is_some() {
+                last_fist.0 = n;
+            }
+            // Into the world's axes: the play space's turn.
+            punches[n] = (places[n].zip(velocity))
+                .filter(|_| trigger.0 && whooshes[n].swinging())
+                .map(|((local, global), velocity)| {
+                    let turn = global.rotation() * local.rotation.inverse();
+                    (global.translation(), turn * velocity)
+                });
+        }
         if let (Some(speed), Some((_, global)), Some(sound)) = (swung, places[n], sound) {
             heard.push((n, global.translation(), sound, speed));
         }
@@ -1206,8 +1235,11 @@ fn gestures(
             // Played whole: nothing else in its slot cuts it, and no swing
             // sounds over it (`Whoosh::busy`).
             // A melee weapon's sounds are short: a rest after each
-            // (`melee_sound_gap`) keeps it from sounding every flick.
-            let gap = if sound.is_some() {
+            // (`melee_sound_gap`) keeps it from sounding every flick. Each
+            // swing of a fist is heard.
+            let gap = if fists {
+                gestures::FIST_REST_S - seconds[at_pool]
+            } else if sound.is_some() {
                 settings.melee_sound_gap
             } else {
                 settings.saber_sound_gap
@@ -1222,6 +1254,20 @@ fn gestures(
                     to_game * at / asset_ja::UNIT,
                     snapshot.time_ms as f32,
                 )
+            });
+        }
+    }
+
+    if let Some(camera_aim) = camera_aim.as_mut() {
+        let bit = if fists { sim::holds::OWN_FISTS } else { 0 };
+        if camera_aim.1 & sim::holds::OWN_FISTS != bit {
+            camera_aim.1 = (camera_aim.1 & !sim::holds::OWN_FISTS) | bit;
+        }
+        if fists {
+            let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
+            camera_aim.3 = punches.map(|punch| {
+                let ((at, way), crosshair) = punch.zip(crosshair)?;
+                Some(hands::hand_aim(at, way, crosshair))
             });
         }
     }

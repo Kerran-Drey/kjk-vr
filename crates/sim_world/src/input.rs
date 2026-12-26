@@ -269,6 +269,12 @@ pub mod holds {
     /// With `OWN_HANDS` and two guns drawn: fire the left one. The attack
     /// button fires the right one only.
     pub const OFF_FIRE: u16 = 1 << 14;
+    /// The player's bare hands fight as they really move (the VR fork's
+    /// `vr_view::gestures`): the attack button throws no punch of the
+    /// character's. While it is held, each hand that swings is sent as a
+    /// blade (`Command::blades`: where it is and the way it goes), and hits
+    /// whom it meets (`combat_action::strikes`).
+    pub const OWN_FISTS: u16 = 1 << 15;
     /// What `OWN_HANDS` says is drawn.
     pub const OWN: u16 = OWN_HANDS | OWN_MAIN | OWN_OFF;
 

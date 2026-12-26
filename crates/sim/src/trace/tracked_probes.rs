@@ -307,6 +307,45 @@ fn trigger_lights_from_low(kind: &str) -> Result<String, String> {
     )
 }
 
+/// Seat 0 with bare hands that fight as they really move, a foe before it:
+/// the attack button held through three swings of the right hand that reach
+/// it. The hits, the foe's loss, and the animations of the body.
+fn real_fists(attack: bool, ahead: u32) -> Result<(usize, i32, bool), String> {
+    let button = if attack { "b0=attack " } else { "" };
+    let swing =
+        format!("tick 20 h0=fists {button}\ntick 12 h0=fists {button}x0=0 o0={ahead} d0=10\n");
+    let script = format!(
+        "scenario probe\nrules ja\nseed 7\n\
+         fighter 0 fists x=0 defence=2 tiers=2 fp=100 hp=400\n\
+         fighter 1 fists x=36 yaw=180 defence=2 tiers=2 fp=100 hp=400\n\
+         begin\n{}tick 40 h0=fists\n",
+        swing.repeat(3)
+    );
+    let ticks = play(&script)?;
+    let mut blows = std::collections::BTreeSet::new();
+    let mut punches = false;
+    for tick in &ticks {
+        let own = tick.own(Seat(0)).ok_or("no seat 0")?;
+        blows.extend(own.fighter.map(|f| f.punched_at).filter(|at| *at > 0));
+        let torso = own.player.as_ref().map(|player| player.torso.anim);
+        punches |= torso.is_some_and(|anim| format!("{anim:?}").contains("BOTH_MELEE"));
+    }
+    let whole = hp(&ticks[..1], 1).ok_or("no foe")?;
+    Ok((blows.len(), whole - hp(&ticks, 1).ok_or("no foe")?, punches))
+}
+
+fn real_fists_hit() -> Result<String, String> {
+    let (swung, lost, played) = real_fists(true, 20)?;
+    let (short, none, _) = real_fists(true, 0)?;
+    let (idle, still, _) = real_fists(false, 20)?;
+    check(
+        swung == 3 && lost > 0 && !played && [short, idle] == [0; 2] && [none, still] == [0; 2],
+        format!(
+            "three swings: {swung} blows, the foe lost {lost}, a punch played: {played}; out of reach: {short} blows, {none} lost; without the button: {idle} blows, {still} lost"
+        ),
+    )
+}
+
 /// What a pistol's shots did in 600 ticks to seat 1, a Jedi of Jedi
 /// Defense `defence` (bolt level, no deflection bonus) holding its lit
 /// blade in a tracked hand as `held` (the `x1`/`z1` keys) 200 units off:
@@ -406,6 +445,7 @@ pub fn probes() -> Checks {
             "tracked_trigger_lights_a_low_staff",
             trigger_lights_from_low("staff"),
         ),
+        ("tracked_fists_hit_where_they_swing", real_fists_hit()),
         ("tracked_blade_turns_bolts", bolts_turned_where_held()),
         ("tracked_bolt_levels", levels_widen_and_send_back()),
     ]

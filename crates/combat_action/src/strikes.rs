@@ -8,7 +8,7 @@ use sim_world::combat::fighter::Fists;
 use sim_world::combat::items;
 use sim_world::combat::picks::Melee;
 use sim_world::combat::sheet::Delivery;
-use sim_world::input::buttons;
+use sim_world::input::{buttons, holds};
 use sim_world::math::{self, Vec3};
 use sim_world::motion::{self, AnimTable, MotionState};
 use sim_world::object::Strike;
@@ -106,6 +106,28 @@ pub fn strikes(
             swings.then(|| baton_swing_with_rules(fighter.saber.chain.wrapping_add(1), book));
         let chains = beast.is_none() && in_hand.delivery == Delivery::Unarmed;
         let pressed = fighter.last_command.buttons & buttons::ATTACK != 0;
+        if chains && fighter.last_command.holds & holds::OWN_FISTS != 0 {
+            let costs = scene
+                .saber_rules_held(&talk_hold, id.0, rules.0)
+                .block_points();
+            let party = in_party(avatar, fighter) || lent == Some(id.0);
+            let foes = party.then_some(&bashable[..]).unwrap_or_default();
+            let apart = level.friendly_fire == FriendlyFire::Off && party;
+            let own = Swinging {
+                id: id.0,
+                ps: &player.0,
+                sheet: &sheet,
+                pressed,
+                costs,
+            };
+            let met = |body: &Standing| body.id != id.0 && !(apart && body.party);
+            let near = (bodies.iter().copied())
+                .chain(foes.iter().map(|body| nearest(body, player.0.origin)))
+                .filter(met)
+                .collect::<Vec<_>>();
+            real_punches(&own, fighter, &near, (&level, now, book), &mut hits);
+            continue;
+        }
         let keys = fighter.fists;
         fighter.fists.held = pressed;
         let (strike, space) = match (beast, baton) {
@@ -309,6 +331,121 @@ pub fn strikes(
             }
         }
     }
+}
+
+/// Who swings its real hands (`real_punches`): its body and sheet, whether
+/// its attack button is held, and whether a punch costs it Stamina.
+struct Swinging<'a> {
+    id: SimId,
+    ps: &'a MotionState,
+    sheet: &'a Sheet,
+    pressed: bool,
+    costs: bool,
+}
+
+/// How far past a body's side a real fist still meets it (units, a quarter
+/// of a metre): the drawn bodies are wider than those, and a fist has a size.
+const FIST_REACH: f32 = 10.0;
+/// A body reaches this far over and under its chest's height at least (units).
+const OVER_CHEST: f32 = 24.0;
+/// A real fist's way hits what is not behind it: the least cosine to it.
+const FIST_AWAY: f32 = -0.25;
+/// Two blows in less than this (ms) count as this far apart.
+const FIST_LEAST_MS: u64 = 200;
+
+/// Whether a fist at `fist` that goes `way`, of one who stands at `from`,
+/// meets `body`.
+fn fist_meets(fist: Vec3, way: Vec3, from: Vec3, body: &Standing) -> bool {
+    let ([x, y], wider) = body.round;
+    let apart = math::flat_length([x - fist[0], y - fist[1], 0.0]);
+    // As far under its middle as over it.
+    let half = (body.chest[2] - body.origin[2]).max(0.0) + OVER_CHEST;
+    let mut to = [x - from[0], y - from[1], 0.0];
+    let there = math::normalize(&mut to) == 0.0 || math::dot(way, to) >= FIST_AWAY;
+    body.alive
+        && apart <= motion::HALF_WIDTH + wider + FIST_REACH
+        && (fist[2] - body.chest[2]).abs() <= half + FIST_REACH
+        && there
+}
+
+/// A player's bare hands as they really move (`holds::OWN_FISTS`): while the
+/// attack button is held, each hand that swings hits whom it meets, once a
+/// swing (`Fists::held` and `queued`: the right and the left hand's swing
+/// has hit). The character plays no punch. A blow deals what a punch does
+/// for the time since the last, at most a whole punch's.
+fn real_punches(
+    own: &Swinging,
+    fighter: &mut Fighter,
+    near: &[Standing],
+    (level, now, book): (&CombatLevel, u64, &rules::RuleBook),
+    hits: &mut Hits,
+) {
+    let was = [fighter.fists.held, fighter.fists.queued];
+    let mut spent = [false; 2];
+    let stopped = fighter.force.stunned(now) || fighter.saber.floored();
+    for hand in 0..2 {
+        let Some(aim) = fighter.last_command.blades[hand].filter(|_| own.pressed) else {
+            continue;
+        };
+        spent[hand] = was[hand];
+        if spent[hand] || stopped {
+            continue;
+        }
+        let fist = aim.point(sim_world::muzzle::crosshair(own.ps));
+        let way = math::angle_vectors(aim.view()).0;
+        let apart = |body: &Standing| {
+            let ([x, y], wider) = body.round;
+            math::flat_length([x - fist[0], y - fist[1], 0.0]) - wider
+        };
+        let Some(foe) = (near.iter())
+            .filter(|body| fist_meets(fist, way, own.ps.origin, body))
+            .min_by(|a, b| apart(a).total_cmp(&apart(b)))
+        else {
+            continue;
+        };
+        spent[hand] = true;
+        let whole = punch_timing(fighter, level.anims.as_ref(), book).0.max(1) as u64;
+        let since = now.saturating_sub(fighter.punched_at);
+        let (kit, line) = feat_line_with_rules(own.sheet, false, book);
+        let mut weapon = kit.carry_with_rules(
+            line,
+            damage::in_hand_with_rules(own.sheet, fighter.hand, book),
+            level.game,
+            book,
+        );
+        let stim = items::stim_damage(&fighter.pack);
+        weapon.damage_bonus = weapon.damage_bonus.saturating_add(stim);
+        hits.0.push(Hit {
+            attacker: own.id,
+            target: foe.id,
+            source: Source::Weapon {
+                weapon,
+                cadence_ms: since.clamp(FIST_LEAST_MS.min(whole), whole) as u32,
+                share: 1000,
+                area: false,
+                second: None,
+                sure: false,
+            },
+            point: Some(fist),
+            direction: Some(way),
+        });
+        let lowered = kit.line_defence_with_rules(line, level.game, book);
+        if lowered > 0 {
+            fighter.shooting.lower_defence(lowered, now);
+        }
+        fighter.punched_at = now;
+        fighter.combat_until = now + book.combat.timing.combat_ms;
+        fighter.force.tricked = 0;
+        if own.costs {
+            let cost = book.duel.costs.punch[own.sheet.picks.hands().fist_style().min(2)];
+            duel::spend(fighter, cost, duel::cap_with_rules(kit.level, book));
+        }
+    }
+    fighter.fists = Fists {
+        held: spent[0],
+        queued: spent[1],
+        ..Fists::default()
+    };
 }
 
 /// Returns the melee feat line and weapon kit for a humanoid's fists or stun

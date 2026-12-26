@@ -104,6 +104,11 @@ pub(super) struct Whoosh {
 }
 
 impl Whoosh {
+    /// A swing goes on that was far enough to be one.
+    pub(super) fn swinging(&self) -> bool {
+        self.stroke.is_some()
+    }
+
     /// With the tip at `velocity` (none: no blade, or it is not lit), a
     /// swing at least `start` m/s over `distance` metres: a swing heard
     /// now, at its fastest speed. The caller sets `busy` to its sound's
@@ -190,6 +195,18 @@ pub(super) struct Armed {
     /// The trigger was held the frame before.
     pub pulled: bool,
 }
+
+/// Bare hands that fight as they really move (`sim::holds::OWN_FISTS`): a
+/// hand this fast (m/s) for this far (metres) swings, and rests its sound so
+/// long after each (seconds).
+pub(super) const FIST_SPEED: f32 = 1.8;
+pub(super) const FIST_SWING_M: f32 = 0.1;
+pub(super) const FIST_REST_S: f32 = 0.12;
+
+/// The hand (0 right, 1 left) whose bare fist swung last, for the rumble of
+/// its hit (`hands::feedback`).
+#[derive(Resource, Debug, Default)]
+pub(super) struct LastFist(pub usize);
 
 /// The mean velocity over the last `span` seconds before `clock` of `recent`
 /// (when and how fast); its fastest where that has none.

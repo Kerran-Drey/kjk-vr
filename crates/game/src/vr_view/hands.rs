@@ -1686,6 +1686,7 @@ pub(super) fn feedback(
     settings: Res<VrSettings>,
     mut haptics: ResMut<vr::VrHaptics>,
     mut sparks: ResMut<crate::blade_fx::BodySparks>,
+    fist: Res<super::gestures::LastFist>,
 ) {
     use sim::combat::Outcome;
     let who = held.as_ref().and_then(|held| held.who);
@@ -1718,7 +1719,9 @@ pub(super) fn feedback(
                     event.result,
                     Outcome::Hit | Outcome::Critical | Outcome::Automatic
                 );
-                let amplitude = if blade && landed && event.by == Some(who) {
+                let punch = event.weapon == Some(sim::combat::Delivery::Unarmed);
+                let by_own = landed && event.by == Some(who);
+                let amplitude = if (blade || punch) && by_own {
                     settings.hit_rumble
                 } else if blade && event.result == Outcome::Parried && entity.id == who {
                     settings.hit_rumble * PARRY_RUMBLE
@@ -1726,7 +1729,7 @@ pub(super) fn feedback(
                     continue;
                 };
                 haptics.0.push(vr::Pulse {
-                    hand: 0,
+                    hand: if punch && by_own { fist.0 } else { 0 },
                     amplitude,
                     seconds: RUMBLE_S,
                 });

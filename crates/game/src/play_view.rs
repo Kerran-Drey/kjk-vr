@@ -4979,7 +4979,10 @@ fn looking_fallback_at_target() -> Result<String, String> {
 ///   view holds it, so its bolt flies along the sights (`sim::shot_muzzle`).
 pub(crate) fn own_holds(was: u16, eyes: bool) -> u16 {
     let eyes = if eyes { sim::holds::EYES } else { 0 };
-    let hands = sim::holds::LOWERED | sim::holds::OWN | sim::holds::OFF_FIRE;
+    let hands = sim::holds::LOWERED
+        | sim::holds::OWN
+        | sim::holds::OFF_FIRE
+        | sim::holds::OWN_FISTS;
     sim::holds::KEEP_OUT | (was & hands) | eyes
 }
 

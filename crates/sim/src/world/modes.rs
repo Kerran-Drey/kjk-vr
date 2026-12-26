@@ -58,7 +58,8 @@ const STRIP_TABLE: [(ModeCaps, u16, u16); 3] = [
             | holds::KEEP_OUT
             | holds::LOWERED
             | holds::OWN
-            | holds::OFF_FIRE,
+            | holds::OFF_FIRE
+            | holds::OWN_FISTS,
     ),
     (
         ModeCaps::FORCE_CAST,
@@ -95,7 +96,11 @@ pub(crate) fn strip_command(command: &mut Command, modes: &ActiveSimModes, held:
     // Classic combat never keeps a weapon manually drawn or held low, even
     // while a cutscene fight holds the world.
     if modes.replaced(ModeCaps::COMBAT_ACTION) {
-        command.holds &= !(holds::KEEP_OUT | holds::LOWERED | holds::OWN | holds::OFF_FIRE);
+        command.holds &= !(holds::KEEP_OUT
+            | holds::LOWERED
+            | holds::OWN
+            | holds::OFF_FIRE
+            | holds::OWN_FISTS);
     }
     if modes.replaced_now(ModeCaps::COMBAT_ACTION, held)
         && command.up < 0
