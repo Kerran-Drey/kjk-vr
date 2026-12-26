@@ -428,6 +428,7 @@ impl Step<'_, '_> {
         if self.0.blade_sheathes(arms, power_throw) {
             self.put_away(arms);
         }
+        let was_lit = arms.fighter.saber.on;
         if self.0.blade_draws(arms, blade.saber) {
             // The attack that ends Stealth Mode swings at once. So does an
             // attack or a block that ends a player's low ready, so that the
@@ -447,6 +448,12 @@ impl Step<'_, '_> {
             } else {
                 self.light(arms);
             }
+        }
+        // The press that lights a blade held in a tracked hand swings
+        // nothing: the body makes no attack of its own with one lit
+        // (`sim::world`'s `command`, which saw it unlit yet).
+        if arms.fighter.saber.on && !was_lit && self.tracked_blades() {
+            self.cmd.buttons &= !buttons::ATTACK;
         }
         self.saber_step(arms, blade);
     }

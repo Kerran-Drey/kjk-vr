@@ -554,6 +554,11 @@ fn hold_names(word: &str) -> Result<u16, String> {
             "feat" => crate::input::holds::FEAT,
             "low" => crate::input::holds::LOWERED,
             "grab" => crate::input::holds::GRAB,
+            // The right hand's weapon drawn by hand (the VR fork's).
+            "own" => {
+                use crate::input::holds::{EYES, KEEP_OUT, OWN_HANDS, OWN_MAIN};
+                KEEP_OUT | EYES | OWN_HANDS | OWN_MAIN
+            }
             other => return Err(format!("no hold {other}")),
         };
     }

@@ -412,6 +412,17 @@ pub fn pull(
     pull_with_rules(pack, (items, picked), timer_ms, held, now, &rules::DEFAULTS)
 }
 
+/// Before `pull` on a tick whose command has a tracked hand's throw
+/// (`Command::throw`, the VR fork's): the grenade is primed as the trigger
+/// goes down (`held`) and flies whenever a swing lets it go (`swung`). Let
+/// go without one, it stays in the hand.
+pub fn by_hand(pack: &mut Pack, held: bool, swung: bool, now: u64, book: &rules::RuleBook) {
+    let primed = now.saturating_sub(book.grenades.throw.prime_ms);
+    pack.charging_from = (pack.charging_from)
+        .filter(|_| held || swung)
+        .map(|from| from.min(primed));
+}
+
 pub fn pull_with_rules(
     pack: &mut Pack,
     (items, picked): (&[Option<Carried>; KINDS], Option<u16>),
@@ -470,5 +481,36 @@ pub fn pull_with_rules(
             }
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod by_hand_tests {
+    use super::*;
+
+    #[test]
+    fn a_hands_grenade_is_primed_at_once_and_flies_only_by_a_swing() {
+        let frag = crate::combat::spells::ITEM_ABILITY_GRENADE_FRAGMENTATION;
+        let mut items = [None; KINDS];
+        items[0] = Some(Carried {
+            row: frag,
+            count: 2,
+        });
+        let book = &rules::DEFAULTS;
+        let mut pack = Pack::default();
+        let mut tick = |held: bool, swung: bool, now: u64| {
+            by_hand(&mut pack, held, swung, now, book);
+            let thrown = pull(&mut pack, (&items, None), 0, held, now);
+            let from = pack.charging_from;
+            (thrown.is_some(), from.map(|from| primed(now - from)))
+        };
+        assert_eq!(tick(true, false, 1000), (false, Some(false)));
+        assert_eq!(tick(true, false, 1008), (false, Some(true)), "primed");
+        // The trigger let go without a swing: kept.
+        assert_eq!(tick(false, false, 1016), (false, None));
+        assert_eq!(tick(false, false, 1024), (false, None));
+        // A quick throw.
+        tick(true, false, 1032);
+        assert_eq!(tick(false, true, 1040), (true, None));
     }
 }

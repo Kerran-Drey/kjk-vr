@@ -17,10 +17,11 @@
 //!   with both blades lit; `sim::Command::throw`) when that swing went sideways at
 //!   `saber_throw_speed` or more (it flies straight where the head looks,
 //!   `saber_throw_lift` higher); a readied grenade flies the way the hand
-//!   moved as it let go (`RELEASE_S`), as high as it went (an overhead arc), its
-//!   strength in step with the hand's speed as it let go, `grenade_most`
-//!   of the game's full throw at `grenade_full_speed` or faster
-//!   (`sim::Command::throw`).
+//!   moved at its fastest just before (`GRENADE_S`; as a trigger goes up the
+//!   arm is already on its way down), as high as it went, its strength in
+//!   step with that speed, `grenade_most` of the game's full throw at
+//!   `grenade_full_speed` or faster (`sim::Command::throw`). Let go without
+//!   a swing it stays in the hand, or drops from an opened one.
 
 use std::collections::VecDeque;
 
@@ -48,10 +49,12 @@ const PEAK_S: f32 = 0.3;
 /// How long a grenade's throw is sent after the trigger goes up (seconds),
 /// so the sim's tick that lets the grenade go sees it.
 pub(super) const THROW_SEND_S: f32 = 0.3;
-/// Slower than this (m/s), a grenade's throw goes where the hand points.
-const AIMED_BELOW: f32 = 1.0;
-/// A throw let go late still goes this much as fast as it was.
-const LATE_SHARE: f32 = 0.7;
+/// Slower than this (m/s), a grenade is not thrown.
+pub(super) const SWUNG_FROM: f32 = 1.0;
+/// How long before the trigger is let go a grenade's swing counts, and how
+/// far either side of its fastest moment its way is taken over (seconds).
+const GRENADE_S: f32 = 0.2;
+const ROUND_S: f32 = 0.025;
 /// A sideways swing has at most this share of its speed up or down.
 const LEVEL_SHARE: f32 = 0.7;
 
@@ -170,6 +173,26 @@ pub(super) fn by_speed(lengths: &[f32], speed: f32, start: f32, roll: f32) -> Op
 pub(super) struct Swing {
     pub fastest: Vec3,
     pub release: Vec3,
+    /// What a grenade is thrown by (`GRENADE_S`).
+    pub grenade: Vec3,
+}
+
+/// The mean velocity round the fastest moment of the last `GRENADE_S` before
+/// `clock`, of `recent` (when and how fast), while the hand went about the
+/// way it did as it let go (`release`): the wind-up back is no throw.
+fn thrown_by(recent: &[(f32, Vec3)], clock: f32, release: Vec3) -> Vec3 {
+    let late = || {
+        (recent.iter())
+            .filter(|(at, velocity)| clock - at <= GRENADE_S && velocity.dot(release) > 0.0)
+    };
+    let Some((peak, _)) = late().max_by(|a, b| a.1.length().total_cmp(&b.1.length())) else {
+        return Vec3::ZERO;
+    };
+    let round: Vec<Vec3> = late()
+        .filter(|(at, _)| (at - peak).abs() <= ROUND_S)
+        .map(|(_, velocity)| *velocity)
+        .collect();
+    round.iter().sum::<Vec3>() / round.len() as f32
 }
 
 /// The right hand's swing while the trigger is held.
@@ -228,7 +251,11 @@ impl Throw {
         } else {
             last.iter().sum::<Vec3>() / last.len() as f32
         };
-        Some(Swing { fastest, release })
+        Some(Swing {
+            fastest,
+            release,
+            grenade: thrown_by(&recent, clock, release),
+        })
     }
 }
 
@@ -239,20 +266,13 @@ pub(super) fn throws_saber(swing: Vec3, least: f32) -> bool {
     least > 0.0 && across >= least && swing.y.abs() <= LEVEL_SHARE * swing.length()
 }
 
-/// A grenade's way and strength (0 to 1) from the swing (Bevy's axes, +Y
-/// up): the way the hand moved as it let go, else at its fastest, else
-/// where it points (`pointing`), however high. Its
-/// strength as fast as the hand moved as it let go, in step with it, `cap`
-/// (of the game's full throw) when it moved `full` (m/s) or faster.
-pub(super) fn grenade_throw(swing: Swing, pointing: Vec3, (full, cap): (f32, f32)) -> (Vec3, f32) {
-    let way = [swing.release, swing.fastest]
-        .into_iter()
-        .find(|velocity| velocity.length() >= AIMED_BELOW)
-        .unwrap_or(pointing)
-        .normalize_or(Vec3::NEG_Z);
-    // Let go a little late, the swing over: most of its fastest.
-    let speed = (swing.release.length()).max(swing.fastest.length() * LATE_SHARE);
-    let strength = (speed / full.max(0.1)).clamp(0.0, 1.0) * cap.clamp(0.0, 1.0);
+/// A grenade's way and strength (0 to 1) from the hand's `velocity` (Bevy's
+/// axes, +Y up): the way it moved, however high, in step with its speed,
+/// `cap` (of the game's full throw) at `full` (m/s) or faster. A hand slower
+/// than `SWUNG_FROM` lets it drop from where it is.
+pub(super) fn grenade_throw(velocity: Vec3, (full, cap): (f32, f32)) -> (Vec3, f32) {
+    let way = velocity.normalize_or(Vec3::NEG_Y);
+    let strength = (velocity.length() / full.max(0.1)).clamp(0.0, 1.0) * cap.clamp(0.0, 1.0);
     (way, strength)
 }
 
@@ -348,34 +368,37 @@ mod tests {
     }
 
     #[test]
-    fn a_grenade_goes_the_way_it_was_let_go() {
-        let swing = |release: Vec3, fastest: Vec3| Swing { fastest, release };
-        // An overhead throw: up fastest in the wind-up, forward and down as
-        // it lets go.
-        let overhead = swing(Vec3::new(0.0, -1.0, -4.0), Vec3::new(0.0, 8.0, -1.0));
-        let (way, strength) = grenade_throw(overhead, Vec3::NEG_Z, (9.0, 1.0));
-        assert!(way.z < -0.9 && way.y < 0.0, "{way:?}");
-        assert!(strength < 1.0);
-        // In step with the hand as it lets go, up to `most`.
-        let (_, half) = grenade_throw(
-            swing(Vec3::NEG_Z * 3.0, Vec3::ZERO),
-            Vec3::NEG_Z,
-            (6.0, 0.6),
-        );
+    fn a_grenade_goes_as_the_arm_threw_it_not_as_it_came_down() {
+        // Overhead: a wind-up up and back, forward at speed, then down as
+        // the trigger goes up.
+        let mut throw = Throw::default();
+        let mut run = |velocity: Vec3, frames: usize| {
+            for _ in 0..frames {
+                assert!(throw.step(true, Some(velocity), DT).is_none());
+            }
+        };
+        run(Vec3::new(0.0, 6.0, 7.0), 9);
+        run(Vec3::new(0.0, 2.0, -5.0), 4);
+        run(Vec3::new(0.0, 1.0, -6.0), 5);
+        run(Vec3::new(0.0, -1.0, -5.0), 4);
+        run(Vec3::new(0.0, -4.0, -3.0), 5);
+        let swing = throw.step(false, None, DT).unwrap();
+        assert!(swing.release.y < -1.0);
+        let (way, strength) = grenade_throw(swing.grenade, (9.0, 0.6));
+        assert!(way.z < -0.95 && way.y > -0.05, "{way:?}");
+        assert!((strength - 0.4).abs() < 0.05, "{strength}");
+    }
+
+    #[test]
+    fn a_grenade_flies_in_step_with_the_hand() {
+        let (_, half) = grenade_throw(Vec3::NEG_Z * 3.0, (6.0, 0.6));
         assert!((half - 0.3).abs() < 1e-5, "{half}");
-        let (_, capped) = grenade_throw(
-            swing(Vec3::NEG_Z * 20.0, Vec3::ZERO),
-            Vec3::NEG_Z,
-            (6.0, 0.6),
-        );
+        let (_, capped) = grenade_throw(Vec3::NEG_Z * 20.0, (6.0, 0.6));
         assert!((capped - 0.6).abs() < 1e-5, "{capped}");
-        // Thrown steeply up (an overhead arc): as steep as it went.
-        let up = swing(Vec3::new(0.0, 6.0, -1.0), Vec3::ZERO);
-        let (way, _) = grenade_throw(up, Vec3::NEG_Z, (9.0, 1.0));
+        // As steep as it went.
+        let (way, _) = grenade_throw(Vec3::new(0.0, 6.0, -1.0), (9.0, 1.0));
         assert!(way.y.asin().to_degrees() > 75.0, "{way:?}");
-        let slow = swing(Vec3::X * 0.2, Vec3::X * 0.3);
-        let (way, strength) = grenade_throw(slow, Vec3::NEG_Z, (5.0, 1.0));
-        assert_eq!(way, Vec3::NEG_Z);
-        assert!(strength < 0.1);
+        // A still hand's falls.
+        assert_eq!(grenade_throw(Vec3::ZERO, (9.0, 1.0)), (Vec3::NEG_Y, 0.0));
     }
 }

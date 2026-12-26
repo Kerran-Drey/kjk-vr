@@ -684,7 +684,12 @@ fn draw_with(
         // grenade leaves the hand of the body looked through.
         let mut glow_size = GLOW_SIZE;
         let mut in_whip = false;
-        if let Some((hand, hand_turn)) = carried {
+        // Out of a real hand (the VR fork's) it flies at once from where
+        // that hand let it go: held on to, it was dragged along by the
+        // follow-through.
+        if real_hand.is_some_and(|(by, ..)| by == live.owner) {
+            // The sim's own way.
+        } else if let Some((hand, hand_turn)) = carried {
             let whip = crate::cast::GRENADE_WHIP_MS as f32;
             let f = ((since - whip) / LAUNCH_MS).clamp(0.0, 1.0);
             at = hand.lerp(at, f * f * (3.0 - 2.0 * f));

@@ -281,6 +281,32 @@ fn trigger_lights(kind: &str) -> Result<String, String> {
     )
 }
 
+/// A `kind` saber held low, unlit, in a tracked hand, then attack pressed
+/// as the low ready ends, as VR's trigger does: whether it lights and the
+/// body swings nothing.
+fn trigger_lights_from_low(kind: &str) -> Result<String, String> {
+    let script = format!(
+        "scenario probe\nrules advanced\nseed 7\n\
+         fighter 0 {kind} x=0 defence=2 tiers=2 fp=100 hp=400\n\
+         fighter 1 medium x=400 yaw=180 defence=2 tiers=2 fp=100 hp=400\n\
+         begin\ntick 60 h0=own+low x0=0\ntick 3 h0=own b0=attack x0=0\ntick 90 h0=own x0=0\n"
+    );
+    let ticks = play(&script)?;
+    let sabers: Vec<_> = (ticks.iter())
+        .filter_map(|tick| tick.own(Seat(0))?.fighter)
+        .map(|f| f.saber)
+        .collect();
+    let low = sabers.get(50).is_some_and(|saber| !saber.on);
+    let lit = sabers.last().is_some_and(|saber| saber.on);
+    let moves: std::collections::BTreeSet<_> = (sabers.iter())
+        .map(|saber| format!("{:?}", saber.current_move))
+        .collect();
+    check(
+        low && lit && moves.len() == 1,
+        format!("{kind}: unlit while low {low}, lit after the press {lit}; moves {moves:?}"),
+    )
+}
+
 /// What a pistol's shots did in 600 ticks to seat 1, a Jedi of Jedi
 /// Defense `defence` (bolt level, no deflection bonus) holding its lit
 /// blade in a tracked hand as `held` (the `x1`/`z1` keys) 200 units off:
@@ -372,6 +398,14 @@ pub fn probes() -> Checks {
         ),
         ("tracked_trigger_lights_a_saber", trigger_lights("medium")),
         ("tracked_trigger_lights_a_staff", trigger_lights("staff")),
+        (
+            "tracked_trigger_lights_a_low_saber",
+            trigger_lights_from_low("medium"),
+        ),
+        (
+            "tracked_trigger_lights_a_low_staff",
+            trigger_lights_from_low("staff"),
+        ),
         ("tracked_blade_turns_bolts", bolts_turned_where_held()),
         ("tracked_bolt_levels", levels_widen_and_send_back()),
     ]

@@ -681,7 +681,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "belt",
-        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To throw a grenade, hold the right trigger until the controller vibrates, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To throw a grenade, hold the right trigger, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.belt,
@@ -1668,7 +1668,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "grenade_full_speed",
-        about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, as hard as your hand moved as you let go, in step with it, up to grenade_most when it moved this fast (m/s) (0 = the old way: how long the trigger is held).",
+        about: "With a grenade readied, hold the right trigger, swing and let go: it flies the way you swung, in step with your hand's speed, up to grenade_most when it moved this fast (m/s; lower = farther) (0 = the old way: how long the trigger is held).",
         default: 9.0,
         range: (0.0, 30.0),
         field: |s| &mut s.grenade_full_speed,

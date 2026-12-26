@@ -114,14 +114,15 @@ pub fn throw_grenade(
     fighter.combat_until = throw.now + book.combat.timing.combat_ms;
     fighter.covert.attacked(throw.now);
     fighter.force.tricked = 0;
-    motion::react(player, &level.anims, Anim::BOTH_ATTACK3, true);
-    let ps = &*player;
     // A gesture throw (`Command::throw`, the VR fork's): from the hand
-    // along its swing, at its strength.
+    // along its swing, at its strength, with no lift of the game's. The
+    // arm that throws is the player's own: the body plays nothing.
     let thrown = fighter.last_command.throw;
-    let strength = thrown.map_or(throw.strength, |gesture| {
-        gesture.charge().clamp(throw_rules.min_strength, 1.0)
-    });
+    if thrown.is_none() {
+        motion::react(player, &level.anims, Anim::BOTH_ATTACK3, true);
+    }
+    let ps = &*player;
+    let strength = thrown.map_or(throw.strength, |gesture| gesture.charge());
     let (forward, ..) = math::angle_vectors(thrown.map_or(ps.view, |t| t.aim.view()));
     let base = thrown.map_or_else(
         || muzzle(ps, throw_rules.muzzle),
@@ -151,7 +152,9 @@ pub fn throw_grenade(
         (scale(forward, speed), reach_ms)
     } else {
         let mut velocity = scale(forward, throw_rules.speed * strength);
-        velocity[2] += throw_rules.lift;
+        if thrown.is_none() {
+            velocity[2] += throw_rules.lift;
+        }
         let fuse_ms = if throw.scene_throw {
             let drop = base[2] - (ps.origin[2] + SOLE_Z) - throw_rules.half_size;
             let flight = grenades::lob_seconds_with_rules(velocity[2], drop, book);

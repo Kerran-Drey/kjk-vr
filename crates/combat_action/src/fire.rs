@@ -237,6 +237,10 @@ pub fn fire(
         }
         let firing_launcher =
             launcher && fighter.alive() && fighter.last_command.holds & holds::LAUNCHER != 0;
+        if readied && let Some(gesture) = fighter.last_command.throw {
+            let swung = gesture.strength > 0;
+            grenades::by_hand(&mut fighter.pack, throwing, swung, clock.time_ms, rulebook);
+        }
         let shot = grenades::pull_with_rules(
             &mut fighter.pack,
             (&usable, sheet.picks.item(items::Shelf::Grenade)),

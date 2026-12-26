@@ -98,7 +98,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 - **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 5 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
   - Put your empty right hand on an item (the controller vibrates, and its name shows). Hold the right grip and pull the item away. A click tells you that it is in your hand.
   - The items hang from the front of the belt to your right side.
-  - **Grenades:** hold the right trigger until the controller vibrates (half a second). Then swing your arm and release the trigger or the grip. The speed of your swing sets the distance.
+  - **Grenades:** press and hold the right trigger (the grenade is active immediately). Swing your arm and release the trigger or the grip. The speed and the direction of your swing set the throw. If you release the trigger without a swing, the grenade stays in your hand and is not active. If you release the grip without a swing, the grenade falls to the floor.
   - **Medpacs and stims** are hologram icons. With one in your hand, move your hand very fast to your body to use it. A red flash and two vibrations tell you that you cannot use it now (for example, a stim is already active).
   - **Change the item:** put your hand on it, hold the right grip for a moment and move your hand to the side (right: next, left: previous).
   - **Put it back:** press the right grip at the belt.
