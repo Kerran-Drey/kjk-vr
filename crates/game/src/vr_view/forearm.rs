@@ -32,7 +32,7 @@ pub(super) struct Forearm {
     pub node: usize,
     /// From the elbow to the wrist, and how far.
     along: Vec3,
-    long: f32,
+    pub long: f32,
     /// Its upper side: up as a controller is held (`body::hand_offset`).
     up: Vec3,
     points: Vec<Vec3>,

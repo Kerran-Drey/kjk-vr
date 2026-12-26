@@ -11,8 +11,9 @@
 //!   uses the next of its kind (to the left, the one before), as holding its
 //!   key and turning the wheel does.
 //! - A grenade in the hand is a readied one, and flies as ever: the right
-//!   trigger held, the throw, let go. A medpac or a stim is used by a fast
-//!   move of the hand to the body (`Jab`, `belt_jab`).
+//!   trigger held, the throw, and the trigger or the grip let go. A medpac
+//!   or a stim is used by a fast move of the hand to the body (`Jab`,
+//!   `belt_jab`).
 //! - The right grip at the belt with one of them in the hand puts it back,
 //!   and so does a weapon drawn into that hand.
 //!
@@ -33,8 +34,11 @@ use crate::hud_api::BeltStock;
 
 /// The hand this near an item (metres) takes it, and this near any of the
 /// belt's places puts one back.
-const REACH_M: f32 = 0.08;
+const REACH_M: f32 = 0.09;
 const BACK_M: f32 = 0.11;
+/// What takes an item is the palm, not the controller's middle: this from
+/// the right grip pose (its +X into the palm, its -Y to the fingers).
+const PALM: Vec3 = Vec3::new(-0.05, -0.03, 0.0);
 /// The hand moved this far (metres) has a way: to the side, or off.
 const WAY_M: f32 = 0.05;
 /// To the side: this many times as far across as any other way.
@@ -285,6 +289,10 @@ pub(super) struct Belt {
     refused: f32,
     again: Option<f32>,
     rumble_in: f32,
+    /// A grenade is held out, the right trigger held, and the right grip
+    /// was let go: the throw, whatever the trigger does (`play_scheme`).
+    pub let_go: bool,
+    gripped: bool,
     /// The grenade just taken is named for this long (seconds).
     words: Option<(Vec<u8>, Label)>,
 }
@@ -326,11 +334,10 @@ pub(super) struct Stage<'w, 's> {
     pub time: Res<'w, Time>,
 }
 
-/// The player's head (the play space): its place, and the way it looks.
+/// The player's head (the play space): its place, and its level way ahead.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Head {
     pub at: Vec3,
-    pub looks: Vec3,
     pub ahead: Vec3,
 }
 
@@ -363,7 +370,6 @@ impl Stage<'_, '_> {
             let sum = |of: &dyn Fn(&Transform) -> Vec3| self.eyes.iter().map(of).sum::<Vec3>();
             Head {
                 at: sum(&|eye| eye.translation) / count as f32,
-                looks: sum(&|eye| eye.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
                 ahead: sum(&|eye| level_forward(eye.rotation)).normalize_or(Vec3::NEG_Z),
             }
         })
@@ -421,8 +427,9 @@ pub(super) fn belt(
     let belt = &mut *belt;
     let dt = stage.time.delta_secs();
     let settings = *stage.settings;
-    if !holograms.belt.is_empty() {
+    if !holograms.belt.is_empty() || !holograms.words.is_empty() {
         holograms.belt.clear();
+        holograms.words.clear();
     }
     let on = settings.belt >= 0.5 && stage.through_eyes();
     let body = stage.body().map(|(_, who, fighter)| {
@@ -438,6 +445,7 @@ pub(super) fn belt(
         }
         belt.reach = Reach::Free;
         belt.over = None;
+        belt.let_go = false;
         on_belt.set_if_neq(default());
         return;
     };
@@ -448,6 +456,11 @@ pub(super) fn belt(
         };
     }
     let busy = stage.busy();
+    // Taken with the grip, a grenade is thrown by opening the hand too.
+    let grips_now = controls.held(vr::Control::RightGrip);
+    let opened = std::mem::replace(&mut belt.gripped, grips_now) && !grips_now;
+    belt.let_go =
+        controls.held(vr::Control::RightTrigger) && (belt.let_go || (readied && opened && !busy));
 
     // Each place: what it hangs from, and where that is now.
     let spread = [settings.belt_out, settings.belt_up];
@@ -473,7 +486,7 @@ pub(super) fn belt(
 
     // The right hand.
     let grip = grips.iter().find(|(_, _, tracked)| tracked.0);
-    let hand = grip.map(|(_, place, _)| place.translation);
+    let hand = grip.map(|(_, place, _)| place.transform_point(PALM));
     let armed = stage
         .held
         .as_ref()
@@ -598,7 +611,7 @@ pub(super) fn belt(
 
     // What is shown.
     let mut grenade = None;
-    let mut quads = Vec::new();
+    let (mut quads, mut words) = (Vec::new(), Vec::new());
     let scheme = stage.scheme();
     let gripped = match belt.reach {
         Reach::On { slot, .. } => Some(slot),
@@ -667,12 +680,15 @@ pub(super) fn belt(
         if let (Some((_, label)), Some((at, side))) = (&belt.words, words_at) {
             let up = side * 0.7 + label.tall(LINE_M) / 2.0;
             let middle = Vec3::new(0.0, up, 0.004);
-            quads.extend(label.panel(vr::HoloAt::Near(at), middle, LINE_M, scheme, 0.95));
+            words.extend(label.panel(vr::HoloAt::Near(at), middle, LINE_M, scheme, 0.95));
         }
     }
     on_belt.set_if_neq(crate::grenade_view::OnBelt(grenade));
     if !quads.is_empty() {
         holograms.belt = quads;
+    }
+    if !words.is_empty() {
+        holograms.words = words;
     }
 }
 

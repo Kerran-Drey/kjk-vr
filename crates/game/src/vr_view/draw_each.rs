@@ -174,6 +174,38 @@ pub(super) struct Each {
     /// middle when it was taken.
     moving: [Option<(Zone, Vec3)>; 2],
     rumble_in: [f32; 2],
+    lit: Lit,
+}
+
+/// What the body plays as a saber lights or goes out, for the log: a tracked
+/// saber's body is to play nothing then.
+#[derive(Default)]
+struct Lit {
+    on: bool,
+    /// Logged on for so long (seconds), and what was last.
+    left: f32,
+    was: String,
+}
+
+/// How long after a saber lit or went out the body's poses are logged.
+const LIT_LOG_S: f32 = 1.0;
+
+impl Lit {
+    fn step(&mut self, on: bool, playing: impl Fn() -> String, dt: f32) {
+        self.left -= dt;
+        if std::mem::replace(&mut self.on, on) != on {
+            self.left = LIT_LOG_S;
+            self.was.clear();
+        }
+        if self.left > 0.0 {
+            let now = playing();
+            if now != self.was {
+                let lit = if on { "lit" } else { "out" };
+                info!(target: "weapons", "vr: the saber {lit}: the body plays {now}");
+                self.was = now;
+            }
+        }
+    }
 }
 
 /// Whether item `id` of `goods` is a lightsaber.
@@ -234,6 +266,19 @@ pub(super) fn draw_each(
             let entity = current.body(own.0)?;
             let fighter = entity.fighter.as_ref()?;
             let items = draw_zones::set_items(&current.goods, entity.id.0);
+            let playing = || {
+                let blades = aim.as_ref().map(|aim| aim.3.map(|blade| blade.is_some()));
+                let saber = &fighter.saber;
+                let parts = entity.player.as_ref().map(|player| {
+                    let parts = [&player.legs, &player.torso];
+                    parts.map(|part| part.anim.name())
+                });
+                format!(
+                    "{parts:?}, move {:?}, change {:?}, blades sent {blades:?}",
+                    saber.current_move, saber.change
+                )
+            };
+            each.lit.step(fighter.saber.on, playing, dt);
             Some((entity.id, fighter, &current.goods, items, current.time_ms))
         });
     // Through a scene or a menu the hands keep what they hold.
@@ -257,6 +302,7 @@ pub(super) fn draw_each(
         let out = !fighter.weapon_away(now);
         info!(target: "weapons", "vr: each weapon by itself: {who:?}, weapons out: {out}");
         *each = Each {
+            lit: std::mem::take(&mut each.lit),
             on: true,
             who: Some(who),
             hold: Hold {

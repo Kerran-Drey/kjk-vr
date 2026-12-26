@@ -663,7 +663,7 @@ impl Step<'_, '_> {
             // Blades in tracked hands (the VR fork's) light where they are
             // held: no draw flourish of the body (its legs would take the
             // stance a moment).
-            if self.tracked_blades() {
+            if self.by_hand() {
                 self.ignite(arms);
             } else {
                 self.light(arms);
@@ -742,7 +742,7 @@ impl Step<'_, '_> {
         // Blades in tracked hands (the VR fork's) light where they are held:
         // the hands do not play a flourish, and a body that did would turn
         // and step under them (a staff's most of all).
-        if self.tracked_blades() {
+        if self.by_hand() {
             return;
         }
         if matches!(arms.fighter.saber.current_move, READY | NONE | PUTAWAY) {

@@ -3042,6 +3042,8 @@ fn draw(
     }
     // Characters the armory armed again; any from a scene gone are gone
     // with it.
+    // What a player's own hands draw (VR), the body does not draw again.
+    let own_hands = sim::holds::own_hands(camera_aim.1).is_some();
     for rearm in rearms.0.drain(..) {
         if rearm.generation != swap.generation {
             continue;
@@ -3051,7 +3053,7 @@ fn draw(
         retired
             .0
             .extend(view.cast.rearm(at, &rearm.sheet, rearm.arms, &mut commands));
-        if let Some(id) = id.filter(|_| rearm.draws) {
+        if let Some(id) = id.filter(|id| rearm.draws && !(own_hands && view.me == Some(*id))) {
             view.cast.draws(id);
         }
     }

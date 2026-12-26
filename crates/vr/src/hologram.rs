@@ -81,15 +81,27 @@ pub struct VrHolograms {
     pub above: f32,
     /// Hidden behind what stands nearer (`Piece::tested`).
     pub tested: bool,
-    /// What the belt and the shoulders show, drawn after `quads`: each kept
-    /// by its own system.
+    /// What the belt shows, drawn after `quads`: these stand in the world
+    /// itself, hidden behind the body and all else before them. (What the
+    /// panel's layers show is drawn over the eyes' finished frame while an
+    /// upscaler makes that, and nothing can stand before it.)
     pub belt: Vec<Holo>,
-    pub shoulders: Vec<Holo>,
+    /// The belt's words, over everything.
+    pub words: Vec<Holo>,
 }
 
 impl VrHolograms {
-    fn all(&self) -> impl Iterator<Item = &Holo> {
-        self.quads.iter().chain(&self.belt).chain(&self.shoulders)
+    /// Each with how it is drawn.
+    fn all(&self) -> impl Iterator<Item = (&Holo, Drawing)> {
+        let arm = if self.tested {
+            Drawing::Tested
+        } else {
+            Drawing::OnTop
+        };
+        let quads = self.quads.iter().map(move |holo| (holo, arm));
+        let belt = self.belt.iter().map(|holo| (holo, Drawing::World));
+        let words = self.words.iter().map(|holo| (holo, Drawing::OnTop));
+        quads.chain(belt).chain(words)
     }
 }
 
@@ -124,7 +136,27 @@ impl Plugin for HologramPlugin {
     }
 }
 
+/// Where a quad is drawn: over everything, among the panel's tested pieces,
+/// or in the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawing {
+    OnTop,
+    Tested,
+    World,
+}
+
+impl Drawing {
+    fn layer(self) -> usize {
+        match self {
+            Drawing::OnTop => PANEL_LAYER,
+            Drawing::Tested => PANEL_TESTED_LAYER,
+            Drawing::World => 0,
+        }
+    }
+}
+
 struct Drawn {
+    drawing: Drawing,
     entity: Entity,
     material: Handle<PanelMaterial>,
     holo: Holo,
@@ -432,6 +464,13 @@ fn show(
             commands.entity(drawn.entity).try_despawn();
         }
     }
+    // From the first drawn elsewhere now, all made anew.
+    let same = (shown.quads.iter().zip(wanted.all()))
+        .take_while(|(quad, (_, drawing))| quad.drawing == *drawing)
+        .count();
+    for quad in shown.quads.drain(same..) {
+        commands.entity(quad.entity).despawn();
+    }
     for quad in shown
         .quads
         .drain(wanted.all().count().min(shown.quads.len())..)
@@ -451,23 +490,20 @@ fn show(
         _ => placed(holo),
     };
     let mesh = mesh.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)));
-    for (n, holo) in wanted.all().enumerate() {
+    for (n, (holo, drawing)) in wanted.all().enumerate() {
         let Some(quad) = shown.quads.get_mut(n) else {
-            let material = materials.add(material(holo, n, wanted.tested));
+            let material = materials.add(material(holo, n, drawing != Drawing::OnTop));
             let entity = commands
                 .spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     placed(holo),
-                    RenderLayers::layer(if wanted.tested {
-                        PANEL_TESTED_LAYER
-                    } else {
-                        PANEL_LAYER
-                    }),
+                    RenderLayers::layer(drawing.layer()),
                     ChildOf(anchor(holo.at)),
                 ))
                 .id();
             shown.quads.push(Drawn {
+                drawing,
                 entity,
                 material,
                 holo: holo.clone(),
@@ -628,6 +664,29 @@ mod tests {
             let to = (head - wanted).normalize();
             assert!((at.rotation * Vec3::Z).distance(to) < 1e-4);
         }
+    }
+
+    #[test]
+    fn the_belt_stands_in_the_world_and_its_words_over_it() {
+        let holo = || Holo {
+            image: Handle::default(),
+            color: LinearRgba::BLUE,
+            at: HoloAt::Arm,
+            place: Transform::default(),
+            size: Vec2::ONE,
+        };
+        let mut wanted = VrHolograms {
+            quads: vec![holo()],
+            belt: vec![holo()],
+            words: vec![holo()],
+            ..default()
+        };
+        let layers = |wanted: &VrHolograms| -> Vec<usize> {
+            wanted.all().map(|(_, drawing)| drawing.layer()).collect()
+        };
+        assert_eq!(layers(&wanted), [PANEL_LAYER, 0, PANEL_LAYER]);
+        wanted.tested = true;
+        assert_eq!(layers(&wanted), [PANEL_TESTED_LAYER, 0, PANEL_LAYER]);
     }
 
     #[test]

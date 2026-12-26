@@ -311,6 +311,14 @@ impl Step<'_, '_> {
         self.cmd.blades.iter().any(Option::is_some)
     }
 
+    /// Whether its weapons come and go in its player's own hands: held in
+    /// tracked hands now (`tracked_blades`), or drawn each by its hand
+    /// (`holds::OWN_HANDS`), also on the steps whose command has no blade.
+    /// The body then plays no draw, no raise and no put-away of its own.
+    pub(super) fn by_hand(&self) -> bool {
+        self.tracked_blades() || holds::own_hands(self.cmd.holds).is_some()
+    }
+
     /// The stance a blade stands in (`blade_stance`), the plain stand for
     /// blades held in tracked hands.
     pub(super) fn stance_of(&self, saber: &sim_world::saber::SaberState, pair: bool) -> Anim {
@@ -404,7 +412,7 @@ impl Step<'_, '_> {
             // plays the put-away flourish that the holster key's put-away
             // plays, but stays in hand. In Stealth Mode it goes off with no
             // flourish, and none in a tracked hand (the VR fork's).
-            let flourish = blade.saber && !self.dark(arms) && !self.tracked_blades();
+            let flourish = blade.saber && !self.dark(arms) && !self.by_hand();
             arms.fighter.saber.on = false;
             if arms.keyed {
                 arms.fighter.sheath = Sheath::Drawn;
@@ -762,7 +770,7 @@ impl Step<'_, '_> {
         }
         arms.fighter.saber.on = false;
         // A blade in a tracked hand (the VR fork's) goes out where it is.
-        if self.tracked_blades() {
+        if self.by_hand() {
             self.begin_saber_move(arms, READY);
             return;
         }
@@ -862,12 +870,14 @@ impl Step<'_, '_> {
         }
         arms.fighter.saber.change = Change::Dropping;
         arms.fighter.weapon_wait_ms += self.rules.weapons_in_hand.change.drop_ms;
-        self.0.animator.play(
-            self.0.ps,
-            Parts::UPPER,
-            TORSO_DROPWEAP1,
-            play_flags::OVER_ANY,
-        );
+        if !self.by_hand() {
+            self.0.animator.play(
+                self.0.ps,
+                Parts::UPPER,
+                TORSO_DROPWEAP1,
+                play_flags::OVER_ANY,
+            );
+        }
     }
 
     /// The lowered weapon is gone: the wanted one comes up. A blade takes
@@ -890,15 +900,19 @@ impl Step<'_, '_> {
         if let Some(blade) = arms.kit.blade(hand) {
             saber.style = arms.kit.style_for(hand, saber.style);
             saber.on = !blade.saber;
-            self.begin_saber_move(arms, DRAW);
+            // Come up in its player's own hand, it is not drawn again.
+            let up = if self.by_hand() { READY } else { DRAW };
+            self.begin_saber_move(arms, up);
         } else {
             saber.on = false;
-            self.0.animator.play(
-                self.0.ps,
-                Parts::UPPER,
-                TORSO_RAISEWEAP1,
-                play_flags::OVER_ANY,
-            );
+            if !self.by_hand() {
+                self.0.animator.play(
+                    self.0.ps,
+                    Parts::UPPER,
+                    TORSO_RAISEWEAP1,
+                    play_flags::OVER_ANY,
+                );
+            }
         }
         arms.fighter.saber.change = Change::Raising;
         arms.fighter.weapon_wait_ms += self.rules.weapons_in_hand.change.raise_ms;

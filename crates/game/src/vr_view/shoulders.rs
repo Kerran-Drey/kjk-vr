@@ -1,50 +1,39 @@
-//! The shield buttons (`shield_buttons` in `vr.ini`): a hologram button on
-//! each of the drawn body's shoulders whose arm wears an energy shield, in
-//! first person. The other hand's finger pushes it, and that shield is
-//! activated.
+//! The shields on the shoulders (`shield_buttons` in `vr.ini`): a touch of
+//! the other hand's finger on a shoulder of the drawn body activates the
+//! energy shield worn on that arm, in first person.
 //!
-//! - It looks as the Commlink's buttons do, in their colour, with the
-//!   shield's own icon: faint until looked at, or until the finger comes
-//!   near.
-//! - A shoulder is at the edge of what a headset shows, so the button is
-//!   also found by feel: the finger's controller hums near it, and clicks
-//!   as it is pushed.
-//! - While a shield is up, its button is lit, and no other can be put up
-//!   (KOTOR's rule): a push flashes red and rumbles twice, as the
-//!   Commlink's refusals do.
+//! - Nothing is shown: a shoulder is out of a headset's view. The finger's
+//!   controller hums near the place, the stronger the nearer, and clicks as
+//!   it is pushed. An arm without a shield has none.
+//! - While a shield is up no other can be put up (KOTOR's rule): a push
+//!   then rumbles twice, as the Commlink's refusals do.
 //! - The torso does not turn with the head while a finger comes to a
-//!   shoulder (`Shoulders::still`), or the shoulder looked at would turn
-//!   away from it.
+//!   shoulder (`Shoulders::still`), or it would turn away from it.
 
 use bevy::prelude::*;
 use sim::action::Action;
 use sim::combat::items::Shelf;
 use sim::inventory::slots;
 
-use super::belt::{AGAIN_S, ItemUse, Pictures, REFUSED_S, Stage};
-use super::commlink::{Commlink, RED, between, tinted};
+use super::belt::{AGAIN_S, ItemUse, Stage};
+use super::commlink::Commlink;
 use super::draw_zones::{self, zone_at};
 use super::waist;
 
-/// The buttons' side (metres).
-const SIDE_M: f32 = 0.05;
 /// A push: the finger from farther than the first (metres) to nearer than
 /// the second.
 const FROM_M: f32 = 0.075;
 const PUSHED_M: f32 = 0.038;
 /// A hand faster than this (metres a second) only passes.
 const PASSES: f32 = 2.0;
-/// The finger's controller hums within this (metres), and the button shows.
+/// The finger's controller hums within this (metres).
 const NEAR_M: f32 = 0.14;
 /// The torso stays with the finger this near (metres), and how fast it is
 /// let go (a share a second).
 const STILL_M: f32 = 0.35;
 const STILLS: f32 = 8.0;
-/// The head's look to the button, as a cosine: none, and all of it shown.
-const LOOKED: [f32; 2] = [0.45, 0.75];
 /// The shield picked is there after this (seconds).
 const PICK_S: f32 = 0.15;
-const FLASH_S: f32 = 0.3;
 /// The finger's tip before the aim pose (metres), open and round a weapon.
 const TIP_M: [f32; 2] = [0.07, 0.03];
 
@@ -53,8 +42,6 @@ pub(super) struct Shoulders {
     /// How far the torso holds still for a finger (0 to 1).
     pub still: f32,
     ready: [bool; 2],
-    refused: [f32; 2],
-    flash: [f32; 2],
     /// A refusal's second rumble: the hand's, and in how long (seconds).
     again: Option<(usize, f32)>,
     hums_in: f32,
@@ -104,53 +91,36 @@ pub(super) fn shoulders(
         (&Transform, &vr::Tracked, Has<vr::RightAim>),
         Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
     >,
-    (mut state, mut link, mut holograms, mut pictures): (
-        ResMut<Shoulders>,
-        ResMut<Commlink>,
-        ResMut<vr::VrHolograms>,
-        ResMut<Pictures>,
-    ),
+    (mut state, mut link): (ResMut<Shoulders>, ResMut<Commlink>),
     (mut using, mut outgoing): (ResMut<ItemUse>, Option<ResMut<crate::loot::Outgoing>>),
 ) {
     let state = &mut *state;
     let dt = stage.time.delta_secs();
-    let settings = *stage.settings;
-    if !holograms.shoulders.is_empty() {
-        holograms.shoulders.clear();
-    }
-    let on = settings.shield_buttons >= 0.5
+    let on = stage.settings.shield_buttons >= 0.5
         && stage.through_eyes()
         && !stage.busy()
         && !stage.two_handed.0;
     let body = stage.body().and_then(|(snapshot, who, fighter)| {
         let level = &stage.swap.as_ref()?.level;
-        let up = fighter.pack.shield.map(|shield| shield.row);
-        let free = up.is_none() && fighter.pack.using.is_none();
-        Some((worn(&snapshot.goods, level, who.0), up, free))
+        let free = fighter.pack.shield.is_none() && fighter.pack.using.is_none();
+        Some((worn(&snapshot.goods, level, who.0), free))
     });
-    let found = body.zip(stage.head()).zip(stage.scheme());
-    let Some((((worn, up, free), head), scheme)) = found.filter(|_| on) else {
+    let found = body.zip(stage.head());
+    let Some(((worn, free), head)) = found.filter(|_| on) else {
         *state = Shoulders::default();
         return;
     };
-    // Where each button is now, and what it hangs from.
+    // Where each shoulder's place is now.
     let drawn = stage.waist().and_then(|(waist, nodes)| {
         let node = *nodes.get(waist.upper)?;
         let [right, left] = waist.shoulders.map(|at| {
             let now = stage.on_bone(node, &Transform::from_translation(at))?;
-            let near = vr::Near {
-                node: Some(node),
-                at,
-            };
-            Some((near, now.translation))
+            Some(now.translation)
         });
         Some([right?, left?])
     });
     let places = drawn.unwrap_or_else(|| {
-        [0, 1].map(|side| {
-            let at = zone_at(waist::shoulder_from_head(side), head.at, head.ahead);
-            (vr::Near { node: None, at }, at)
-        })
+        [0, 1].map(|side| zone_at(waist::shoulder_from_head(side), head.at, head.ahead))
     });
     // Each hand's finger: the drawn right one's end where it is known.
     let mut tips = [None; 2];
@@ -178,15 +148,12 @@ pub(super) fn shoulders(
     }
     state.hums_in -= dt;
     let mut comes = false;
-    let mut quads = Vec::new();
     for side in 0..2 {
-        state.refused[side] = (state.refused[side] - dt).max(0.0);
-        state.flash[side] = (state.flash[side] - dt).max(0.0);
         let Some(shield) = &worn[side] else {
             state.ready[side] = false;
             continue;
         };
-        let (near, at) = places[side];
+        let at = places[side];
         // The other hand's.
         let hand = 1 - side;
         let away = tips[hand].map_or(f32::MAX, |tip| tip.distance(at));
@@ -214,39 +181,15 @@ pub(super) fn shoulders(
                     outgoing.0.push(Action::PickItem { row: shield.row });
                 }
                 using.press(Shelf::Shield, PICK_S);
-                state.flash[side] = FLASH_S;
                 stage.buzz(hand, 0.8, 0.06);
             } else {
-                state.refused[side] = REFUSED_S;
                 state.again = Some((hand, AGAIN_S));
                 stage.buzz(hand, 0.6, 0.06);
             }
         }
-        let looked = head.looks.dot((at - head.at).normalize_or_zero());
-        let shown = between(LOOKED, looked).max(1.0 - between([NEAR_M, STILL_M], away));
-        let lit = up == Some(shield.row);
-        let flash = state.flash[side] / FLASH_S;
-        let refused = state.refused[side] / REFUSED_S;
-        let glow = flash.max(if lit { 0.85 } else { 0.0 });
-        let color = scheme.base.lerp(scheme.lit, glow).lerp(RED, refused);
-        let alpha = settings.commlink_rest.lerp(settings.commlink_solid, shown);
-        let alpha = alpha.max(if lit { 0.3 } else { 0.0 });
-        let alpha = alpha + (1.0 - alpha) * flash.max(refused) * 0.8;
-        if let Some(ui) = stage.ui.as_deref_mut()
-            && let Some(assets) = ui.assets.as_mut()
-        {
-            let icon = crate::hud::item_icon(assets, [shield.template.as_str()]);
-            let icon = icon.unwrap_or_default();
-            let with = (assets, &mut *stage.images);
-            let color = tinted(color, alpha);
-            quads.extend(pictures.button(&icon, near, SIDE_M, color, with));
-        }
     }
     let wanted = if comes { 1.0 } else { 0.0 };
     state.still += (wanted - state.still) * (1.0 - (-STILLS * dt).exp());
-    if !quads.is_empty() {
-        holograms.shoulders = quads;
-    }
 }
 
 #[cfg(test)]

@@ -2602,7 +2602,7 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     };
     match key {
         "vr.suit_helmet" | "vr.suit_back" => matches!(number("vr.full_body"), Some(0 | 2)),
-        "vr.elbow_out" | "vr.elbow_in" | "vr.elbow_lag" | "vr.elbow_follow" => {
+        "vr.elbow_out" | "vr.elbow_lag" | "vr.elbow_follow" | "vr.forearm_length" => {
             matches!(number("vr.full_body"), Some(0 | 2))
         }
         "vr.talk_first_person" => number("vr.flat_scenes") == Some(1),
@@ -3514,7 +3514,7 @@ mod vr_tests {
         let mut vm = ViewModel::default();
         let rows: Vec<&str> = page_keys("options_vr_body")
             .into_iter()
-            .filter(|key| key.starts_with("vr.elbow_"))
+            .filter(|key| key.starts_with("vr.elbow_") || *key == "vr.forearm_length")
             .collect();
         assert_eq!(rows.len(), 4);
         for (body, greyed) in [("0", true), ("1", false), ("2", true)] {

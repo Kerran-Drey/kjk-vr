@@ -50,6 +50,8 @@ const PEAK_S: f32 = 0.3;
 pub(super) const THROW_SEND_S: f32 = 0.3;
 /// Slower than this (m/s), a grenade's throw goes where the hand points.
 const AIMED_BELOW: f32 = 1.0;
+/// A throw let go late still goes this much as fast as it was.
+const LATE_SHARE: f32 = 0.7;
 /// A sideways swing has at most this share of its speed up or down.
 const LEVEL_SHARE: f32 = 0.7;
 
@@ -248,7 +250,9 @@ pub(super) fn grenade_throw(swing: Swing, pointing: Vec3, (full, cap): (f32, f32
         .find(|velocity| velocity.length() >= AIMED_BELOW)
         .unwrap_or(pointing)
         .normalize_or(Vec3::NEG_Z);
-    let strength = (swing.release.length() / full.max(0.1)).clamp(0.0, 1.0) * cap.clamp(0.0, 1.0);
+    // Let go a little late, the swing over: most of its fastest.
+    let speed = (swing.release.length()).max(swing.fastest.length() * LATE_SHARE);
+    let strength = (speed / full.max(0.1)).clamp(0.0, 1.0) * cap.clamp(0.0, 1.0);
     (way, strength)
 }
 

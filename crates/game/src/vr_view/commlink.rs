@@ -925,6 +925,8 @@ pub(super) fn commlink(
     let back = settings.commlink_back - WRIST_M;
     let on_body = limbs.and_then(|(limbs, nodes)| {
         let forearm = &limbs.forearm;
+        // As far from the wrist on a forearm drawn longer or shorter.
+        let back = back - forearm.long * (settings.forearm_length - 1.0);
         let roll = settings.commlink_roll.to_radians();
         let place = forearm.lay(back, roll, row, settings.commlink_lift);
         let (entity, root, at) = bone(nodes, forearm.node)?;

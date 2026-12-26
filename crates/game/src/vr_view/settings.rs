@@ -89,7 +89,7 @@ pub struct VrSettings {
     pub full_body: f32,
     pub arm_scale: f32,
     pub elbow_out: f32,
-    pub elbow_in: f32,
+    pub forearm_length: f32,
     pub body_back: f32,
     pub world_scale: f32,
     pub gun_out: f32,
@@ -283,7 +283,7 @@ impl Default for VrSettings {
             full_body: 0.0,
             arm_scale: 0.0,
             elbow_out: 0.0,
-            elbow_in: 0.0,
+            forearm_length: 0.0,
             body_back: 0.0,
             world_scale: 0.0,
             gun_out: 0.0,
@@ -681,7 +681,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "belt",
-        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. Throw a grenade with the right trigger. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To throw a grenade, hold the right trigger until the controller vibrates, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.belt,
@@ -716,7 +716,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "shield_buttons",
-        about: "Shield buttons on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. The right shoulder starts the energy shield on your right arm. The left shoulder starts the shield on your left arm. Push a button with the finger of your other hand. The controller vibrates when your finger is near a button. An arm without a shield has no button.",
+        about: "Shields on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Touch your right shoulder with your left hand to start the energy shield on your right arm. Touch your left shoulder with your right hand to start the shield on your left arm. The controller vibrates when your hand is near. One strong vibration: the shield starts. Two vibrations: it cannot start now. An arm without a shield does nothing.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.shield_buttons,
@@ -1429,11 +1429,11 @@ const KEYS: [Key; 180] = [
         field: |s| &mut s.elbow_out,
     },
     Key {
-        name: "elbow_in",
-        about: "Brings the body's elbows nearer to its sides, whatever the other elbow settings do: each arm turns this far (degrees) about the line from its shoulder to its hand. Higher = the elbows go down and in (back, when an arm hangs); below 0 = out and up; 0 = no change. The hands stay where they are.",
-        default: 20.0,
-        range: (-90.0, 90.0),
-        field: |s| &mut s.elbow_in,
+        name: "forearm_length",
+        about: "How long the body's forearms are (1 = your character's own). Higher = longer forearms and shorter upper arms: the elbows sit nearer to the shoulders. The hands stay where they are.",
+        default: 1.15,
+        range: (0.7, 1.5),
+        field: |s| &mut s.forearm_length,
     },
     Key {
         name: "body_back",
@@ -1685,8 +1685,10 @@ const KEYS: [Key; 180] = [
 /// Keys of older builds, skipped without a word: `melee_turn` (its 180
 /// degrees now fixed), `terminal_scale` (now `terminal_width`),
 /// `wrist_steady` and `wrist_parallel` (tried and dropped), `commlink_up`
-/// (now `commlink_lift`, from the sleeve).
-const RETIRED: [&str; 8] = [
+/// (now `commlink_lift`, from the sleeve), `elbow_in` (0023 and 0024: now
+/// `forearm_length`).
+const RETIRED: [&str; 9] = [
+    "elbow_in",
     "commlink_up",
     "wrist_steady",
     "wrist_parallel",
@@ -1853,7 +1855,7 @@ const CHAPTERS: [(&str, &[&str]); 23] = [
             "arm_length",
             "elbow_lag",
             "elbow_out",
-            "elbow_in",
+            "forearm_length",
             "elbow_follow",
             "forearm_twist",
         ],

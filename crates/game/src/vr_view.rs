@@ -660,7 +660,8 @@ fn play_scheme(
         && !controls.held(vr::Control::LeftGrip);
     let attack = crate::settings::Action::Attack;
     // A medpac or a stim in the hand: no fist.
-    if belt.holds.is_some() && !drawn.left_gun {
+    // A grenade let go with the grip: the trigger counts as let go.
+    if belt.let_go || (belt.holds.is_some() && !drawn.left_gun) {
         out.held.retain(|action| *action != attack);
         out.pressed.retain(|action| *action != attack);
     }
@@ -1008,7 +1009,12 @@ fn gestures(
         Local<[gestures::Motion; 2]>,
         Local<[gestures::Whoosh; 2]>,
     ),
-    (mut throw, mut left, mut rolled): (Local<gestures::Throw>, Local<(f32, f32)>, Local<u32>),
+    (mut throw, mut left, mut rolled, mut armed_s): (
+        Local<gestures::Throw>,
+        Local<(f32, f32)>,
+        Local<u32>,
+        Local<f32>,
+    ),
 ) {
     let dt = time.delta_secs();
     let menu = claim.0 || open.is_some_and(|open| open.0);
@@ -1193,6 +1199,18 @@ fn gestures(
     let right = places[0].filter(|_| who.is_some() && !menu);
     let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
     let swing = throw.step(trigger.0, velocity, dt);
+    // A grenade is armed once the trigger was held so long (before that a
+    // release throws nothing): the hand feels it.
+    let arms_after = sim::combat::grenades::PRIME_MS as f32 / 1000.0;
+    let held_for = *armed_s;
+    *armed_s = if trigger.0 && readied { held_for + dt } else { 0.0 };
+    if held_for < arms_after && *armed_s >= arms_after {
+        haptics.0.push(vr::Pulse {
+            hand: 0,
+            amplitude: 0.7,
+            seconds: 0.08,
+        });
+    }
     let saber = in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
     let send_left = &mut left.1;
     if let (Some(swing), Some((local, global))) = (swing, right) {
@@ -1218,7 +1236,7 @@ fn gestures(
                 *send_left = gestures::THROW_SEND_S;
             }
             info!(
-                "vr: a grenade thrown: fastest {:.1} m/s, let go at {:.1} m/s, way {way:?}, strength {strength:.2}",
+                "vr: a grenade let go after {held_for:.2} s (armed after {arms_after:.2}): fastest {:.1} m/s, let go at {:.1} m/s, way {way:?}, strength {strength:.2}",
                 swing.fastest.length(),
                 swing.release.length()
             );

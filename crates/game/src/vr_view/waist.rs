@@ -1,8 +1,8 @@
 //! Where things hang on the drawn body's waist and shoulders: read once from
 //! a body's model, in the space of the bones they go with.
-//! - Six places round the front of the belt (`Waist::place`), just out from
-//!   the clothes, and as far out as the chest over them leaves them seen
-//!   from the player's eyes.
+//! - Six places round the belt, from its front to its right side
+//!   (`Waist::place`), just out from the clothes, those at the front as far
+//!   out as the chest over them leaves them seen from the player's eyes.
 //! - A place on each shoulder, to its front (`Waist::shoulders`).
 
 use asset_odyssey::model::ModelIr;
@@ -15,7 +15,16 @@ use crate::scene::to_mat4;
 /// How many places the belt has.
 pub(super) const PLACES: usize = 6;
 /// How far apart round the body two places are (degrees).
-const APART_DEG: f32 = 20.0;
+const APART_DEG: f32 = 18.0;
+/// The way of the first of them: a little left of the middle, the rest to
+/// the right, where the right hand comes without turning the body.
+const FIRST_DEG: f32 = -12.0;
+
+/// Place `n`'s way round the body from its front, to the right.
+fn way_of(n: usize) -> Vec2 {
+    let (sin, cos) = (FIRST_DEG + n as f32 * APART_DEG).to_radians().sin_cos();
+    Vec2::new(sin, cos)
+}
 
 /// The belt's height: this much of the pelvis's own under it (KOTOR's bone
 /// is above the hips).
@@ -85,9 +94,8 @@ impl Waist {
         let height = at(node).z * (1.0 - UNDER);
         let band = |point: &&Vec3| (point.z - height).abs() < BAND_M;
         let round = std::array::from_fn(|n| {
-            let turn = (n as f32 - (PLACES as f32 - 1.0) / 2.0) * APART_DEG;
-            let (sin, cos) = turn.to_radians().sin_cos();
-            let (way, side) = (Vec2::new(sin, cos), Vec2::new(cos, -sin));
+            let way = way_of(n);
+            let side = Vec2::new(way.y, -way.x);
             let far = (points.iter().filter(band))
                 .filter(|point| point.truncate().dot(side).abs() < 0.03)
                 .map(|point| point.truncate().dot(way))
@@ -148,7 +156,9 @@ impl Waist {
             .map(|front| (front.x - eyes.x) / (eyes.y - front.y).max(0.05))
             .fold(0.0, f32::max);
         let seen = eyes.x + slope * (eyes.y - at.z) + CLEAR_M;
-        at.y = at.y.max(seen.min(at.y + PAST_CHEST_M));
+        // The chest is over the front; at the side less and less of it.
+        let under = (way.y * 1.5).clamp(0.0, 1.0);
+        at.y += (seen - at.y).clamp(0.0, PAST_CHEST_M) * under;
         at += way.extend(0.0) * out;
         let turned = Quat::from_rotation_z(-way.x.atan2(way.y));
         Transform::from_translation(self.into.transform_point3(at))
@@ -159,10 +169,8 @@ impl Waist {
 /// The belt's place `n` without a drawn body: from the head (right, up,
 /// back; `draw_zones::zone_at`).
 pub(super) fn from_head(n: usize, [out, up]: [f32; 2]) -> Vec3 {
-    let turn = (n as f32 - (PLACES as f32 - 1.0) / 2.0) * APART_DEG;
-    let (sin, cos) = turn.to_radians().sin_cos();
-    let far = 0.17 + out;
-    Vec3::new(sin * far, -0.66 + up, 0.05 - cos * far)
+    let way = way_of(n) * (0.17 + out);
+    Vec3::new(way.x, -0.66 + up, 0.05 - way.y)
 }
 
 /// A shoulder's place so (0 right, 1 left).
@@ -181,11 +189,7 @@ mod tests {
             into: Mat4::IDENTITY,
             turn: Quat::IDENTITY,
             height: 1.0,
-            round: std::array::from_fn(|n| {
-                let turn = (n as f32 - 2.5) * APART_DEG;
-                let (sin, cos) = turn.to_radians().sin_cos();
-                (Vec2::new(sin, cos), 0.13)
-            }),
+            round: std::array::from_fn(|n| (way_of(n), 0.15)),
             shoulder: Vec3::new(0.0, 0.0, 1.45),
             front: vec![Vec2::new(chest, 1.3)],
             upper: 0,
