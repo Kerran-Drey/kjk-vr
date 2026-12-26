@@ -161,9 +161,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .configure_sets(PostUpdate, vr::HologramsPlaced.after(body::reach))
             .add_systems(
                 Update,
-                (shoulders::shoulders, commlink::commlink)
-                    .chain()
-                    .run_if(resource_exists::<vr::VirtualPad>),
+                commlink::commlink.run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<EyeUpscaling>()
             .add_systems(Update, (log_menus, headset_upscaling_note))
@@ -254,7 +252,12 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<draw_each::Drawn>()
             .add_systems(
                 PreUpdate,
-                (belt::belt, draw_zones::draw_zones, draw_each::draw_each)
+                (
+                    belt::belt,
+                    shoulders::shoulders,
+                    draw_zones::draw_zones,
+                    draw_each::draw_each,
+                )
                     .chain()
                     .in_set(crate::pad::Sampled)
                     .after(into_actions)
@@ -604,9 +607,10 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
-    (grip_taken, belt, drawn, aim): (
+    (grip_taken, belt, shoulders, drawn, aim): (
         Res<draw_zones::GripTaken>,
         Res<belt::Belt>,
+        Res<shoulders::Shoulders>,
         Res<draw_each::Drawn>,
         Option<ResMut<crate::sim_host::CameraAim>>,
     ),
@@ -648,7 +652,10 @@ fn play_scheme(
         kinds,
         choices,
         classic: classic.on,
-        grip_taken: [grip_taken.0[0] || belt.has_grip(), grip_taken.0[1]],
+        grip_taken: [
+            grip_taken.0[0] || belt.has_grip() || shoulders.takes(0),
+            grip_taken.0[1] || shoulders.takes(1),
+        ],
         left_gun: drawn.left_gun,
     };
     let mut out = scheme.step(&controls, &context, dt);

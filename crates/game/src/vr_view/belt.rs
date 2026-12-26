@@ -37,8 +37,9 @@ use crate::hud_api::BeltStock;
 const REACH_M: f32 = 0.09;
 const BACK_M: f32 = 0.11;
 /// What takes an item is the palm, not the controller's middle: this from
-/// the right grip pose (its +X into the palm, its -Y to the fingers).
-const PALM: Vec3 = Vec3::new(-0.05, -0.03, 0.0);
+/// the right grip pose (its +X into the palm, its -Y to the fingers; the
+/// left one's mirrored).
+pub(super) const PALM: Vec3 = Vec3::new(-0.05, -0.03, 0.0);
 /// The hand moved this far (metres) has a way: to the side, or off.
 const WAY_M: f32 = 0.05;
 /// To the side: this many times as far across as any other way.
@@ -57,9 +58,12 @@ const BODY_M: [f32; 2] = [0.25, 0.75];
 
 /// How large an icon is on the belt and in the hand (metres).
 const ICON_M: f32 = 0.05;
-const HAND_ICON_M: f32 = 0.065;
-/// Where it is from the controller's grip.
-const IN_HAND: Vec3 = Vec3::new(0.0, 0.04, -0.05);
+const HAND_ICON_M: f32 = 0.055;
+/// How far before the palm's middle it is, to the eyes (metres), so that the
+/// palm does not cut it.
+const IN_HAND_M: f32 = 0.015;
+/// A grenade's size on the belt, times its own (10 cm), and under the hand.
+const GRENADE_SIZE: [f32; 2] = [0.75, 0.88];
 /// A name's line (metres), and how long it stays over what was taken.
 pub(super) const LINE_M: f32 = 0.013;
 const NAMED_S: f32 = 2.0;
@@ -80,12 +84,13 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    /// `icon`'s picture on a plate, `side` metres, at `at` facing the head.
+    /// `icon`'s picture on a plate, `side` metres, at `at` facing the head,
+    /// `before` it (metres).
     pub(super) fn button(
         &mut self,
         icon: &str,
         at: vr::Near,
-        side: f32,
+        (side, before): (f32, f32),
         color: LinearRgba,
         (assets, images): (&mut ui::assets::GuiAssets, &mut Assets<Image>),
     ) -> [vr::Holo; 2] {
@@ -114,8 +119,8 @@ impl Pictures {
             size: Vec2::splat(side),
         };
         [
-            quad(self.plate.clone(), side, 0.0),
-            quad(shown, side * 1.1, 0.001),
+            quad(self.plate.clone(), side, before),
+            quad(shown, side * 1.1, before + 0.001),
         ]
     }
 }
@@ -328,6 +333,8 @@ pub(super) struct Stage<'w, 's> {
     places: Query<'w, 's, &'static GlobalTransform>,
     roots: Query<'w, 's, Entity, With<vr::XrTrackingRoot>>,
     waists: Local<'s, super::body::ByBody<Option<Waist>>>,
+    /// Where a grenade is held in the drawn right hand.
+    palm: Option<Res<'w, crate::grenade_view::HeldInHand>>,
     pub ui: Option<ResMut<'w, crate::ui_view::Ui>>,
     pub images: ResMut<'w, Assets<Image>>,
     pub haptics: ResMut<'w, vr::VrHaptics>,
@@ -466,11 +473,9 @@ pub(super) fn belt(
     let spread = [settings.belt_out, settings.belt_up];
     let drawn = stage.waist().and_then(|(waist, nodes)| {
         let node = *nodes.get(waist.node)?;
+        let hung = waist.places(settings.body_back, spread);
         let places: Option<Vec<_>> = (0..PLACES)
-            .map(|n| {
-                let place = waist.place(n, settings.body_back, spread);
-                Some((place, stage.on_bone(node, &place)?.translation))
-            })
+            .map(|n| Some((hung[n], stage.on_bone(node, &hung[n])?.translation)))
             .collect();
         Some((Some(node), places?))
     });
@@ -647,7 +652,7 @@ pub(super) fn belt(
             let lit = marked == Some(n);
             if item.shelf == Shelf::Grenade {
                 let place = places[n].0;
-                let place = place.with_scale(Vec3::splat(if lit { 1.2 } else { 1.0 }));
+                let place = place.with_scale(Vec3::splat(GRENADE_SIZE[usize::from(lit)]));
                 let on = node.or_else(|| stage.roots.single().ok());
                 grenade = on.map(|on| (item.row, on, place));
                 continue;
@@ -655,19 +660,36 @@ pub(super) fn belt(
             let color = if lit { scheme.lit } else { scheme.base };
             let color = tinted(color, settings.commlink_solid);
             let side = ICON_M * if lit { 1.2 } else { 1.0 };
-            quads.extend(pictures.button(&item.icon, near(n), side, color, (assets, images)));
+            quads.extend(pictures.button(
+                &item.icon,
+                near(n),
+                (side, 0.0),
+                color,
+                (assets, images),
+            ));
         }
         let mut words_at = marked.map(|n| (near(n), ICON_M));
         if let (Some((shelf, _)), Some((entity, ..))) = (belt.holds, grip)
             && let Some(item) = item_of(shelf)
         {
+            // In the drawn palm, where a grenade is held; else in the fist
+            // round the controller.
+            let (node, at) = (stage.palm.as_ref())
+                .and_then(|palm| palm.0.as_ref()?.3)
+                .unwrap_or((entity, Vec3::ZERO));
             let at = vr::Near {
-                node: Some(entity),
-                at: IN_HAND,
+                node: Some(node),
+                at,
             };
             let red = (belt.refused / REFUSED_S).min(1.0);
             let color = tinted(scheme.lit.lerp(RED, red), 1.0);
-            quads.extend(pictures.button(&item.icon, at, HAND_ICON_M, color, (assets, images)));
+            quads.extend(pictures.button(
+                &item.icon,
+                at,
+                (HAND_ICON_M, IN_HAND_M),
+                color,
+                (assets, images),
+            ));
             words_at = Some((at, HAND_ICON_M));
         }
         // Its name over it.

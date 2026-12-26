@@ -93,7 +93,6 @@ pub struct VrSettings {
     pub body_back: f32,
     pub world_scale: f32,
     pub gun_out: f32,
-    pub arm_stretch: f32,
     pub elbow_lag: f32,
     pub arm_length: f32,
     pub left_grip_turn: f32,
@@ -219,6 +218,17 @@ impl VrSettings {
     }
 }
 
+/// The most the body's arms stretch to reach the hands (`arm_length`).
+const STRETCH: f32 = 2.0;
+
+impl VrSettings {
+    /// How far the body's arms may stretch (times their own length): not at
+    /// all where they keep the character's own.
+    pub(super) fn arm_stretch(&self) -> f32 {
+        if self.arm_length < 0.0 { 1.0 } else { STRETCH }
+    }
+}
+
 impl Default for VrSettings {
     fn default() -> Self {
         let mut settings = VrSettings {
@@ -287,7 +297,6 @@ impl Default for VrSettings {
             body_back: 0.0,
             world_scale: 0.0,
             gun_out: 0.0,
-            arm_stretch: 0.0,
             elbow_lag: 0.0,
             arm_length: 0.0,
             left_grip_turn: 0.0,
@@ -419,7 +428,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 180] = [
+const KEYS: [Key; 179] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -590,7 +599,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "commlink",
-        about: "Commlink buttons on your left forearm (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Lift your left arm and look at it, as you look at a watch. The buttons become clear. Push a button with your right index finger. The buttons are: area map, stealth mode and solo mode. The map shows above your forearm. To close the map, push the button again or lower your left arm to your hip.",
+        about: "Commlink buttons on your left forearm (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Your hands must be empty: put your weapons away first. Lift your left arm and look at it, as you look at a watch. The buttons become clear. Push a button with your right index finger. The buttons are: area map, stealth mode and solo mode. The map shows above your forearm. To close the map, push the button again or lower your left arm to your hip.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.commlink,
@@ -716,7 +725,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "shield_buttons",
-        about: "Shields on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Touch your right shoulder with your left hand to start the energy shield on your right arm. Touch your left shoulder with your right hand to start the shield on your left arm. The controller vibrates when your hand is near. One strong vibration: the shield starts. Two vibrations: it cannot start now. An arm without a shield does nothing.",
+        about: "Energy shields on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Move your right hand to your left shoulder for the shield on your left arm. Move your left hand to your right shoulder for the shield on your right arm. A hologram circle shows when your hand is near. Hold the grip of that hand and push, or hold your hand there for a moment. One strong vibration: the shield starts. Red circle and two vibrations: it cannot start now, or this arm has no energy shield (other arm bands do not count).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.shield_buttons,
@@ -1423,8 +1432,8 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "elbow_out",
-        about: "How far the body's elbows bend outward, away from its sides (0 = straight down and back; 1 = as much out as down).",
-        default: 0.5,
+        about: "How far the elbows of your character point away from the body (0 = down and back; 1 = as far out as down).",
+        default: 1.0,
         range: (0.0, 3.0),
         field: |s| &mut s.elbow_out,
     },
@@ -1452,7 +1461,7 @@ const KEYS: [Key; 180] = [
     Key {
         name: "forearm_twist",
         about: "How much of a hand's turn about the forearm the forearm takes (0 = the wrist alone, which can wring its skin; 1 = the forearm all of it).",
-        default: 1.0,
+        default: 0.5,
         range: (0.0, 1.0),
         field: |s| &mut s.forearm_twist,
     },
@@ -1506,23 +1515,16 @@ const KEYS: [Key; 180] = [
         field: |s| &mut s.gun_out,
     },
     Key {
-        name: "arm_stretch",
-        about: "How far the body's arms may stretch (times their own length) to reach your hands beyond the character's arm length, so a held weapon stays in the hand whatever the character (1 = no stretching).",
-        default: 2.0,
-        range: (1.0, 3.0),
-        field: |s| &mut s.arm_stretch,
-    },
-    Key {
         name: "arm_length",
-        about: "Your arm's length from shoulder to wrist (metres): the body's arms are drawn that long, whatever the character's (a Wookiee's long arms bend hard and swing at the elbow otherwise); 0 keeps the character's own.",
+        about: "The length of your character's arms, from the shoulder to the wrist. Automatic (0): the arms become longer when necessary, thus a weapon always stays in the hand. Character's (-1): the arms keep their own length. If your arms are longer, the hands of your character do not go as far as your controllers. Or set the length of your arm in metres; these arms also become longer when necessary.",
         default: 0.0,
-        range: (0.0, 1.5),
+        range: (-1.0, 1.5),
         field: |s| &mut s.arm_length,
     },
     Key {
         name: "elbow_lag",
         about: "How slowly (seconds) the elbows follow where they are wanted: steadier arms, less flapping; 0 at once.",
-        default: 0.08,
+        default: 0.1,
         range: (0.0, 1.0),
         field: |s| &mut s.elbow_lag,
     },
@@ -1686,8 +1688,9 @@ const KEYS: [Key; 180] = [
 /// degrees now fixed), `terminal_scale` (now `terminal_width`),
 /// `wrist_steady` and `wrist_parallel` (tried and dropped), `commlink_up`
 /// (now `commlink_lift`, from the sleeve), `elbow_in` (0023 and 0024: now
-/// `forearm_length`).
-const RETIRED: [&str; 9] = [
+/// `forearm_length`), `arm_stretch` (now `arm_length` 0 or below).
+const RETIRED: [&str; 10] = [
+    "arm_stretch",
     "elbow_in",
     "commlink_up",
     "wrist_steady",
@@ -1698,6 +1701,11 @@ const RETIRED: [&str; 9] = [
     "staff_left_turn",
     "staff_left_flip",
 ];
+
+/// Keys kept off the pages, in `vr.ini` alone, and the page whose Default
+/// puts them back with its own.
+const UNLISTED: [&str; 4] = ["arm_scale", "elbow_follow", "elbow_lag", "forearm_twist"];
+const UNLISTED_PAGE: &str = "options_vr_body";
 
 /// The file's first line: a file without it is from before the chapters,
 /// and is laid out again (its values kept, the old one kept beside it).
@@ -1851,7 +1859,6 @@ const CHAPTERS: [(&str, &[&str]); 23] = [
         "Arms",
         &[
             "arm_scale",
-            "arm_stretch",
             "arm_length",
             "elbow_lag",
             "elbow_out",
@@ -2229,6 +2236,12 @@ fn menu(
             return true;
         };
         if key == "reset" && value.starts_with(MENU_PAGES) {
+            if value == UNLISTED_PAGE {
+                for entry in KEYS.iter().filter(|entry| UNLISTED.contains(&entry.name)) {
+                    *(entry.field)(&mut settings) = entry.default;
+                    changed = true;
+                }
+            }
             for wanted in ui::screens::options::page_keys(value) {
                 if let Some(entry) = wanted
                     .strip_prefix(MENU_PREFIX)
@@ -2538,7 +2551,13 @@ mod tests {
             .collect();
         // The zones' places are set by the hand and by Reset zones.
         assert!(on_pages.contains(&"vr.grip_zones_reset"));
-        for entry in KEYS.iter().filter(|entry| !ZONE_KEYS.contains(&entry.name)) {
+        let listed =
+            |entry: &&Key| !ZONE_KEYS.contains(&entry.name) && !UNLISTED.contains(&entry.name);
+        for name in UNLISTED {
+            assert!(KEYS.iter().any(|entry| entry.name == name), "{name}");
+            assert!(!on_pages.contains(&format!("{MENU_PREFIX}{name}").as_str()));
+        }
+        for entry in KEYS.iter().filter(listed) {
             let key = format!("{MENU_PREFIX}{}", entry.name);
             assert!(on_pages.contains(&key.as_str()), "{key} on no page");
         }
@@ -2547,6 +2566,16 @@ mod tests {
         assert_eq!(menu_value(22.5), "22.5");
         assert_eq!(menu_value(-0.0), "0");
         assert_eq!(menu_value(0.1 + 0.2), "0.3");
+    }
+
+    #[test]
+    fn the_arms_stretch_but_where_they_keep_the_characters_length() {
+        assert_eq!(read("").0.arm_stretch(), STRETCH);
+        // An older build's file: automatic, whatever stretch it had.
+        let (older, unread) = read("arm_stretch = 1\narm_length = 0\n");
+        assert!(unread.is_empty() && older.arm_stretch() == STRETCH);
+        assert_eq!(read("arm_length = -1").0.arm_stretch(), 1.0);
+        assert_eq!(read("arm_length = 0.6").0.arm_stretch(), STRETCH);
     }
 
     #[test]

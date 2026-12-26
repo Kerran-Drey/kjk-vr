@@ -3,7 +3,7 @@
 //! - Six places round the belt, from its front to its right side
 //!   (`Waist::place`), just out from the clothes, those at the front as far
 //!   out as the chest over them leaves them seen from the player's eyes.
-//! - A place on each shoulder, to its front (`Waist::shoulders`).
+//! - A place before each shoulder (`Waist::shoulders`).
 
 use asset_odyssey::model::ModelIr;
 use bevy::prelude::*;
@@ -14,16 +14,24 @@ use crate::scene::to_mat4;
 
 /// How many places the belt has.
 pub(super) const PLACES: usize = 6;
-/// How far apart round the body two places are (degrees).
-const APART_DEG: f32 = 18.0;
-/// The way of the first of them: a little left of the middle, the rest to
-/// the right, where the right hand comes without turning the body.
-const FIRST_DEG: f32 = -12.0;
+/// The belt from a little left of the front to behind the right hip, where
+/// the right hand comes without turning the body: ways round it, from the
+/// front to the right (degrees), read at so many of them.
+const FROM_DEG: f32 = -18.0;
+const TO_DEG: f32 = 107.0;
+const READS: usize = 26;
 
-/// Place `n`'s way round the body from its front, to the right.
-fn way_of(n: usize) -> Vec2 {
-    let (sin, cos) = (FIRST_DEG + n as f32 * APART_DEG).to_radians().sin_cos();
+/// The way round the body from its front, to the right, a `share` along.
+fn way_of(share: f32) -> Vec2 {
+    let (sin, cos) = (FROM_DEG + share * (TO_DEG - FROM_DEG))
+        .to_radians()
+        .sin_cos();
     Vec2::new(sin, cos)
+}
+
+/// Read `n`'s share of the way.
+fn read_at(n: usize) -> f32 {
+    n as f32 / (READS - 1) as f32
 }
 
 /// The belt's height: this much of the pelvis's own under it (KOTOR's bone
@@ -41,11 +49,13 @@ const EYES_OVER: f32 = 0.15;
 const PAST_CHEST_M: f32 = 0.12;
 const CLEAR_M: f32 = 0.02;
 
-/// A shoulder's place: its way from the joint (out, ahead, up), and how far
-/// over the surface (metres).
+/// A shoulder's place: its way from the joint (out, ahead, up), how far
+/// over the surface (metres), and then so far in, ahead and down: before the
+/// shoulder, where the eyes see it and a real one is not in the way.
 const SHOULDER_WAY: Vec3 = Vec3::new(0.35, 0.65, 0.67);
 const SHOULDER_LIFT_M: f32 = 0.02;
 const SHOULDER_M: f32 = 0.08;
+const BEFORE_M: Vec3 = Vec3::new(-0.02, 0.13, -0.03);
 
 #[derive(Debug, Clone)]
 pub(super) struct Waist {
@@ -54,10 +64,10 @@ pub(super) struct Waist {
     /// The model's space into that bone's, and its turn.
     into: Mat4,
     turn: Quat,
-    /// The belt's height and each place's way and the surface's distance
-    /// that way (the model's space: +X right, +Y ahead, +Z up).
+    /// The belt's height, and the surface's distance each way round
+    /// (`read_at`; the model's space: +X right, +Y ahead, +Z up).
     height: f32,
-    round: [(Vec2, f32); PLACES],
+    round: [f32; READS],
     /// The shoulders' middle, and the front over the belt: how far ahead
     /// (at each height).
     shoulder: Vec3,
@@ -93,15 +103,20 @@ impl Waist {
         let points = surface(&bones);
         let height = at(node).z * (1.0 - UNDER);
         let band = |point: &&Vec3| (point.z - height).abs() < BAND_M;
-        let round = std::array::from_fn(|n| {
-            let way = way_of(n);
+        let read: [f32; READS] = std::array::from_fn(|n| {
+            let way = way_of(read_at(n));
             let side = Vec2::new(way.y, -way.x);
             let far = (points.iter().filter(band))
                 .filter(|point| point.truncate().dot(side).abs() < 0.03)
                 .map(|point| point.truncate().dot(way))
                 .fold(0.0, f32::max);
             let far = if far > 0.05 { far } else { THICK_M };
-            (way, far.min(THICKEST_M))
+            far.min(THICKEST_M)
+        });
+        // A pouch or a fold evened out.
+        let round = std::array::from_fn(|n| {
+            let near = &read[n.saturating_sub(2)..(n + 3).min(READS)];
+            near.iter().sum::<f32>() / near.len() as f32
         });
         // The furthest ahead in each step of height.
         let steps = ((shoulder.z - height - 0.08) / 0.02).clamp(0.0, 60.0) as usize;
@@ -125,7 +140,8 @@ impl Waist {
                 .map(|from| from.dot(way))
                 .fold(0.0, f32::max);
             let far = if far > 0.02 { far } else { SHOULDER_M };
-            into_upper.transform_point3(joint + way * (far.min(0.16) + SHOULDER_LIFT_M))
+            let at = joint + way * (far.min(0.16) + SHOULDER_LIFT_M);
+            into_upper.transform_point3(at + BEFORE_M * Vec3::new(side, 1.0, 1.0))
         });
         let into = world(node).inverse();
         let turn = into.to_scale_rotation_translation().1.normalize();
@@ -143,40 +159,56 @@ impl Waist {
         })
     }
 
-    /// Place `n` of the belt, from the player's left to the right, in its
-    /// bone's space, turned as the model stands, its ahead (+Y) out from the
-    /// body. The body stands `back` behind the eyes (`body_back`); `out` and
-    /// `up` move the whole belt (metres).
-    pub(super) fn place(&self, n: usize, back: f32, [out, up]: [f32; 2]) -> Transform {
-        let (way, far) = self.round[n.min(PLACES - 1)];
-        let mut at = (way * (far + OUT_M)).extend(self.height + up);
-        // As far ahead as it is seen from the eyes past the chest.
+    /// The belt's places, from the player's left to the right, as far from
+    /// one another each along the body, in its bone's space, turned as the
+    /// model stands, their ahead (+Y) out from the body. The body stands
+    /// `back` behind the eyes (`body_back`); `out` and `up` move the whole
+    /// belt (metres).
+    pub(super) fn places(&self, back: f32, [out, up]: [f32; 2]) -> [Transform; PLACES] {
         let eyes = Vec2::new(self.shoulder.y + back, self.shoulder.z * (1.0 + EYES_OVER));
         let slope = (self.front.iter())
             .map(|front| (front.x - eyes.x) / (eyes.y - front.y).max(0.05))
             .fold(0.0, f32::max);
-        let seen = eyes.x + slope * (eyes.y - at.z) + CLEAR_M;
-        // The chest is over the front; at the side less and less of it.
-        let under = (way.y * 1.5).clamp(0.0, 1.0);
-        at.y += (seen - at.y).clamp(0.0, PAST_CHEST_M) * under;
-        at += way.extend(0.0) * out;
-        let turned = Quat::from_rotation_z(-way.x.atan2(way.y));
-        Transform::from_translation(self.into.transform_point3(at))
-            .with_rotation((self.turn * turned).normalize())
+        let line: [Vec3; READS] = std::array::from_fn(|n| {
+            let way = way_of(read_at(n));
+            let mut at = (way * (self.round[n] + OUT_M)).extend(self.height + up);
+            // As far ahead as it is seen from the eyes past the chest, which
+            // is over the front; at the side less and less of it.
+            let seen = eyes.x + slope * (eyes.y - at.z) + CLEAR_M;
+            let under = (way.y * 1.5).clamp(0.0, 1.0);
+            at.y += (seen - at.y).clamp(0.0, PAST_CHEST_M) * under;
+            at + way.extend(0.0) * out
+        });
+        let mut long = [0.0; READS];
+        for n in 1..READS {
+            long[n] = long[n - 1] + line[n - 1].distance(line[n]);
+        }
+        std::array::from_fn(|place| {
+            let wanted = long[READS - 1] * place as f32 / (PLACES - 1) as f32;
+            let n = (1..READS - 1)
+                .find(|n| long[*n] >= wanted)
+                .unwrap_or(READS - 1);
+            let part = (wanted - long[n - 1]) / (long[n] - long[n - 1]).max(1e-5);
+            let at = line[n - 1].lerp(line[n], part);
+            let way = way_of(read_at(n - 1).lerp(read_at(n), part));
+            let turned = Quat::from_rotation_z(-way.x.atan2(way.y));
+            Transform::from_translation(self.into.transform_point3(at))
+                .with_rotation((self.turn * turned).normalize())
+        })
     }
 }
 
 /// The belt's place `n` without a drawn body: from the head (right, up,
 /// back; `draw_zones::zone_at`).
 pub(super) fn from_head(n: usize, [out, up]: [f32; 2]) -> Vec3 {
-    let way = way_of(n) * (0.17 + out);
+    let way = way_of(n as f32 / (PLACES - 1) as f32) * (0.21 + out);
     Vec3::new(way.x, -0.66 + up, 0.05 - way.y)
 }
 
 /// A shoulder's place so (0 right, 1 left).
 pub(super) fn shoulder_from_head(side: usize) -> Vec3 {
-    let out = if side == 0 { 0.2 } else { -0.2 };
-    Vec3::new(out, -0.17, 0.02)
+    let out = if side == 0 { 0.18 } else { -0.18 };
+    Vec3::new(out, -0.2, -0.08)
 }
 
 #[cfg(test)]
@@ -189,7 +221,7 @@ mod tests {
             into: Mat4::IDENTITY,
             turn: Quat::IDENTITY,
             height: 1.0,
-            round: std::array::from_fn(|n| (way_of(n), 0.15)),
+            round: [0.15; READS],
             shoulder: Vec3::new(0.0, 0.0, 1.45),
             front: vec![Vec2::new(chest, 1.3)],
             upper: 0,
@@ -200,21 +232,24 @@ mod tests {
     #[test]
     fn the_belts_places_go_from_left_to_right_and_face_out() {
         let waist = waist(0.0);
-        let places: Vec<_> = (0..PLACES).map(|n| waist.place(n, 0.1, [0.0; 2])).collect();
-        for pair in places.windows(2) {
-            assert!(pair[0].translation.x < pair[1].translation.x);
-            assert!(pair[0].translation.distance(pair[1].translation) > 0.045);
-        }
-        for (place, (out, _)) in places.iter().zip(waist.round) {
+        let places = waist.places(0.1, [0.0; 2]);
+        let apart: Vec<f32> = (places.windows(2))
+            .map(|pair| pair[0].translation.distance(pair[1].translation))
+            .collect();
+        // Wider apart than a grenade there is wide (`belt::GRENADE_SIZE`).
+        assert!(apart.iter().all(|apart| *apart > 0.08), "{apart:?}");
+        assert!(places[0].translation.x < 0.0 && places[5].translation.x > 0.15);
+        for (n, place) in places.iter().enumerate() {
             let ahead = (place.rotation * Vec3::Y).truncate();
-            assert!(ahead.distance(out) < 1e-4, "{place:?}");
+            let out = place.translation.truncate().normalize();
+            assert!(ahead.dot(out) > 0.95, "{n}: {place:?}");
         }
     }
 
     #[test]
     fn a_place_is_seen_past_the_chest() {
         let (flat, broad) = (waist(0.0), waist(0.16));
-        let ahead = |waist: &Waist, back| waist.place(2, back, [0.0; 2]).translation.y;
+        let ahead = |waist: &Waist, back| waist.places(back, [0.0; 2])[1].translation.y;
         assert!(ahead(&broad, 0.05) > ahead(&flat, 0.05) + 0.05);
         // The body well behind the eyes: nothing in the way.
         assert!((ahead(&broad, 0.2) - ahead(&flat, 0.2)).abs() < 1e-5);

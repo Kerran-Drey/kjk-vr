@@ -20,7 +20,7 @@
 //!   (`outline`, `hologram`). Light fans out from the map's button to the
 //!   map (`rays`, `vr::Beam`).
 //!
-//! It rests with both hands on a weapon, and is gone in menus,
+//! It is gone with a weapon in either hand or a grenade readied, in menus,
 //! conversations, minigames, the chase camera and Classic combat.
 
 use bevy::asset::RenderAssetUsages;
@@ -84,9 +84,8 @@ const SHOWS: f32 = 12.0;
 const READY: f32 = 0.6;
 
 /// How far before the right controller's aim point the finger's tip is
-/// (metres): the hand open, and closed round a weapon.
+/// (metres).
 const TIP_OPEN_M: f32 = 0.07;
-const TIP_CLOSED_M: f32 = 0.03;
 /// A push: from over the first height above the button (metres) to under
 /// the second; no deeper than the third, where the finger came through the
 /// arm from below.
@@ -205,11 +204,6 @@ pub(super) struct Commlink {
     /// The note under the finger (`MapView::notes`).
     near_note: Option<usize>,
     chosen: Option<Label>,
-    /// The drawn right index finger's end (the play space), as last known.
-    pub(super) tip: Option<Vec3>,
-    /// The empty right hand is to point this frame, for another's button
-    /// (`shoulders`).
-    pub(super) asked: bool,
 }
 
 /// Words drawn on dark glass: a map note's, an item's name.
@@ -331,14 +325,14 @@ fn image(width: u32, height: u32, alpha: impl Fn(u32, u32) -> f32) -> Image {
 }
 
 /// A picture of 128 by 128 from a shape over -1 to 1 (right, up).
-fn shape(alpha: impl Fn(f32, f32) -> f32) -> Image {
+pub(super) fn shape(alpha: impl Fn(f32, f32) -> f32) -> Image {
     const SIDE: u32 = 128;
     let at = |n: u32| (n as f32 + 0.5) / SIDE as f32 * 2.0 - 1.0;
     image(SIDE, SIDE, |x, y| alpha(at(x), -at(y)))
 }
 
 /// Inside where `by` is above 0, its edge a texel or two soft.
-fn edge(by: f32) -> f32 {
+pub(super) fn edge(by: f32) -> f32 {
     (by * 40.0 + 0.5).clamp(0.0, 1.0)
 }
 
@@ -854,22 +848,23 @@ pub(super) fn commlink(
 ) {
     let link = &mut *link;
     let dt = time.delta_secs();
-    let asked = std::mem::take(&mut link.asked);
-    link.tip = None;
     // As `leader_view::busy` has it, whose `Ui` is taken here for its assets.
     let busy = claim.0
         || ui.as_ref().is_some_and(|ui| ui.stack.is_open())
         || replies.is_some_and(|replies| replies.active)
         || movie.is_some_and(|showing| showing.0);
     let first_person = held.as_ref().is_some_and(|held| held.body.is_some());
-    let on = settings.commlink >= 0.5 && !classic.on;
+    // A weapon in either hand, or a grenade: a fight, and no finger free.
+    let armed = held
+        .as_ref()
+        .is_some_and(|held| held.hands.iter().any(Option::is_some));
+    let on = settings.commlink >= 0.5 && !classic.on && !armed;
     let body = presented.as_ref().zip(own.as_ref()).and_then(|(at, own)| {
         let snapshot = at.0.current();
         let body = snapshot.body(own.0)?;
-        body.fighter
-            .as_ref()?
-            .alive()
-            .then_some((snapshot, own.0, body.id))
+        let fighter = body.fighter.as_ref()?;
+        let grenade = fighter.pack.readied == sim::combat::items::Readied::On;
+        (fighter.alive() && !grenade).then_some((snapshot, own.0, body.id))
     });
     let (Some((snapshot, seat, who)), Some(ui)) = (body, ui.as_deref_mut()) else {
         link.open = false;
@@ -1000,9 +995,7 @@ pub(super) fn commlink(
             buzz(0, 0.6, 0.06);
         }
     }
-    let holds = held.as_ref().is_some_and(|held| held.hands[0].is_some());
-    // The drawn index finger's end, and closed round a weapon whichever of
-    // its joints is lowest over the arm; else where a finger would be.
+    // The drawn index finger's end; else where a finger would be.
     let finger = limbs.and_then(|(limbs, nodes)| {
         let finger = limbs.finger.as_ref()?;
         let joints: Option<Vec<_>> = (finger.joints.iter())
@@ -1011,28 +1004,20 @@ pub(super) fn commlink(
         let joints = joints?;
         let ((_, root, last), _) = *joints.last()?;
         let into = root.affine().inverse();
-        let mut points = vec![into.transform_point3(last.transform_point(finger.end))];
-        if holds {
-            let at = |((_, _, at), _): &((_, _, &GlobalTransform), _)| at.translation();
-            points.extend(joints.iter().map(at).map(|at| into.transform_point3(at)));
-        }
+        let point = into.transform_point3(last.transform_point(finger.end));
         let turns: Vec<(Entity, Quat)> = (joints.iter())
             .map(|((entity, ..), rest)| (*entity, *rest))
             .collect();
-        Some((points, turns))
+        Some((point, turns))
     });
-    // Against something at `to`, its face +Z: the finger's lowest point.
+    // Against something at `to`, its face +Z: the finger's end.
     let against = |to: Transform| {
         let aim = hands[0]?;
-        let reach = if holds { TIP_CLOSED_M } else { TIP_OPEN_M };
-        let points = match &finger {
-            Some((points, _)) => points.clone(),
-            None => vec![aim.transform_point(Vec3::NEG_Z * reach)],
+        let at = match &finger {
+            Some((point, _)) => *point,
+            None => aim.transform_point(Vec3::NEG_Z * TIP_OPEN_M),
         };
-        points
-            .into_iter()
-            .map(|at| to.rotation.inverse() * (at - to.translation))
-            .min_by(|a, b| a.z.total_cmp(&b.z))
+        Some(to.rotation.inverse() * (at - to.translation))
     };
     let tip = arm.and_then(against);
     let chart_tip = (over.0)
@@ -1044,8 +1029,7 @@ pub(super) fn commlink(
     };
     let near_map = link.open && near(over.0.map(|over| over.translation));
     let near_arm = link.shown > 0.3 && near(arm.map(|arm| arm.translation));
-    let points = !holds && (near_arm || near_map || asked);
-    link.tip = finger.as_ref().map(|(points, _)| points[0]);
+    let points = near_arm || near_map;
     let wanted = if points { 1.0 } else { 0.0 };
     let turn = pointing.1 + (wanted - pointing.1) * (1.0 - (-SHOWS * dt).exp());
     pointing.1 = if turn < 0.01 { 0.0 } else { turn };

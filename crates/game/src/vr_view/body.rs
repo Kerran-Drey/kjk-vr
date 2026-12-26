@@ -19,7 +19,7 @@
 //!   toward down, back and out (`elbow_out`) and, `elbow_follow` of the
 //!   way, toward where the controller's angle puts the forearm (so a
 //!   raised, turned hand lifts the elbow); out of its reach the arm is
-//!   drawn out to it, up to `arm_stretch` times its length, so a hand
+//!   drawn out to it (`VrSettings::arm_stretch`), so a hand
 //!   holding a weapon keeps it whatever the character's arms;
 //! - the hand turns as the controller does, by how the model's hand bone
 //!   stands in a hand held so at rest (`hand_offset`), `forearm_twist` of
@@ -958,8 +958,7 @@ pub(super) fn reach(
             let joint = |bone: Entity| Some(Vec3::from(world(bone, &transforms)?.translation));
             let (shoulder, elbow, wrist) =
                 (joint(arm.bicep)?, joint(arm.forearm)?, joint(arm.hand)?);
-            let reach =
-                (shoulder.distance(elbow) + elbow.distance(wrist)) * settings.arm_stretch.max(1.0);
+            let reach = (shoulder.distance(elbow) + elbow.distance(wrist)) * settings.arm_stretch();
             let sane =
                 at.is_finite() && turned.is_finite() && at.distance(shoulder) <= reach * 1.25;
             sane.then_some((at, turned))
@@ -1045,7 +1044,7 @@ pub(super) fn reach(
                                     } else {
                                         own
                                     };
-                                    let most = length * settings.arm_stretch.max(1.0) * REACH_SHARE;
+                                    let most = length * settings.arm_stretch() * REACH_SHARE;
                                     on + way * within_reach(on - shoulder, way, most)
                                 }
                                 _ => on,
@@ -1172,9 +1171,9 @@ pub(super) fn reach(
         // strike far to one side takes the staff out of the other arm's
         // reach): the upper arm, out of sight, takes it.
         let stretch = if gripping.is_some() && places.left_staff {
-            settings.arm_stretch.max(STAFF_STRETCH)
+            settings.arm_stretch().max(STAFF_STRETCH)
         } else {
-            settings.arm_stretch
+            settings.arm_stretch()
         };
         let wrist = match (
             settings.hands_collide >= 0.5 && blade_or_free,
@@ -1797,7 +1796,7 @@ pub(super) fn reach_other(
         forearm: settings.forearm_length,
         scale: 1.0,
         twist: settings.forearm_twist,
-        stretch: settings.arm_stretch,
+        stretch: settings.arm_stretch(),
         length: None,
         steady,
         frame,
