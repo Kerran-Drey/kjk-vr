@@ -391,11 +391,12 @@ pub(super) fn draw_zones(
     settings: Res<VrSettings>,
     controls: Res<vr::VrControls>,
     held: Option<Res<crate::play_view::OwnHeld>>,
-    (presented, own, classic, taken): (
+    (presented, own, classic, taken, belt): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Res<super::classic::ClassicVr>,
         crate::leader_view::Busy,
+        Res<super::belt::Belt>,
     ),
     (heads, grips): (
         Query<&Transform, (With<vr::XrCamera>, Without<super::VrHudCamera>)>,
@@ -448,9 +449,11 @@ pub(super) fn draw_zones(
                 n + 1.0,
             )
         });
+    // The right hand at the belt takes nothing from here (`belt`).
+    let at_belt = zones.grip == Grip::Free && belt.has_hand();
     let hand = grips
         .iter()
-        .find(|(_, tracked)| tracked.0)
+        .find(|(_, tracked)| tracked.0 && !at_belt)
         .map(|(place, _)| place.translation);
     let (Some((_, away, _)), Some(hand), true, false) = (
         body,

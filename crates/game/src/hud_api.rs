@@ -238,6 +238,33 @@ pub struct WheelReleased;
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ActionDuelBar(pub Option<ui::vm::DuelBars>);
 
+/// The first of the action bar's slots that the VR fork's utility belt
+/// shows (from 0: slot 5), and how many.
+pub const BELT_FIRST: usize = 4;
+pub const BELT_SLOTS: usize = 6;
+
+/// An item kind on the utility belt: what its slot of the action bar uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeltItem {
+    pub shelf: sim::combat::items::Shelf,
+    /// The `spells.2da` row of the item the slot uses now, how many are
+    /// left, its icon, and its name with those left.
+    pub row: u16,
+    pub left: u32,
+    pub icon: String,
+    pub name: Vec<u8>,
+    /// Every item of the kind the character has, by row.
+    pub kinds: Vec<u16>,
+    /// The character can use it now.
+    pub ready: bool,
+}
+
+/// The utility belt's items (the VR fork's, `vr_view::belt`, which puts this
+/// in), by the bar's slots from `BELT_FIRST`, written by
+/// `game_action_hud::bar_hud`.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct BeltStock(pub [Option<BeltItem>; BELT_SLOTS]);
+
 /// What the real-time action bar asks of this frame's commands.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BarUse {

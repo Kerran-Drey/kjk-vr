@@ -247,6 +247,13 @@ PAGES = [
    share("commlink_map_solid","Map clearness",0.1,1.0,0.05),
    share("commlink_beam","Map light",0.0,1.0,0.05),
    m("commlink_drop","Map closes at",0.3,1.0,0.05),
+   ("#","Belt and shoulders"),
+   tog("belt","Utility belt"),
+   s("belt_take","Hold to take",0.0,1.5,0.05),
+   ms("belt_jab","Use from",0.5,5.0,0.25),
+   m("belt_out","Belt away",-0.1,0.3,0.01),
+   m("belt_up","Belt up",-0.3,0.4,0.01),
+   tog("shield_buttons","Shield buttons"),
  ]),
  ("options_vr_talk","VR_TALK","VR: Consoles and talk",[
    ("#","Consoles"),

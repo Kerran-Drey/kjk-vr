@@ -64,6 +64,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+mod belt;
 mod body;
 mod bolt_cones;
 mod classic;
@@ -80,7 +81,9 @@ mod powers;
 mod remap;
 mod scheme;
 mod settings;
+mod shoulders;
 mod swings;
+mod waist;
 
 use settings::VrSettings;
 
@@ -158,7 +161,9 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .configure_sets(PostUpdate, vr::HologramsPlaced.after(body::reach))
             .add_systems(
                 Update,
-                commlink::commlink.run_if(resource_exists::<vr::VirtualPad>),
+                (shoulders::shoulders, commlink::commlink)
+                    .chain()
+                    .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<EyeUpscaling>()
             .add_systems(Update, (log_menus, headset_upscaling_note))
@@ -234,10 +239,22 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
                     .after(point_and_click),
             )
             .init_resource::<draw_zones::GripTaken>()
+            .init_resource::<belt::Belt>()
+            .init_resource::<belt::ItemUse>()
+            .init_resource::<belt::Pictures>()
+            .init_resource::<shoulders::Shoulders>()
+            .init_resource::<crate::hud_api::BeltStock>()
+            .init_resource::<crate::grenade_view::OnBelt>()
+            .add_systems(
+                PreUpdate,
+                belt::press_items
+                    .after(crate::hud_api::BarUsed)
+                    .run_if(resource_exists::<vr::VirtualPad>),
+            )
             .init_resource::<draw_each::Drawn>()
             .add_systems(
                 PreUpdate,
-                (draw_zones::draw_zones, draw_each::draw_each)
+                (belt::belt, draw_zones::draw_zones, draw_each::draw_each)
                     .chain()
                     .in_set(crate::pad::Sampled)
                     .after(into_actions)
@@ -587,8 +604,9 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
-    (grip_taken, drawn, aim): (
+    (grip_taken, belt, drawn, aim): (
         Res<draw_zones::GripTaken>,
+        Res<belt::Belt>,
         Res<draw_each::Drawn>,
         Option<ResMut<crate::sim_host::CameraAim>>,
     ),
@@ -630,7 +648,7 @@ fn play_scheme(
         kinds,
         choices,
         classic: classic.on,
-        grip_taken: grip_taken.0,
+        grip_taken: [grip_taken.0[0] || belt.has_grip(), grip_taken.0[1]],
         left_gun: drawn.left_gun,
     };
     let mut out = scheme.step(&controls, &context, dt);
@@ -641,6 +659,11 @@ fn play_scheme(
         && controls.held(vr::Control::LeftTrigger)
         && !controls.held(vr::Control::LeftGrip);
     let attack = crate::settings::Action::Attack;
+    // A medpac or a stim in the hand: no fist.
+    if belt.holds.is_some() && !drawn.left_gun {
+        out.held.retain(|action| *action != attack);
+        out.pressed.retain(|action| *action != attack);
+    }
     let (fires, off_fires) = draw_each::triggers(&drawn, out.held.contains(&attack), left_pulled);
     if fires != out.held.contains(&attack) {
         out.held.retain(|action| *action != attack);

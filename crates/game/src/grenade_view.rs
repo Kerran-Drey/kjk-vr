@@ -110,6 +110,11 @@ struct Live {
 #[derive(Resource, Default)]
 pub struct HeldInHand(pub Option<(SimId, Vec3, Quat, Option<HungFrom>)>);
 
+/// The grenade on the own belt (the VR fork's, `vr_view::belt`): its
+/// `spells.2da` row, the node it hangs from and its place there.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct OnBelt(pub Option<(u16, Entity, Transform)>);
+
 /// The hook a readied grenade hangs from (the VR fork's) and its place in
 /// the hook's frame.
 pub type HungFrom = (Entity, Vec3);
@@ -127,6 +132,9 @@ pub struct GrenadeView {
     /// Each readied grenade in its holder's right hand, by holder: its model
     /// and its row.
     held: BTreeMap<SimId, (Spawned, u16)>,
+    /// The one on the own belt (`OnBelt`): its model, its row, the node it
+    /// was hung from, and the frames it has hung there.
+    belt: Option<(Spawned, u16, Option<Entity>, u32)>,
     /// The grenades drawn in this scene: by whom, when thrown (`dump`).
     drawn: Vec<(SimId, u64)>,
 }
@@ -140,6 +148,7 @@ pub fn install(world: &mut World, installer: Option<Arc<Installer>>) {
         models: BTreeMap::new(),
         live: BTreeMap::new(),
         held: BTreeMap::new(),
+        belt: None,
         drawn: Vec::new(),
     });
 }
@@ -286,7 +295,11 @@ fn draw<H: crate::model_spawn::RenderHub>(
         Option<Res<crate::play_view::ShotTaken>>,
     ),
     visibility: Query<&mut Visibility>,
-    in_hand_hung: (Option<Res<HeldInHand>>, Local<BTreeMap<Entity, Entity>>),
+    in_hand_hung: (
+        Option<Res<HeldInHand>>,
+        Option<Res<OnBelt>>,
+        Local<BTreeMap<Entity, Entity>>,
+    ),
     added_facts_dump_due: (
         ResMut<Added>,
         ResMut<console::DumpFacts>,
@@ -330,7 +343,11 @@ fn draw_with(
         Option<Res<crate::play_view::ShotTaken>>,
     ),
     mut visibility: Query<&mut Visibility>,
-    (in_hand, mut hung): (Option<Res<HeldInHand>>, Local<BTreeMap<Entity, Entity>>),
+    (in_hand, on_belt, mut hung): (
+        Option<Res<HeldInHand>>,
+        Option<Res<OnBelt>>,
+        Local<BTreeMap<Entity, Entity>>,
+    ),
     (mut added, mut facts, dump_due): (
         ResMut<Added>,
         ResMut<console::DumpFacts>,
@@ -346,6 +363,7 @@ fn draw_with(
         // Their entities went with the old scene.
         view.live.clear();
         view.held.clear();
+        view.belt = None;
         view.drawn.clear();
     }
     let Some(installer) = view.installer.clone() else {
@@ -443,6 +461,29 @@ fn draw_with(
             view.held.insert(id, (spawned, row));
         }
     }
+    // The one on the own belt.
+    let wanted = on_belt.as_deref().and_then(|belt| belt.0);
+    if let Some((spawned, row, _, frames)) = &view.belt {
+        // Lost with the body it hung from: made anew.
+        let lost = *frames > 1 && visibility.get(spawned.root).is_err();
+        if lost || wanted.is_none_or(|(now, ..)| now != *row) {
+            if !lost {
+                spawned.despawn(&mut commands);
+            }
+            view.belt = None;
+        }
+    }
+    if let Some((row, ..)) = wanted.filter(|_| view.belt.is_none())
+        && let Some(Loaded::Ready(read)) = table.get(&row).and_then(|name| view.models.get(name))
+        && let Some(spawned) = spawn_model(
+            read,
+            (&mut *models, &mut hazes),
+            (&*scene, root, 1),
+            &mut commands,
+        )
+    {
+        view.belt = Some((spawned, row, None, 0));
+    }
     let now = view_ms(&presented.0) as f32;
     // Where each holder's right hand is drawn and how it turns (game
     // metres), for the grenades readied.
@@ -511,6 +552,19 @@ fn draw_with(
         .next()
         .map(|camera| game_to_bevy().inverse() * camera.translation() / UNIT);
     let mut transforms = posing.p1();
+    if let (Some((_, parent, place)), Some((spawned, _, hung, frames))) = (wanted, &mut view.belt) {
+        *frames += 1;
+        if *hung != Some(parent) {
+            commands.entity(spawned.root).insert(ChildOf(parent));
+            *hung = Some(parent);
+        }
+        if let Ok(mut transform) = transforms.get_mut(spawned.root) {
+            *transform = place;
+        }
+        if let Ok(mut seen) = visibility.get_mut(spawned.root) {
+            *seen = Visibility::Visible;
+        }
+    }
     // A readied grenade is unlit in the hand. It glows yellow from the
     // moment it is primed (`grenades::primed`), as it glows in flight. The
     // player looked through holds the readied grenade up before the eyes,

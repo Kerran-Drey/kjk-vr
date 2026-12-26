@@ -19,13 +19,24 @@ use crate::panel::{PANEL_LAYER, PANEL_TESTED_LAYER, PanelMaterial, on_top_or_tes
 use crate::{LeftAim, XrCamera};
 
 /// What a hologram hangs from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum HoloAt {
     /// The forearm (`VrHolograms::arm`).
     #[default]
     Arm,
     /// Over the forearm, upright and facing the head.
     Above,
+    /// Anywhere else, always facing the head.
+    Near(Near),
+}
+
+/// A place that goes with something, for what hangs there facing the head:
+/// `at` (metres) in the space of a bone or a controller's pose `node` (its
+/// scale left out but for the place), or without one in the play space.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Near {
+    pub node: Option<Entity>,
+    pub at: Vec3,
 }
 
 /// One quad: `place` and `size` in metres where it hangs, its face to +Z.
@@ -70,6 +81,16 @@ pub struct VrHolograms {
     pub above: f32,
     /// Hidden behind what stands nearer (`Piece::tested`).
     pub tested: bool,
+    /// What the belt and the shoulders show, drawn after `quads`: each kept
+    /// by its own system.
+    pub belt: Vec<Holo>,
+    pub shoulders: Vec<Holo>,
+}
+
+impl VrHolograms {
+    fn all(&self) -> impl Iterator<Item = &Holo> {
+        self.quads.iter().chain(&self.belt).chain(&self.shoulders)
+    }
 }
 
 /// Where what hangs over the arm was last placed (the play space), its face
@@ -229,6 +250,19 @@ pub fn facing(from: Vec3, eyes: Vec3) -> Quat {
         .rotation
 }
 
+/// As `facing`, its top towards the top of a head turned `head`: what is
+/// looked down at reads upright however the head is turned.
+pub fn facing_head(from: Vec3, eyes: Vec3, head: Quat) -> Quat {
+    let to = eyes - from;
+    let up = head * Vec3::Y;
+    if to.length_squared() < 1e-6 || to.normalize().cross(up).length() < 0.05 {
+        return facing(from, eyes);
+    }
+    Transform::from_translation(from)
+        .looking_at(from - to, up)
+        .rotation
+}
+
 fn material(holo: &Holo, n: usize, tested: bool) -> PanelMaterial {
     on_top_or_tested(
         StandardMaterial {
@@ -280,7 +314,7 @@ fn show(
             // What hung from them went with them.
             shown.quads.clear();
             shown.beam = None;
-            if wanted.quads.is_empty() {
+            if wanted.all().next().is_none() {
                 hung.0 = None;
                 shown.anchors = None;
                 return;
@@ -305,8 +339,25 @@ fn show(
     commands.entity(anchors[0]).insert(arm);
     let mut over = None;
     let count = eyes.iter().count();
+    let head = eyes.iter().map(|eye| eye.translation).sum::<Vec3>() / count.max(1) as f32;
+    let turn = eyes
+        .iter()
+        .next()
+        .map_or(Quat::IDENTITY, |eye| eye.rotation);
+    // Where a quad is in the play space, if it hangs near something.
+    let play = world_of(root, &transforms, &parents);
+    let near = |near: Near| -> Option<Transform> {
+        let at = match near.node {
+            Some(node) => {
+                let node = world_of(node, &transforms, &parents)?;
+                (play?.inverse() * node).transform_point3(near.at)
+            }
+            None => near.at,
+        };
+        at.is_finite()
+            .then(|| Transform::from_translation(at).with_rotation(facing_head(at, head, turn)))
+    };
     if count > 0 {
-        let head = eyes.iter().map(|eye| eye.translation).sum::<Vec3>() / count as f32;
         let middle = arm.translation + Vec3::Y * wanted.above;
         let any = wanted.quads.iter().any(|holo| holo.at == HoloAt::Above);
         let at = match shown
@@ -383,13 +434,24 @@ fn show(
     }
     for quad in shown
         .quads
-        .drain(wanted.quads.len().min(shown.quads.len())..)
+        .drain(wanted.all().count().min(shown.quads.len())..)
     {
         commands.entity(quad.entity).despawn();
     }
-    let anchor = |at: HoloAt| anchors[usize::from(at == HoloAt::Above)];
+    let anchor = |at: HoloAt| match at {
+        HoloAt::Arm => anchors[0],
+        HoloAt::Above => anchors[1],
+        HoloAt::Near(_) => root,
+    };
+    // Gone for a frame with what it hangs from: nowhere to be seen.
+    let placed = |holo: &Holo| match holo.at {
+        HoloAt::Near(at) => {
+            near(at).map_or(Transform::from_scale(Vec3::ZERO), |at| at * placed(holo))
+        }
+        _ => placed(holo),
+    };
     let mesh = mesh.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)));
-    for (n, holo) in wanted.quads.iter().enumerate() {
+    for (n, holo) in wanted.all().enumerate() {
         let Some(quad) = shown.quads.get_mut(n) else {
             let material = materials.add(material(holo, n, wanted.tested));
             let entity = commands
@@ -413,9 +475,12 @@ fn show(
             continue;
         };
         if quad.holo == *holo {
+            if matches!(holo.at, HoloAt::Near(_)) {
+                commands.entity(quad.entity).insert(placed(holo));
+            }
             continue;
         }
-        if quad.holo.at != holo.at {
+        if anchor(quad.holo.at) != anchor(holo.at) {
             commands
                 .entity(quad.entity)
                 .insert(ChildOf(anchor(holo.at)));
@@ -522,6 +587,47 @@ mod tests {
         app.world_mut().resource_mut::<VrHolograms>().beam = None;
         app.update();
         assert_eq!(quads(&mut app), 2);
+    }
+
+    #[test]
+    fn what_hangs_near_a_controller_goes_with_it_and_faces_the_head() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<PanelMaterial>()
+            .init_asset::<Image>()
+            .add_plugins(HologramPlugin);
+        let root = app
+            .world_mut()
+            .spawn((XrTrackingRoot, Transform::from_xyz(3.0, 0.0, 0.0)))
+            .id();
+        let head = Vec3::new(0.0, 1.7, 0.0);
+        app.world_mut()
+            .spawn((XrCamera(0), Transform::from_translation(head)));
+        let aim = Transform::from_xyz(0.1, 1.0, -0.3);
+        let hand = app.world_mut().spawn((LeftAim, aim, ChildOf(root))).id();
+        app.world_mut().resource_mut::<VrHolograms>().belt = vec![Holo {
+            image: Handle::default(),
+            color: LinearRgba::BLUE,
+            at: HoloAt::Near(Near {
+                node: Some(hand),
+                at: Vec3::new(0.0, 0.05, 0.0),
+            }),
+            place: Transform::default(),
+            size: Vec2::splat(0.1),
+        }];
+        for x in [0.1, 0.4] {
+            let mut place = app.world_mut().entity_mut(hand);
+            place.get_mut::<Transform>().unwrap().translation.x = x;
+            app.update();
+            app.update();
+            let mut query = app.world_mut().query::<(&Mesh3d, &Transform)>();
+            let (_, at) = query.single(app.world()).unwrap();
+            let wanted = Vec3::new(x, 1.05, -0.3);
+            assert!(at.translation.distance(wanted) < 1e-5, "{at:?}");
+            let to = (head - wanted).normalize();
+            assert!((at.rotation * Vec3::Z).distance(to) < 1e-4);
+        }
     }
 
     #[test]

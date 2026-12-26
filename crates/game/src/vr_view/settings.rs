@@ -66,6 +66,12 @@ pub struct VrSettings {
     pub commlink_map_up: f32,
     pub commlink_map_solid: f32,
     pub commlink_drop: f32,
+    pub belt: f32,
+    pub belt_take: f32,
+    pub belt_jab: f32,
+    pub belt_out: f32,
+    pub belt_up: f32,
+    pub shield_buttons: f32,
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
@@ -254,6 +260,12 @@ impl Default for VrSettings {
             commlink_map_up: 0.0,
             commlink_map_solid: 0.0,
             commlink_drop: 0.0,
+            belt: 0.0,
+            belt_take: 0.0,
+            belt_jab: 0.0,
+            belt_out: 0.0,
+            belt_up: 0.0,
+            shield_buttons: 0.0,
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
@@ -407,7 +419,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 174] = [
+const KEYS: [Key; 180] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -666,6 +678,48 @@ const KEYS: [Key; 174] = [
         default: 0.55,
         range: (0.3, 1.0),
         field: |s| &mut s.commlink_drop,
+    },
+    Key {
+        name: "belt",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. Throw a grenade with the right trigger. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.belt,
+    },
+    Key {
+        name: "belt_take",
+        about: "How long (seconds) you must hold the right grip to take an item from the belt. A shorter hold with a move to the side changes the item. Increase this value if you take an item when you want to change it.",
+        default: 0.35,
+        range: (0.0, 1.5),
+        field: |s| &mut s.belt_take,
+    },
+    Key {
+        name: "belt_jab",
+        about: "How fast (metres per second) you must move your hand to your body to use a medpac or a stim. Increase this value if you use an item by accident.",
+        default: 1.5,
+        range: (0.5, 5.0),
+        field: |s| &mut s.belt_jab,
+    },
+    Key {
+        name: "belt_out",
+        about: "Moves the belt items away from your body (metres). Increase this value if you cannot see the items when you look down.",
+        default: 0.0,
+        range: (-0.1, 0.3),
+        field: |s| &mut s.belt_out,
+    },
+    Key {
+        name: "belt_up",
+        about: "Moves the belt items up (metres). A value below 0 moves them down.",
+        default: 0.0,
+        range: (-0.3, 0.4),
+        field: |s| &mut s.belt_up,
+    },
+    Key {
+        name: "shield_buttons",
+        about: "Shield buttons on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. The right shoulder starts the energy shield on your right arm. The left shoulder starts the shield on your left arm. Push a button with the finger of your other hand. The controller vibrates when your finger is near a button. An arm without a shield has no button.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.shield_buttons,
     },
     Key {
         name: "crosshair",
@@ -1649,7 +1703,7 @@ const LAYOUT: &str = "# kjk VR settings (layout 3).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 22] = [
+const CHAPTERS: [(&str, &[&str]); 23] = [
     (
         "Comfort and view",
         &[
@@ -1745,6 +1799,17 @@ const CHAPTERS: [(&str, &[&str]); 22] = [
             "commlink_map_solid",
             "commlink_beam",
             "commlink_drop",
+        ],
+    ),
+    (
+        "Utility belt and shield buttons",
+        &[
+            "belt",
+            "belt_take",
+            "belt_jab",
+            "belt_out",
+            "belt_up",
+            "shield_buttons",
         ],
     ),
     (
@@ -2237,6 +2302,10 @@ fn menu(
     let mut shown = false;
     if !ui.vm.vr {
         ui.vm.vr = true;
+    }
+    let belt = settings.belt >= 0.5;
+    if ui.vm.belt != belt {
+        ui.vm.belt = belt;
     }
     let mut now = *settings;
     for entry in &KEYS {

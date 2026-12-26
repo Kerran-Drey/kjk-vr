@@ -5,8 +5,9 @@
 
 use bevy::prelude::*;
 use kjk_game::hud_api::{
-    ActiveRules, BAR, BarUse, HudShown, OwnSeat, PAD_BAR, PresentedSnapshot, Prompts, SceneSwap,
-    Ui, UiStepped, body_sheet, described_row, hud_installed, item_icon,
+    ActiveRules, BAR, BELT_FIRST, BarUse, BeltItem, BeltStock, HudShown, OwnSeat, PAD_BAR,
+    PresentedSnapshot, Prompts, SceneSwap, Ui, UiStepped, body_sheet, described_row, hud_installed,
+    item_icon,
 };
 use sim::combat::{force, items};
 use sim::traps::LaidKit;
@@ -27,8 +28,66 @@ impl Plugin for BarHudPlugin {
                 .after(HudShown)
                 .before(console::ConsoleQueue)
                 .before(UiStepped),
+        )
+        .add_systems(
+            Update,
+            show_belt
+                .run_if(resource_exists::<BeltStock>)
+                .run_if(resource_exists::<PresentedSnapshot>)
+                .after(HudShown)
+                .before(UiStepped),
         );
     }
+}
+
+/// The VR fork's utility belt: the grenades, medpacs and stims in the bar's
+/// slots from `BELT_FIRST` (`BeltStock`).
+fn show_belt(
+    presented: Res<PresentedSnapshot>,
+    (own, swap): (Option<Res<OwnSeat>>, Option<Res<SceneSwap>>),
+    picking: Option<Res<Picking>>,
+    mut ui: Option<ResMut<Ui>>,
+    mut belt: ResMut<BeltStock>,
+) {
+    use sim::combat::bar::Content;
+    use sim::combat::items::Shelf;
+    let snapshot = presented.0.current();
+    let found = own.zip(swap).zip(ui.as_deref_mut());
+    let found = found.and_then(|((own, swap), ui)| {
+        with_bar(snapshot, own.0, &swap.level, |means, _| {
+            let library = swap.level.scripts();
+            let (sheet, fighter) = (&means.sheet, means.fighter);
+            let kinds = kinds(snapshot, means.me, sheet, fighter, library);
+            let identity = (means.me, sheet, fighter);
+            let (chosen, _) = chosen_items(snapshot, identity, library, picking.as_deref());
+            let stock = Stock {
+                chosen: &chosen,
+                mine: None,
+                devices: &[],
+            };
+            let mut slots = sheet.bar.slots().iter().skip(BELT_FIRST);
+            std::array::from_fn(|_| {
+                let content = (*slots.next()?)?;
+                let Content::Item(shelf @ (Shelf::Grenade | Shelf::Medpac | Shelf::Stim)) = content
+                else {
+                    return None;
+                };
+                let now = chosen[shelf as usize].as_ref()?;
+                let mut name = item_name(ui, now).unwrap_or_default();
+                name.extend(format!("  x{}", now.left).into_bytes());
+                Some(BeltItem {
+                    shelf,
+                    row: now.row,
+                    left: now.left,
+                    icon: bar_icon(ui.assets.as_mut()?, content, sheet, stock)?,
+                    name,
+                    kinds: kinds[shelf as usize].iter().map(|kind| kind.row).collect(),
+                    ready: usable(content, means),
+                })
+            })
+        })
+    });
+    belt.set_if_neq(BeltStock(found.unwrap_or_default()));
 }
 
 /// What the label says (`pick_view::Picking::label`).

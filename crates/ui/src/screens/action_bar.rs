@@ -95,6 +95,25 @@ const STRETCHED: i32 = 2;
 const SETUP_TITLE: &str = "Action bar";
 const SETUP_HELP: &str =
     "Drag a power, feat attack or item onto a slot to put it on the action bar.";
+const BELT_HELP: &str = "Drag a power, feat attack or item onto a slot of the action bar. \
+    Drag grenades, medpacs or stims onto the utility belt. They then hang on your character's \
+    belt, and you take them from there with your right hand.";
+/// What the info box says first of a belt slot, and while something that may
+/// not go there is dragged or chosen.
+const BELT_SLOT: &str = "This slot hangs on your character's belt. Put your empty right hand on \
+    the item, hold the grip and pull it away.";
+const BELT_ONLY: &str = "This can only go on the action bar. The utility belt holds grenades, \
+    medpacs and stims.";
+/// The names over the page's two rows of slots, and the belt's frame: with
+/// the utility belt on.
+const BAR_NAME: (&str, &str) = ("LBL_BARNAME", "Action bar");
+const BELT_NAME: (&str, &str) = ("LBL_BELTNAME", "Utility belt");
+const BELT_FRAME: &str = "LBL_BELTFRAME";
+/// The gap between the cross and the belt, the belt's frame round its slots,
+/// and the least gap between two of them (layout pixels).
+const BELT_GAP: i32 = 16;
+const BELT_RIM: i32 = 5;
+const BELT_SLOT_GAP: i32 = 3;
 const SETUP_NOTHING: &str = "This character has nothing to put on the action bar.";
 const SETUP_OTHERS: &str = "Another player sets up this character's action bar.";
 const HIDDEN_FROM_WHEEL: &str = "This power is hidden from the wheel.";
@@ -179,14 +198,51 @@ fn pick_of(tag: &str, prefix: &str) -> Option<(usize, usize)> {
     Some((group.parse().ok()?, at.parse().ok()?))
 }
 
-/// How many slots the page shows. While a controller plays (`pad`), it
-/// shows the first four. While the keyboard plays, it shows all ten.
-fn shown_slots(pad: bool) -> usize {
-    if pad {
+/// How many slots the page shows. While a controller plays, it shows the
+/// first four. While the keyboard plays, it shows all ten, and so it does
+/// with the utility belt (`ViewModel::belt`), whose slots the last six are.
+fn shown_slots(vm: &ViewModel) -> usize {
+    if vm.pad_playing && !vm.belt {
         CROSS_SLOTS
     } else {
         SETUP_SLOTS as usize
     }
+}
+
+/// Whether `slot` hangs on the utility belt.
+fn on_belt(vm: &ViewModel, slot: usize) -> bool {
+    vm.belt && slot >= CROSS_SLOTS
+}
+
+/// Whether `content` may go in `slot`: the utility belt holds medpacs, stims
+/// and grenades (their places in `sim::combat::items::Shelf`) alone.
+fn may_hold(vm: &ViewModel, slot: usize, content: BarContent) -> bool {
+    !on_belt(vm, slot) || matches!(content, BarContent::Item(0 | 1 | 3))
+}
+
+/// The changes that put `content` in `slot`; none where it may not go. The
+/// game swaps the two slots of a content already on the bar: what would
+/// come to the belt so, and may not hang there, leaves the bar.
+fn put_edits(vm: &ViewModel, slot: usize, content: BarContent) -> Vec<BarEdit> {
+    if slot >= shown_slots(vm) || !may_hold(vm, slot, content) {
+        return Vec::new();
+    }
+    let put = BarEdit::Put {
+        slot: slot as u8,
+        content,
+    };
+    let contents = vm
+        .bar_setup
+        .as_ref()
+        .map_or(&[][..], |view| &view.contents[..]);
+    let from = contents.iter().position(|held| *held == Some(content));
+    let comes = contents.get(slot).copied().flatten();
+    let bad = from
+        .zip(comes)
+        .filter(|(from, comes)| *from != slot && !may_hold(vm, *from, *comes));
+    std::iter::once(put)
+        .chain(bad.map(|(from, _)| BarEdit::Clear { slot: from as u8 }))
+        .collect()
 }
 
 /// What the page's layout is shaped for. `counts` is how many icons each
@@ -196,6 +252,9 @@ fn shown_slots(pad: bool) -> usize {
 struct Shape {
     counts: [usize; 3],
     pad: bool,
+    /// The utility belt is on: the first four slots stand in the cross
+    /// whatever plays, and the last six in a frame of their own beside it.
+    belt: bool,
 }
 
 /// The icons of each group, in the order `GROUPS` names them.
@@ -321,13 +380,11 @@ impl ActionBar {
     /// Puts the focused grid icon in `slot`. A slot that the page does not
     /// show is left alone.
     fn put(&self, slot: usize, vm: &ViewModel, out: &mut Vec<Intent>) {
-        if slot >= shown_slots(vm.pad_playing) {
-            return;
-        }
         let chosen = vm.bar_setup.as_ref().and_then(|view| self.chosen(view));
         if let Some((content, ..)) = chosen {
-            let slot = slot as u8;
-            ActionBar::send(vm, BarEdit::Put { slot, content }, out);
+            for edit in put_edits(vm, slot, content) {
+                ActionBar::send(vm, edit, out);
+            }
         }
     }
 
@@ -374,19 +431,16 @@ impl ActionBar {
         }
         let target = under
             .and_then(|tag| slot_of(tag, SLOT))
-            .filter(|slot| *slot < shown_slots(vm.pad_playing));
-        let edit = match (what, target) {
+            .filter(|slot| *slot < shown_slots(vm));
+        let edits = match (what, target) {
+            (Dragged::Slot(from, _), Some(slot)) if from == slot => return,
             (Dragged::Pick(content), Some(slot)) | (Dragged::Slot(_, content), Some(slot)) => {
-                BarEdit::Put {
-                    slot: slot as u8,
-                    content,
-                }
+                put_edits(vm, slot, content)
             }
-            (Dragged::Slot(slot, _), None) => BarEdit::Clear { slot: slot as u8 },
+            (Dragged::Slot(slot, _), None) => vec![BarEdit::Clear { slot: slot as u8 }],
             (Dragged::Pick(_), None) => return,
         };
-        if !matches!((what, edit), (Dragged::Slot(from, _), BarEdit::Put { slot, .. }) if from == usize::from(slot))
-        {
+        for edit in edits {
             ActionBar::send(vm, edit, out);
         }
     }
@@ -439,6 +493,8 @@ impl ActionBar {
             SETUP_OTHERS
         } else if view.powers.is_empty() && view.feats.is_empty() && view.items.is_empty() {
             SETUP_NOTHING
+        } else if vm.belt {
+            BELT_HELP
         } else {
             SETUP_HELP
         }
@@ -450,6 +506,22 @@ impl ActionBar {
     /// buttons are named as the controller in use names them. None while
     /// the keyboard plays, and none on a bar that another player sets up.
     fn pad_hint(&self, vm: &ViewModel) -> Option<String> {
+        let moved = match &self.drag {
+            Some(drag) => {
+                let (Dragged::Pick(content) | Dragged::Slot(_, content)) = drag.what;
+                Some(content)
+            }
+            None => self.held,
+        };
+        if moved.is_some_and(|content| !may_hold(vm, CROSS_SLOTS, content)) {
+            return Some(BELT_ONLY.into());
+        }
+        if let Some(SetupFocus::Slot(slot)) = self.named
+            && moved.is_none()
+            && on_belt(vm, slot)
+        {
+            return Some(BELT_SLOT.into());
+        }
         if !vm.pad_playing || !dresses(vm) {
             return None;
         }
@@ -483,7 +555,12 @@ impl Page for ActionBar {
         let tag = control.tag.as_str();
         let view = vm.bar_setup.as_ref().unwrap_or(&NO_SETUP);
         // Slots 4 to 9 are hidden while a controller plays.
-        let slots = &view.slots[..view.slots.len().min(shown_slots(vm.pad_playing))];
+        let slots = &view.slots[..view.slots.len().min(shown_slots(vm))];
+        for (name, words) in [BAR_NAME, BELT_NAME] {
+            if tag == name {
+                return text(words);
+            }
+        }
         if let Some(slot) = slot_of(tag, SLOT) {
             return shown(slot < slots.len());
         }
@@ -576,18 +653,26 @@ impl Page for ActionBar {
                 // the slots. It goes to the first empty slot shown, or to
                 // slot 1 when every slot is full.
                 if self.held.is_some() && (self.keyed || vm.pad_playing) {
-                    let shown = shown_slots(vm.pad_playing);
+                    let shown = shown_slots(vm);
                     let empty = view.and_then(|view| {
-                        (view.contents.iter().take(shown)).position(|content| content.is_none())
+                        (view.contents.iter().take(shown).enumerate())
+                            .find(|(slot, content)| {
+                                let held = self.held.is_none_or(|held| may_hold(vm, *slot, held));
+                                content.is_none() && held
+                            })
+                            .map(|(slot, _)| slot)
                     });
                     self.from = Some(tag.to_string());
                     self.jump = Some(format!("{SLOT}{}", empty.unwrap_or(0)));
                 }
             }
             Some(SetupFocus::Slot(slot)) => {
-                if let Some(content) = self.held.take() {
-                    let slot = slot as u8;
-                    ActionBar::send(vm, BarEdit::Put { slot, content }, out);
+                // One the slot may not hold stays chosen for another slot.
+                if let Some(content) = self.held.filter(|held| may_hold(vm, slot, *held)) {
+                    self.held = None;
+                    for edit in put_edits(vm, slot, content) {
+                        ActionBar::send(vm, edit, out);
+                    }
                     self.jump = self.from.take();
                 }
             }
@@ -614,7 +699,8 @@ impl Page for ActionBar {
         let view = vm.bar_setup.as_ref();
         self.now = Shape {
             counts: view.map_or([0; 3], |view| picks(view).map(|icons| icons.len())),
-            pad: vm.pad_playing,
+            pad: vm.pad_playing || vm.belt,
+            belt: vm.belt,
         };
         // With no icons yet, the first slot, which every shape has.
         self.first = (self.now.counts.iter().position(|count| *count > 0))
@@ -743,14 +829,18 @@ impl Page for ActionBar {
         // draws a slot dimmed, and the frame keeps its focused look. Slots 4
         // and 5 are not drawn while a controller plays.
         let slots: Vec<_> = (view.slots.iter().enumerate())
-            .take(shown_slots(vm.pad_playing))
+            .take(shown_slots(vm))
             .filter_map(|(at, slot)| {
                 let frame = gui.find(&format!("{SLOT}{at}"))?;
                 let icon = gui.find(&format!("{SLOT_ICON}{at}"))?;
-                let shown = BarSlot {
+                let mut shown = BarSlot {
                     dim: false,
                     ..slot.clone()
                 };
+                // The belt's slots have no key: the hand takes from them.
+                if on_belt(vm, at) {
+                    shown.key = crate::vm::KeyLabel::default();
+                }
                 let mut framed = self.state(frame, vm);
                 framed.focused = self.focus == Some(SetupFocus::Slot(at));
                 Some((shown, [(frame, framed), (icon, self.state(icon, vm))]))
@@ -838,16 +928,23 @@ impl Page for ActionBar {
         };
         let placed = grid.lay_out(self.shaped);
         // An icon moves with its frame. A group label is placed itself.
-        let frame_of = |tag: &str| match slot_of(tag, GROUP_LABEL) {
-            Some(_) => tag.to_string(),
-            None => tag.replacen("LBL_", "BTN_", 1),
+        let own_place = |tag: &str| {
+            slot_of(tag, GROUP_LABEL).is_some()
+                || [BAR_NAME.0, BELT_NAME.0, BELT_FRAME].contains(&tag)
+        };
+        let frame_of = |tag: &str| {
+            if own_place(tag) {
+                tag.to_string()
+            } else {
+                tag.replacen("LBL_", "BTN_", 1)
+            }
         };
         let moves: Vec<(usize, Rect)> = (gui.controls.iter().enumerate())
             .filter_map(|(at, control)| {
                 let (_, to) = placed
                     .iter()
                     .find(|(tag, _)| *tag == frame_of(&control.tag))?;
-                if control.tag.starts_with("LBL_") && slot_of(&control.tag, GROUP_LABEL).is_none() {
+                if control.tag.starts_with("LBL_") && !own_place(&control.tag) {
                     // An icon moves with its frame and keeps its size.
                     let from = extent(&frame_of(&control.tag))?;
                     let Rect { left, top, .. } = control.extent;
@@ -977,7 +1074,16 @@ impl Page for ActionBar {
                 width: side,
                 height: side,
             };
-            let (icon, at) = if let Some(at) = slot_of(&tag, SLOT) {
+            let belt_slot = self.shaped.belt && slot_of(&tag, SLOT) >= Some(CROSS_SLOTS);
+            let (icon, at) = if let Some(at) = slot_of(&tag, SLOT).filter(|_| belt_slot) {
+                // Square, as the grid's icons: no slot of the HUD.
+                let side = extent.width - 2 * PICK_INSET;
+                push(gui, framed(tag, extent, PICK_COLOR.map(square)));
+                (
+                    format!("{SLOT_ICON}{at}"),
+                    inside(PICK_INSET, PICK_INSET, side),
+                )
+            } else if let Some(at) = slot_of(&tag, SLOT) {
                 let frames = [picture(HUD_SLOT.0), picture(HUD_SLOT.1)];
                 push(gui, framed(tag, extent, frames));
                 (
@@ -992,6 +1098,17 @@ impl Page for ActionBar {
                     format!("{PICK_ICON}{group}_{at}"),
                     inside(PICK_INSET, PICK_INSET, side),
                 )
+            } else if tag == BELT_FRAME {
+                let frame = framed(tag, extent, PICK_COLOR.map(square));
+                push(
+                    gui,
+                    Control {
+                        kind: ControlKind::Label,
+                        hilight: None,
+                        ..frame
+                    },
+                );
+                continue;
             } else {
                 push(gui, label(tag, extent));
                 continue;
@@ -1057,6 +1174,8 @@ impl Grid {
             height,
         };
         let [slot_wide, slot_tall] = self.slot;
+        // The names over the slots, with the belt.
+        let named = if shape.belt { self.label } else { 0 };
         // Each slot's left and top from the slots' top left corner, and
         // how tall the slots stand together.
         let (places, slots_tall): (Vec<[i32; 2]>, i32) = if shape.pad {
@@ -1074,12 +1193,45 @@ impl Grid {
             .map(|(at, &[left, top])| {
                 (
                     format!("{SLOT}{at}"),
-                    rect(self.left + left, self.top + top, slot_wide, slot_tall),
+                    rect(
+                        self.left + left,
+                        self.top + named + top,
+                        slot_wide,
+                        slot_tall,
+                    ),
                 )
             })
             .collect();
+        if shape.belt {
+            let scaled = |size: i32| size * self.side / PICK_SIDE;
+            let (rim, gap) = (scaled(BELT_RIM), scaled(BELT_SLOT_GAP));
+            let cross_wide = 3 * slot_wide + 2 * self.cross_gap;
+            let slots = SETUP_SLOTS - CROSS_SLOTS as i32;
+            let left = self.left + cross_wide + scaled(BELT_GAP) + rim;
+            let room = self.left + self.wide - rim - left;
+            let side = ((room - (slots - 1) * gap) / slots).min(slot_wide).max(1);
+            // The row in the middle of the cross's height.
+            let top = self.top + named + (slots_tall - side) / 2;
+            let row = slots * side + (slots - 1) * gap;
+            let name = rect(self.left, self.top, cross_wide, self.label);
+            placed.push((BAR_NAME.0.into(), name));
+            let name = rect(
+                left - rim,
+                top - rim - self.label,
+                row + 2 * rim,
+                self.label,
+            );
+            placed.push((BELT_NAME.0.into(), name));
+            // The frame first: its slots stand on it.
+            let frame = rect(left - rim, top - rim, row + 2 * rim, side + 2 * rim);
+            placed.insert(0, (BELT_FRAME.into(), frame));
+            for at in 0..slots {
+                let slot = rect(left + at * (side + gap), top, side, side);
+                placed.push((format!("{SLOT}{}", at + CROSS_SLOTS as i32), slot));
+            }
+        }
         let columns = (self.wide / self.side).max(1);
-        let mut y = self.top + slots_tall + self.gap;
+        let mut y = self.top + named + slots_tall + self.gap;
         let counts = shape.counts;
         for (group, count) in counts.iter().enumerate().filter(|(_, count)| **count > 0) {
             let tag = format!("{GROUP_LABEL}{group}");
@@ -1095,5 +1247,127 @@ impl Grid {
             y += lines * self.side + self.gap;
         }
         placed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GRENADES: BarContent = BarContent::Item(3);
+    const POWER: BarContent = BarContent::Power(12);
+
+    fn with(contents: &[(usize, BarContent)]) -> ViewModel {
+        let mut view = BarSetupView {
+            contents: vec![None; SETUP_SLOTS as usize],
+            ..BarSetupView::default()
+        };
+        for (slot, content) in contents {
+            view.contents[*slot] = Some(*content);
+        }
+        ViewModel {
+            belt: true,
+            bar_setup: Some(view),
+            ..ViewModel::default()
+        }
+    }
+
+    #[test]
+    fn the_utility_belt_holds_grenades_medpacs_and_stims_alone() {
+        let vm = with(&[]);
+        for content in [BarContent::Item(0), BarContent::Item(1), GRENADES] {
+            assert_eq!(put_edits(&vm, 4, content).len(), 1, "{content:?}");
+        }
+        let others = [
+            POWER,
+            BarContent::Item(2),
+            BarContent::Item(4),
+            BarContent::Mine,
+            BarContent::Feat(1),
+            BarContent::Stealth,
+        ];
+        for content in others {
+            assert!(put_edits(&vm, 9, content).is_empty(), "{content:?}");
+            assert_eq!(put_edits(&vm, 3, content).len(), 1, "{content:?}");
+        }
+        // Without the belt they are the bar's own.
+        let flat = ViewModel { belt: false, ..vm };
+        assert_eq!(put_edits(&flat, 9, POWER).len(), 1);
+    }
+
+    #[test]
+    fn nothing_swaps_onto_the_belt_that_may_not_hang_there() {
+        // Grenades from the belt onto a power: the power leaves the bar.
+        let vm = with(&[(1, POWER), (5, GRENADES)]);
+        let put = BarEdit::Put {
+            slot: 1,
+            content: GRENADES,
+        };
+        assert_eq!(
+            put_edits(&vm, 1, GRENADES),
+            [put, BarEdit::Clear { slot: 5 }]
+        );
+        // Onto medpacs, or within the belt: a plain swap.
+        let vm = with(&[(1, BarContent::Item(0)), (5, GRENADES)]);
+        assert_eq!(put_edits(&vm, 1, GRENADES), [put]);
+        assert_eq!(put_edits(&vm, 7, GRENADES).len(), 1);
+    }
+
+    #[test]
+    fn the_belts_slots_stand_beside_the_cross_in_their_frame() {
+        let grid = Grid {
+            left: 20,
+            top: 100,
+            wide: 370,
+            slot: [38, 63],
+            slot_gap: SLOT_GAP,
+            cross_gap: CROSS_GAP,
+            side: PICK_SIDE,
+            label: LABEL_TALL,
+            gap: GROUP_GAP,
+        };
+        let shape = Shape {
+            counts: [9, 3, 6],
+            pad: true,
+            belt: true,
+        };
+        let placed = grid.lay_out(shape);
+        let find = |tag: &str| {
+            let (_, rect) = placed.iter().find(|(of, _)| of == tag).unwrap();
+            [
+                rect.left,
+                rect.top,
+                rect.left + rect.width,
+                rect.top + rect.height,
+            ]
+        };
+        let frame = find(BELT_FRAME);
+        let crossed = (0..CROSS_SLOTS).map(|n| find(&format!("{SLOT}{n}")));
+        let right = crossed.clone().map(|slot| slot[2]).max().unwrap();
+        let bottom = crossed.map(|slot| slot[3]).max().unwrap();
+        assert!(frame[0] > right, "clear of the cross");
+        assert!(frame[2] <= 390, "clear of the info box: {frame:?}");
+        let mut last = frame[0];
+        for n in CROSS_SLOTS..SETUP_SLOTS as usize {
+            let slot = find(&format!("{SLOT}{n}"));
+            assert!(slot[0] > last && slot[2] < frame[2], "{slot:?}");
+            assert!(slot[1] > frame[1] && slot[3] < frame[3]);
+            assert!(slot[2] - slot[0] >= 28, "large enough to point at");
+            last = slot[2];
+        }
+        assert!(find("LBL_GROUP0")[1] >= bottom, "the grid under them");
+        assert!(find(BAR_NAME.0)[3] <= find("BTN_BARSLOT3")[1]);
+        assert_eq!(find(BELT_NAME.0)[3], frame[1]);
+        // Without the belt, the cross alone, where it was.
+        let plain = grid.lay_out(Shape {
+            belt: false,
+            ..shape
+        });
+        assert!(!plain.iter().any(|(tag, _)| tag == "BTN_BARSLOT4"));
+        assert!(
+            plain
+                .iter()
+                .any(|(tag, at)| tag == "BTN_BARSLOT3" && at.top == 100)
+        );
     }
 }

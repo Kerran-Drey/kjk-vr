@@ -95,6 +95,14 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - The bright points on the map are the notes of the menu's map. Push a point with your right index finger to see its name. Push it again, or push an empty part of the map, to hide the name.
   - The buttons are off while you hold a weapon with two hands.
   - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
+- **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 5 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
+  - Put your empty right hand on an item (the controller vibrates, and its name shows). Hold the right grip and pull the item away. A click tells you that it is in your hand.
+  - **Grenades:** throw as before (hold the right trigger, throw, let go).
+  - **Medpacs and stims** are hologram icons. With one in your hand, move your hand very fast to your body to use it. A red flash and two vibrations tell you that you cannot use it now (for example, a stim is already active).
+  - **Change the item:** put your hand on it, hold the right grip for a moment and move your hand to the side (right: next, left: previous).
+  - **Put it back:** press the right grip at the belt.
+  - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
+- **Shield buttons** (on by default): a hologram button on each shoulder whose arm has an energy shield equipped. Push it with the finger of your other hand to start that shield. Your controller vibrates when your finger is near. The button of an active shield is lit; a second shield can start only when the first one ends.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 

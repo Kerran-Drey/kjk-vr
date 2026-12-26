@@ -194,13 +194,14 @@ pub(super) fn draw_each(
     settings: Res<VrSettings>,
     controls: Res<vr::VrControls>,
     held: Option<Res<crate::play_view::OwnHeld>>,
-    (presented, own, swap, classic, taken, both): (
+    (presented, own, swap, classic, taken, both, belt): (
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
         Res<super::classic::ClassicVr>,
         crate::leader_view::Busy,
         Res<super::hands::TwoHanded>,
+        Res<super::belt::Belt>,
     ),
     (heads, grips): (
         Query<&Transform, (With<vr::XrCamera>, Without<super::VrHudCamera>)>,
@@ -294,7 +295,9 @@ pub(super) fn draw_each(
     let tied = fighter.saber.thrown.is_some() || fighter.saber.lock.is_some();
     let rests = busy || tied || head.2 <= 0.0 || !fighter.alive();
     for (n, hand) in hands.into_iter().enumerate() {
-        let Some(hand) = hand.filter(|_| !rests) else {
+        // The right hand at the belt takes nothing from here (`belt`).
+        let at_belt = n == 0 && each.grips[0] == Grip::Free && belt.has_hand();
+        let Some(hand) = hand.filter(|_| !rests && !at_belt) else {
             each.grips[n] = Grip::Free;
             each.moving[n] = None;
             continue;

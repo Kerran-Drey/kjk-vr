@@ -2633,6 +2633,9 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.commlink_map_up"
         | "vr.commlink_map_solid"
         | "vr.commlink_drop" => number("vr.commlink") == Some(0),
+        "vr.belt_take" | "vr.belt_jab" | "vr.belt_out" | "vr.belt_up" => {
+            number("vr.belt") == Some(0)
+        }
         "vr.grip_each" | "vr.grip_zone" | "vr.grip_rumble" | "vr.grip_zones_reset" => {
             number("vr.grip_draw") == Some(0)
         }
@@ -3487,6 +3490,22 @@ mod vr_tests {
             vm.settings.insert("vr.grip_draw".into(), on.into());
             assert!(by_hand.iter().all(|key| vr_greyed(&vm, key) == greyed));
             assert!(!vr_greyed(&vm, "vr.grip_draw"));
+        }
+    }
+
+    #[test]
+    fn the_belts_rows_are_greyed_while_it_is_off() {
+        let mut vm = ViewModel::default();
+        let rows: Vec<&str> = page_keys("options_vr_wrist")
+            .into_iter()
+            .filter(|key| key.starts_with("vr.belt_"))
+            .collect();
+        assert_eq!(rows.len(), 4);
+        for (on, greyed) in [("0", true), ("1", false)] {
+            vm.settings.insert("vr.belt".into(), on.into());
+            assert!(rows.iter().all(|key| vr_greyed(&vm, key) == greyed));
+            assert!(!vr_greyed(&vm, "vr.belt"));
+            assert!(!vr_greyed(&vm, "vr.shield_buttons"));
         }
     }
 

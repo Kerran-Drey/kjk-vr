@@ -1920,6 +1920,9 @@ pub struct ViewModel {
     pub pad_hints_hidden: bool,
     /// A VR build (the fork's): the options' Virtual Reality button shows.
     pub vr: bool,
+    /// The VR fork's utility belt is on: the action bar's slots 5 to 10 hang
+    /// on the character's belt, and the bar setup page shows them so.
+    pub belt: bool,
     /// Words for settings that are not KOTOR 2's, by key (the VR fork's,
     /// each vr.ini key's own), for the options' description box
     /// (`options::Help::Setting`).

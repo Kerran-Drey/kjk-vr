@@ -68,7 +68,7 @@ fn under(ir: &ModelIr, mut at: usize, top: usize) -> bool {
 /// The surface that goes with node `bone`, in its space, as points close
 /// together (`CLOSE_M`): the triangles of a skin's vertices that are mostly
 /// the bone's, and of the rigid pieces under it (but not under `but`).
-fn points_of(ir: &ModelIr, bone: usize, but: Option<usize>) -> Vec<Vec3> {
+pub(super) fn points_of(ir: &ModelIr, bone: usize, but: Option<usize>) -> Vec<Vec3> {
     let into = to_mat4(&ir.nodes[bone].world).inverse();
     let mut points = Vec::new();
     for mesh in &ir.meshes {

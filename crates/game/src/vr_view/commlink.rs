@@ -37,9 +37,9 @@ use super::settings::VrSettings;
 
 /// The hologram's colour, and that of its lit parts.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Scheme {
-    base: Vec3,
-    lit: Vec3,
+pub(super) struct Scheme {
+    pub base: Vec3,
+    pub lit: Vec3,
 }
 
 /// KOTOR 1's blue, and KOTOR 2's green.
@@ -52,11 +52,11 @@ const GREEN: Scheme = Scheme {
     lit: Vec3::new(0.78, 1.0, 0.92),
 };
 /// A refusal's.
-const RED: Vec3 = Vec3::new(1.0, 0.2, 0.15);
+pub(super) const RED: Vec3 = Vec3::new(1.0, 0.2, 0.15);
 
 impl Scheme {
     /// As `commlink_color` says: 0 the game's own, 1 blue, 2 green.
-    fn of(color: f32, game: vfs::Game) -> Scheme {
+    pub(super) fn of(color: f32, game: vfs::Game) -> Scheme {
         match color.round() as i32 {
             1 => BLUE,
             2 => GREEN,
@@ -65,6 +65,9 @@ impl Scheme {
         }
     }
 }
+
+/// How an item's icon is lifted: the power its brightness is taken to.
+const ITEM_LIFT: f32 = 0.6;
 
 /// The gap between two buttons, as a share of a button.
 const GAP: f32 = 0.2;
@@ -202,10 +205,15 @@ pub(super) struct Commlink {
     /// The note under the finger (`MapView::notes`).
     near_note: Option<usize>,
     chosen: Option<Label>,
+    /// The drawn right index finger's end (the play space), as last known.
+    pub(super) tip: Option<Vec3>,
+    /// The empty right hand is to point this frame, for another's button
+    /// (`shoulders`).
+    pub(super) asked: bool,
 }
 
-/// The note chosen, its words drawn.
-struct Label {
+/// Words drawn on dark glass: a map note's, an item's name.
+pub(super) struct Label {
     note: MapNoteView,
     words: Handle<Image>,
     pane: Handle<Image>,
@@ -214,7 +222,7 @@ struct Label {
 }
 
 /// 0 at `from`, 1 at `to`, smooth between.
-fn between([from, to]: [f32; 2], at: f32) -> f32 {
+pub(super) fn between([from, to]: [f32; 2], at: f32) -> f32 {
     let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -341,6 +349,10 @@ fn square(x: f32, y: f32, half: f32, round: f32) -> f32 {
 }
 
 /// A button's plate: a faint pane, a bright rim, a glow inside it.
+pub(super) fn plate_image() -> Image {
+    shape(plate)
+}
+
 fn plate(x: f32, y: f32) -> f32 {
     let out = square(x, y, 0.92, 0.28);
     let pane = edge(-out) * 0.16;
@@ -419,6 +431,21 @@ fn outline(pixels: &Pixels) -> Option<Image> {
     Some(image(pixels.width, pixels.height, |x, y| {
         shades[(y * pixels.width + x) as usize] / most
     }))
+}
+
+/// The game's icon `name` as a hologram's picture.
+pub(super) fn picture(assets: &mut ui::assets::GuiAssets, name: &str) -> Option<Image> {
+    let id = assets.texture(Source::Campaign, name)?;
+    let mut image = outline(assets.pixels(id)?)?;
+    // An item's icon is dark for the most: its darker parts lifted.
+    for texel in image
+        .data
+        .iter_mut()
+        .flat_map(|data| data.chunks_exact_mut(4))
+    {
+        texel[3] = ((f32::from(texel[3]) / 255.0).powf(ITEM_LIFT) * 255.0) as u8;
+    }
+    Some(image)
 }
 
 /// How much of the map's point `at` (shares across and down) the party has
@@ -580,6 +607,55 @@ impl Chart {
 }
 
 impl Label {
+    /// `words` alone.
+    pub(super) fn of(
+        words: &[u8],
+        assets: &mut ui::assets::GuiAssets,
+        images: &mut Assets<Image>,
+    ) -> Option<Label> {
+        let note = MapNoteView {
+            text: words.to_vec(),
+            ..MapNoteView::default()
+        };
+        Label::new(&note, assets, images)
+    }
+
+    /// How tall its pane is with lines `line` metres high.
+    pub(super) fn tall(&self, line: f32) -> f32 {
+        (self.size.y + 2.0 * ROOM) * line
+    }
+
+    /// Its pane and words, their middle at `middle` where `at` is, showing
+    /// `alpha`.
+    pub(super) fn panel(
+        &self,
+        at: vr::HoloAt,
+        middle: Vec3,
+        line: f32,
+        scheme: Scheme,
+        alpha: f32,
+    ) -> [vr::Holo; 2] {
+        let words = self.size * line;
+        let quad = |image: &Handle<Image>, before: f32, size: Vec2, color| vr::Holo {
+            image: image.clone(),
+            color,
+            at,
+            place: Transform::from_translation(middle + Vec3::Z * before),
+            size,
+        };
+        [
+            // Dark glass in the hologram's colour: the words are read over
+            // bright parts too.
+            quad(
+                &self.pane,
+                0.0,
+                words + 2.0 * ROOM * line,
+                tinted(scheme.base * 0.16, alpha * 0.85),
+            ),
+            quad(&self.words, 0.002, words, tinted(scheme.lit, alpha)),
+        ]
+    }
+
     /// `note`'s words in the map page's own font; none without any.
     fn new(
         note: &MapNoteView,
@@ -646,30 +722,12 @@ impl Label {
     /// its upper or lower edge.
     fn quads(&self, at: Vec2, map: Vec2, scheme: Scheme, alpha: f32) -> [vr::Holo; 2] {
         let line = map.x * LINE;
-        let words = self.size * line;
-        let pane = words + 2.0 * ROOM * line;
+        let pane = (self.size + 2.0 * ROOM) * line;
         let away = map.x * NOTE * NOTE_CHOSEN / 2.0 + line * 0.25 + pane.x / 2.0;
         let side = if at.x > 0.0 { -1.0 } else { 1.0 };
         let room = ((map.y - pane.y) / 2.0).max(0.0);
-        let middle = Vec2::new(at.x + side * away, at.y.clamp(-room, room));
-        let quad = |image: &Handle<Image>, before: f32, size: Vec2, color| vr::Holo {
-            image: image.clone(),
-            color,
-            at: vr::HoloAt::Above,
-            place: Transform::from_translation(middle.extend(before)),
-            size,
-        };
-        [
-            // Dark glass in the hologram's colour: the words are read over
-            // the map's bright parts too.
-            quad(
-                &self.pane,
-                0.006,
-                pane,
-                tinted(scheme.base * 0.16, alpha * 0.85),
-            ),
-            quad(&self.words, 0.008, words, tinted(scheme.lit, alpha)),
-        ]
+        let middle = Vec3::new(at.x + side * away, at.y.clamp(-room, room), 0.006);
+        self.panel(vr::HoloAt::Above, middle, line, scheme, alpha)
     }
 }
 
@@ -687,7 +745,7 @@ fn pane(size: Vec2) -> Image {
 }
 
 /// `color` showing `alpha` of itself.
-fn tinted(color: Vec3, alpha: f32) -> LinearRgba {
+pub(super) fn tinted(color: Vec3, alpha: f32) -> LinearRgba {
     LinearRgba::new(color.x, color.y, color.z, alpha.clamp(0.0, 1.0))
 }
 
@@ -796,6 +854,8 @@ pub(super) fn commlink(
 ) {
     let link = &mut *link;
     let dt = time.delta_secs();
+    let asked = std::mem::take(&mut link.asked);
+    link.tip = None;
     // As `leader_view::busy` has it, whose `Ui` is taken here for its assets.
     let busy = claim.0
         || ui.as_ref().is_some_and(|ui| ui.stack.is_open())
@@ -982,7 +1042,8 @@ pub(super) fn commlink(
     };
     let near_map = link.open && near(over.0.map(|over| over.translation));
     let near_arm = link.shown > 0.3 && near(arm.map(|arm| arm.translation));
-    let points = !holds && (near_arm || near_map);
+    let points = !holds && (near_arm || near_map || asked);
+    link.tip = finger.as_ref().map(|(points, _)| points[0]);
     let wanted = if points { 1.0 } else { 0.0 };
     let turn = pointing.1 + (wanted - pointing.1) * (1.0 - (-SHOWS * dt).exp());
     pointing.1 = if turn < 0.01 { 0.0 } else { turn };

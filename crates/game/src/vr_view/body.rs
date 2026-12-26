@@ -639,7 +639,7 @@ pub(super) fn reach(
         Res<super::ConsoleHold>,
         Res<super::helmet::Suit>,
     ),
-    pointing: Res<Pointing>,
+    (pointing, stills): (Res<Pointing>, Res<super::shoulders::Shoulders>),
 ) {
     changed.put_back(&mut transforms);
     let who = held.as_deref().and_then(|held| held.who);
@@ -745,7 +745,7 @@ pub(super) fn reach(
         && let Some(parent) = parents.get(torso).ok().map(ChildOf::parent)
         && let (Some(over), Some(place)) = (world(parent, &transforms), world(torso, &transforms))
     {
-        let limit = settings.torso_twist.to_radians();
+        let limit = settings.torso_twist.to_radians() * (1.0 - stills.still);
         let twist = wrapped(head_yaw - body_yaw).clamp(-limit, limit) * w;
         let turned = Quat::from_rotation_y(twist) * place.to_scale_rotation_translation().1;
         changed.note(torso, &transforms);
