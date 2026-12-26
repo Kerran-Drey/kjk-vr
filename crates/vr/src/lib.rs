@@ -26,6 +26,7 @@
 
 pub mod components;
 mod controls;
+mod hologram;
 mod laser;
 mod mirror;
 mod motion;
@@ -43,6 +44,7 @@ pub use controls::{
     RightAim, RightGrip, SnapHold, SticksTaken, Tracked, VirtualPad, VrBindings, VrControls,
     VrHaptics, VrSticks, VrTriggers,
 };
+pub use hologram::{Holo, HoloAt, VrHolograms};
 pub use laser::VrLaser;
 pub use mirror::{Mirroring, WindowMirror};
 pub use panel::{
@@ -222,6 +224,7 @@ impl Plugin for VrPlugin {
             .add_plugins((
                 controls::ControlsPlugin,
                 panel::PanelPlugin,
+                hologram::HologramPlugin,
                 laser::LaserPlugin,
                 mirror::MirrorPlugin,
                 motion::MotionPlugin,

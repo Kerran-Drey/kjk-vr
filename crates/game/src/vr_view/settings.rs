@@ -52,6 +52,18 @@ pub struct VrSettings {
     pub wrist_tilt: f32,
     pub crosshair: f32,
     pub wrist_hidden: f32,
+    /// The Commlink's buttons on the left forearm (`commlink`).
+    pub commlink: f32,
+    pub commlink_rest: f32,
+    pub commlink_solid: f32,
+    pub commlink_size: f32,
+    pub commlink_back: f32,
+    pub commlink_up: f32,
+    pub commlink_roll: f32,
+    pub commlink_map: f32,
+    pub commlink_map_up: f32,
+    pub commlink_map_solid: f32,
+    pub commlink_drop: f32,
     pub crosshair_distance: f32,
     pub crosshair_size: f32,
     pub portraits_shown: f32,
@@ -226,6 +238,17 @@ impl Default for VrSettings {
             wrist_tilt: 0.0,
             crosshair: 0.0,
             wrist_hidden: 0.0,
+            commlink: 0.0,
+            commlink_rest: 0.0,
+            commlink_solid: 0.0,
+            commlink_size: 0.0,
+            commlink_back: 0.0,
+            commlink_up: 0.0,
+            commlink_roll: 0.0,
+            commlink_map: 0.0,
+            commlink_map_up: 0.0,
+            commlink_map_solid: 0.0,
+            commlink_drop: 0.0,
             crosshair_distance: 0.0,
             crosshair_size: 0.0,
             portraits_shown: 0.0,
@@ -378,7 +401,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 160] = [
+const KEYS: [Key; 171] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -546,6 +569,83 @@ const KEYS: [Key; 160] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.wrist_hidden,
+    },
+    Key {
+        name: "commlink",
+        about: "Commlink buttons on your left forearm (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Lift your left arm and look at it, as you look at a watch. The buttons become clear. Push a button with your right index finger. The buttons are: area map, stealth mode and solo mode. The map shows above your forearm. To close the map, push the button again or lower your left arm to your hip.",
+        default: 1.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.commlink,
+    },
+    Key {
+        name: "commlink_rest",
+        about: "How clearly you see the Commlink buttons when you do not look at your forearm (0 = not visible; 1 = solid). A button that is on is always easier to see.",
+        default: 0.06,
+        range: (0.0, 1.0),
+        field: |s| &mut s.commlink_rest,
+    },
+    Key {
+        name: "commlink_solid",
+        about: "How clearly you see the Commlink buttons when you lift your left arm and look at it (0.1 = very weak; 1 = solid).",
+        default: 0.85,
+        range: (0.1, 1.0),
+        field: |s| &mut s.commlink_solid,
+    },
+    Key {
+        name: "commlink_size",
+        about: "The size of each Commlink button (metres).",
+        default: 0.035,
+        range: (0.02, 0.08),
+        field: |s| &mut s.commlink_size,
+    },
+    Key {
+        name: "commlink_back",
+        about: "The distance from your left controller back to the Commlink buttons, along your forearm (metres). Increase this value if your controllers hit each other.",
+        default: 0.2,
+        range: (0.0, 0.4),
+        field: |s| &mut s.commlink_back,
+    },
+    Key {
+        name: "commlink_up",
+        about: "The height of the Commlink buttons above your forearm (metres). Increase this value if your sleeve hides the buttons.",
+        default: 0.06,
+        range: (-0.05, 0.2),
+        field: |s| &mut s.commlink_up,
+    },
+    Key {
+        name: "commlink_roll",
+        about: "The position of the Commlink buttons around your forearm (degrees; 0 = the upper side).",
+        default: 0.0,
+        range: (-180.0, 180.0),
+        field: |s| &mut s.commlink_roll,
+    },
+    Key {
+        name: "commlink_map",
+        about: "The width of the Commlink map (metres).",
+        default: 0.28,
+        range: (0.1, 0.8),
+        field: |s| &mut s.commlink_map,
+    },
+    Key {
+        name: "commlink_map_up",
+        about: "The distance between your forearm and the lower edge of the Commlink map (metres).",
+        default: 0.1,
+        range: (0.0, 0.5),
+        field: |s| &mut s.commlink_map_up,
+    },
+    Key {
+        name: "commlink_map_solid",
+        about: "How clearly you see the Commlink map (0.1 = very weak; 1 = solid).",
+        default: 0.7,
+        range: (0.1, 1.0),
+        field: |s| &mut s.commlink_map_solid,
+    },
+    Key {
+        name: "commlink_drop",
+        about: "The Commlink map closes when your left controller is this far below your eyes (metres). Decrease this value to close the map earlier.",
+        default: 0.55,
+        range: (0.3, 1.0),
+        field: |s| &mut s.commlink_drop,
     },
     Key {
         name: "crosshair",
@@ -1520,7 +1620,7 @@ const LAYOUT: &str = "# kjk VR settings (layout 3).";
 
 /// The file's chapters, in order, and their keys (every one of `KEYS` in
 /// one chapter; the gestures' words end the last).
-const CHAPTERS: [(&str, &[&str]); 21] = [
+const CHAPTERS: [(&str, &[&str]); 22] = [
     (
         "Comfort and view",
         &[
@@ -1598,6 +1698,22 @@ const CHAPTERS: [(&str, &[&str]); 21] = [
             "vitals_roll",
             "vitals_turn",
             "vitals_length",
+        ],
+    ),
+    (
+        "Commlink (buttons on the forearm)",
+        &[
+            "commlink",
+            "commlink_rest",
+            "commlink_solid",
+            "commlink_size",
+            "commlink_back",
+            "commlink_up",
+            "commlink_roll",
+            "commlink_map",
+            "commlink_map_up",
+            "commlink_map_solid",
+            "commlink_drop",
         ],
     ),
     (

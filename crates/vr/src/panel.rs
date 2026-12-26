@@ -153,7 +153,7 @@ pub(crate) fn on_top(base: StandardMaterial) -> PanelMaterial {
 /// fog greyed a menu, Kashyyyk's); one on top also drawn after everything
 /// see-through nearer than it (grass, smoke, a blade between the panel and
 /// the eyes drew over it): its sorting distance `ON_TOP_SORT_M` nearer.
-fn on_top_or_tested(mut base: StandardMaterial, tested: bool) -> PanelMaterial {
+pub(crate) fn on_top_or_tested(mut base: StandardMaterial, tested: bool) -> PanelMaterial {
     base.fog_enabled = false;
     if !tested {
         // On top of the bias it was given: the menu pointer's (laser.rs)

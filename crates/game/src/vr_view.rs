@@ -67,6 +67,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 mod body;
 mod bolt_cones;
 mod classic;
+mod commlink;
 mod coop;
 mod draw_each;
 mod draw_zones;
@@ -151,6 +152,11 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             )
             .add_systems(PreUpdate, point_and_click.after(bevy::input::InputSystems))
             .add_systems(PreUpdate, layer_buttons.after(point_and_click))
+            .init_resource::<commlink::Commlink>()
+            .add_systems(
+                Update,
+                commlink::commlink.run_if(resource_exists::<vr::VirtualPad>),
+            )
             .init_resource::<EyeUpscaling>()
             .add_systems(Update, (log_menus, headset_upscaling_note))
             .insert_resource(remap::SchemeFile::loaded())
@@ -2897,7 +2903,12 @@ fn feed_panel(
                 force.filter(|_| !two_handed.0),
                 crosshair.filter(|_| armed && shows_crosshair),
             ),
-            &toggles,
+            // The Commlink's buttons show them there instead.
+            if settings.commlink >= 0.5 && !classic.on {
+                &[]
+            } else {
+                &toggles
+            },
             aspect,
             &settings,
         ));
