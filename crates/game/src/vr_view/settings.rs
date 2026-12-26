@@ -83,6 +83,7 @@ pub struct VrSettings {
     pub full_body: f32,
     pub arm_scale: f32,
     pub elbow_out: f32,
+    pub elbow_in: f32,
     pub body_back: f32,
     pub world_scale: f32,
     pub gun_out: f32,
@@ -270,6 +271,7 @@ impl Default for VrSettings {
             full_body: 0.0,
             arm_scale: 0.0,
             elbow_out: 0.0,
+            elbow_in: 0.0,
             body_back: 0.0,
             world_scale: 0.0,
             gun_out: 0.0,
@@ -405,7 +407,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 173] = [
+const KEYS: [Key; 174] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -1373,6 +1375,13 @@ const KEYS: [Key; 173] = [
         field: |s| &mut s.elbow_out,
     },
     Key {
+        name: "elbow_in",
+        about: "Brings the body's elbows nearer to its sides, whatever the other elbow settings do: each arm turns this far (degrees) about the line from its shoulder to its hand. Higher = the elbows go down and in (back, when an arm hangs); below 0 = out and up; 0 = no change. The hands stay where they are.",
+        default: 20.0,
+        range: (-90.0, 90.0),
+        field: |s| &mut s.elbow_in,
+    },
+    Key {
         name: "body_back",
         about: "How far behind your view the body stands (metres), so its collar and shoulders do not fill the view.",
         default: 0.15,
@@ -1779,6 +1788,7 @@ const CHAPTERS: [(&str, &[&str]); 22] = [
             "arm_length",
             "elbow_lag",
             "elbow_out",
+            "elbow_in",
             "elbow_follow",
             "forearm_twist",
         ],

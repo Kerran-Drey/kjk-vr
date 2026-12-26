@@ -507,6 +507,11 @@ fn solve(shoulder: Vec3, upper: f32, lower: f32, target: Vec3, pole: Vec3) -> Op
     Some((shoulder + way * a + bend * h, shoulder + way * d))
 }
 
+/// A controller this near the other arm's drawn elbow (metres) for this long
+/// (seconds) is logged with it.
+const ELBOW_NEAR_M: f32 = 0.25;
+const ELBOW_LOG_S: f32 = 1.0;
+
 /// The furthest a flat stance's left hand may stand from its right to hold
 /// by (metres): a hilt's or a gun's, not a staff's ends.
 const MAX_GRIP_M: f32 = 0.6;
@@ -617,13 +622,14 @@ pub(super) fn reach(
     eyes: Query<Entity, With<vr::XrCamera>>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log, mut suit_log): (
+    (mut changed, mut blend, mut pulled, mut staff_log, mut short_log, mut suit_log, mut elbow_log): (
         Local<Changed>,
         Local<f32>,
         Local<[Option<Vec3>; 2]>,
         Local<f32>,
         Local<f32>,
         Local<f32>,
+        Local<[f32; 2]>,
     ),
     mut nudge: ResMut<LockNudge>,
     (swap, doors, heights, console_hold, suit): (
@@ -1240,6 +1246,7 @@ pub(super) fn reach(
             hand,
             posed,
             follow: settings.elbow_follow,
+            inward: mirror * -settings.elbow_in.to_radians(),
             scale,
             twist: settings.forearm_twist,
             stretch,
@@ -1327,6 +1334,35 @@ pub(super) fn reach(
             }
         }
     }
+    // A controller held at the other arm's elbow: where the player's own
+    // elbow is, against the drawn one, for tuning from a player's log.
+    for side in 0..2 {
+        let joint = |bone: Entity| at(bone, &transforms);
+        let touch = controllers[side].zip(controllers[1 - side]);
+        let bones = both[side];
+        let found = touch.zip(joint(bones.bicep).zip(joint(bones.forearm)));
+        let near = found.filter(|((_, (_, by)), (_, elbow))| by.distance(*elbow) < ELBOW_NEAR_M);
+        let Some((((_, own), (_, by)), (shoulder, elbow))) = near else {
+            elbow_log[side] = 0.0;
+            continue;
+        };
+        elbow_log[side] += time.delta_secs();
+        if elbow_log[side] >= ELBOW_LOG_S {
+            elbow_log[side] = 0.0;
+            let seen = |at: Vec3| {
+                let from = at - shoulder;
+                let out = from.dot(right) * if side == 1 { -1.0 } else { 1.0 };
+                format!("{out:.2} out, {:.2} up, {:.2} back", from.y, from.dot(back))
+            };
+            info!(
+                "vr: a hand at the {} elbow; from its shoulder: the drawn elbow {}; the touching hand {}; the arm's own controller {}",
+                ["right", "left"][side],
+                seen(elbow),
+                seen(by),
+                seen(own),
+            );
+        }
+    }
     changed.left(&transforms);
 }
 
@@ -1344,6 +1380,10 @@ struct Hold {
     hand: Quat,
     posed: Vec3,
     follow: f32,
+    /// How far the elbow is turned about the line from the shoulder to the
+    /// hand (radians, about that way), over all the rest: a right arm's
+    /// positive, a left arm's negative, from out to down to in (`elbow_in`).
+    inward: f32,
     scale: f32,
     twist: f32,
     /// How far the arm may stretch to reach (times its own length).
@@ -1447,10 +1487,16 @@ fn reach_arm(
     let pole = match ((target - shoulder).try_normalize(), pole.try_normalize()) {
         (Some(line), Some(way)) => {
             let across = (way - line * way.dot(line)).length();
-            let level = (hold.posed - up * hold.posed.dot(up)).normalize_or_zero();
+            // More back than out: an arm that hangs bends behind the body.
+            let level = hold.posed - up * hold.posed.dot(up);
+            let level = (level - right * level.dot(right) * 0.5).normalize_or_zero();
             way + level * (1.0 - smoothstep(0.2, 0.5, across)) * 2.0
         }
         _ => pole,
+    };
+    let pole = match (target - shoulder).try_normalize() {
+        Some(line) => Quat::from_axis_angle(line, hold.inward) * pole,
+        None => pole,
     };
     let (elbow, wrist) = solve(shoulder, upper, lower, target, pole)?;
     // Each bone turned so the next joint goes where it should, from where
@@ -1755,6 +1801,7 @@ pub(super) fn reach_other(
         hand: (turn * arm.offset).normalize(),
         posed,
         follow: settings.elbow_follow,
+        inward: mirror * -settings.elbow_in.to_radians(),
         scale: 1.0,
         twist: settings.forearm_twist,
         stretch: settings.arm_stretch,
@@ -1897,6 +1944,7 @@ mod tests {
                         hand: Quat::IDENTITY,
                         posed: Vec3::NEG_Y,
                         follow: 0.0,
+                        inward: 0.0,
                         scale: 1.0,
                         twist: 0.0,
                         stretch: 1.6,
@@ -1944,6 +1992,7 @@ mod tests {
                         hand: Quat::IDENTITY,
                         posed: Vec3::NEG_Y,
                         follow: 0.0,
+                        inward: 0.0,
                         scale: 1.0,
                         twist: 0.0,
                         stretch: 1.6,
@@ -2082,6 +2131,28 @@ mod tests {
     }
 
     #[test]
+    fn elbows_in_brings_each_elbow_to_its_side_and_leaves_the_hand() {
+        // As `reach_arm` turns the pull: out to down to in, for each arm;
+        // for one that hangs, out to back.
+        let turned = |mirror: f32, line: Vec3, degrees: f32| {
+            let out = Vec3::X * -mirror;
+            let pole = out + Vec3::NEG_Y;
+            let pole = Quat::from_axis_angle(line, mirror * -degrees.to_radians()) * pole;
+            let (elbow, wrist) = solve(Vec3::ZERO, 0.3, 0.25, line * 0.4, pole).unwrap();
+            assert!(wrist.distance(line * 0.4) < 1e-4);
+            (elbow.dot(out), elbow)
+        };
+        for mirror in [-1.0, 1.0] {
+            let ahead = |degrees| turned(mirror, Vec3::NEG_Z, degrees).0;
+            assert!(ahead(20.0) < ahead(0.0) - 0.02);
+            assert!(ahead(45.0).abs() < 1e-3, "straight down");
+            assert!(ahead(-20.0) > ahead(0.0));
+            let (out, hangs) = turned(mirror, Vec3::NEG_Y, 60.0);
+            assert!(hangs.z > 0.05 && out < 0.15, "behind the body: {hangs:?}");
+        }
+    }
+
+    #[test]
     fn an_arm_reaches_the_wrist_and_its_hand_turns_as_held() {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
@@ -2129,6 +2200,7 @@ mod tests {
                         hand: (turn * offset).normalize(),
                         posed: Vec3::NEG_Y,
                         follow: 0.0,
+                        inward: 0.0,
                         scale: 1.0,
                         twist: 0.5,
                         stretch: 1.0,

@@ -95,6 +95,7 @@ PAGES = [
    x("arm_scale","Reach",0.5,2.0,0.05),
    x("arm_stretch","Max stretch",1.0,3.0,0.1,1),
    share("elbow_out","Elbows out",0.0,3.0,0.1,1),
+   deg("elbow_in","Elbows in",-90,90,5),
    s("elbow_lag","Elbow lag",0.0,0.3,0.01),
    share("elbow_follow","Elbow follow",0.0,1.0,0.1,1),
    share("forearm_twist","Forearm twist",0.0,1.0,0.1,1),

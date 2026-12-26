@@ -2592,7 +2592,7 @@ fn opened(spec: &'static Spec, _vm: &ViewModel) -> Box<dyn Screen> {
 /// rumble while it is off; the eyes' size while no upscaler
 /// of the headset's own draws them (`Upscaler` Off, or Same as window,
 /// which takes the window's size); a suit's helmet and the view's place in
-/// it without the full body; conversations' view while scenes show on the
+/// it, and the elbows, without the full body; conversations' view while scenes show on the
 /// flat panel.
 fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     let number = |key: &str| {
@@ -2602,6 +2602,9 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
     };
     match key {
         "vr.suit_helmet" | "vr.suit_back" => matches!(number("vr.full_body"), Some(0 | 2)),
+        "vr.elbow_out" | "vr.elbow_in" | "vr.elbow_lag" | "vr.elbow_follow" => {
+            matches!(number("vr.full_body"), Some(0 | 2))
+        }
         "vr.talk_first_person" => number("vr.flat_scenes") == Some(1),
         "vr.eye_scale" => !matches!(
             vm.settings
@@ -3484,6 +3487,20 @@ mod vr_tests {
             vm.settings.insert("vr.grip_draw".into(), on.into());
             assert!(by_hand.iter().all(|key| vr_greyed(&vm, key) == greyed));
             assert!(!vr_greyed(&vm, "vr.grip_draw"));
+        }
+    }
+
+    #[test]
+    fn the_elbows_rows_are_greyed_without_the_full_body() {
+        let mut vm = ViewModel::default();
+        let rows: Vec<&str> = page_keys("options_vr_body")
+            .into_iter()
+            .filter(|key| key.starts_with("vr.elbow_"))
+            .collect();
+        assert_eq!(rows.len(), 4);
+        for (body, greyed) in [("0", true), ("1", false), ("2", true)] {
+            vm.settings.insert("vr.full_body".into(), body.into());
+            assert!(rows.iter().all(|key| vr_greyed(&vm, key) == greyed));
         }
     }
 
