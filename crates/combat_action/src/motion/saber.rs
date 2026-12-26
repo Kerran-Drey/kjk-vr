@@ -729,7 +729,8 @@ impl Step<'_, '_> {
         false
     }
 
-    /// Lights the blade; from ready, nothing or a put-away it is drawn.
+    /// Lights the blade; from ready, nothing or a put-away it is drawn, but
+    /// for one in a tracked hand.
     pub(super) fn light(&mut self, arms: &mut Arms) {
         if arms.fighter.saber.on {
             return;
@@ -738,6 +739,12 @@ impl Step<'_, '_> {
         // A put-away flourish still playing, such as the low ready's, is cut
         // short, so that the draw flourish plays from the ready stance.
         self.cut_put_away(arms);
+        // Blades in tracked hands (the VR fork's) light where they are held:
+        // the hands do not play a flourish, and a body that did would turn
+        // and step under them (a staff's most of all).
+        if self.tracked_blades() {
+            return;
+        }
         if matches!(arms.fighter.saber.current_move, READY | NONE | PUTAWAY) {
             self.begin_saber_move(arms, DRAW);
             if arms.fighter.saber.current_move == DRAW {

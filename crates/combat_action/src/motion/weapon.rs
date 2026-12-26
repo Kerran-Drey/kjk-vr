@@ -403,8 +403,8 @@ impl Step<'_, '_> {
             // Mode, it stays a fight's. A lightsaber its player holds low
             // plays the put-away flourish that the holster key's put-away
             // plays, but stays in hand. In Stealth Mode it goes off with no
-            // flourish.
-            let flourish = blade.saber && !self.dark(arms);
+            // flourish, and none in a tracked hand (the VR fork's).
+            let flourish = blade.saber && !self.dark(arms) && !self.tracked_blades();
             arms.fighter.saber.on = false;
             if arms.keyed {
                 arms.fighter.sheath = Sheath::Drawn;
@@ -761,6 +761,11 @@ impl Step<'_, '_> {
             arms.fighter.sheath = Sheath::Holstered;
         }
         arms.fighter.saber.on = false;
+        // A blade in a tracked hand (the VR fork's) goes out where it is.
+        if self.tracked_blades() {
+            self.begin_saber_move(arms, READY);
+            return;
+        }
         self.begin_saber_move(arms, PUTAWAY);
         if arms.fighter.saber.current_move == PUTAWAY {
             arms.fighter.weapon_wait_ms = arms.fighter.weapon_wait_ms.max(self.ps.torso.timer);

@@ -1677,8 +1677,10 @@ fn light_eyes(
             eye.try_insert(wanted_msaa);
         }
         let multi = wanted_msaa != Msaa::Off;
-        if enhanced != hdr {
-            info!("vr: the eyes lit for Enhanced lighting: {enhanced}");
+        // (Not `enhanced`: FSR keeps the float frame under Classic lighting,
+        // and it was logged each frame.)
+        if float_frame != hdr {
+            info!("vr: the eyes' float frame: {float_frame} (Enhanced lighting: {enhanced})");
         }
         match (float_frame, hdr) {
             (true, false) => {
