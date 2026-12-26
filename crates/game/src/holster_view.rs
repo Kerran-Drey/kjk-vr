@@ -121,6 +121,14 @@ fn by_hand(asked: Option<Asked>, saber: bool) -> Option<Asked> {
     asked.filter(|asked| *asked == Asked::Toggle && saber)
 }
 
+/// Whether the low ready of a weapon drawn by hand waits as it is: in a
+/// menu or a conversation (`busy`), or while the game has put away (`gone`)
+/// a lightsaber the hands still hold, as it does through a conversation. The
+/// saber comes back as it was: unlit, had its player not lit it.
+fn kept_in_hand(hands: &ByHand, busy: bool, gone: bool) -> bool {
+    hands.on && (busy || (gone && hands.saber))
+}
+
 /// What the hands ask as the key would (`HandAsk`), with the weapon `away`
 /// or out: a draw of a weapon out or a holster of one away asks nothing.
 fn hand_asks(asked: HandAsk, away: bool) -> Option<Asked> {
@@ -328,7 +336,8 @@ fn holster(
         // is never held low.
         let fight_ends = in_combat && !hands.on;
         let gun_out = hands.on && !hands.saber && !away;
-        if ends || fight_ends || gun_out || (away && low.drawing_s <= 0.0) {
+        let gone = away && low.drawing_s <= 0.0;
+        if !kept_in_hand(&hands, busy, gone) && (ends || fight_ends || gun_out || gone) {
             low.on = false;
         }
         if hand_asked == Some(HandAsk::Low) {
@@ -466,6 +475,20 @@ mod tests {
         assert_eq!(by_hand(Some(Asked::Toggle), true), Some(Asked::Toggle));
         assert_eq!(by_hand(Some(Asked::Toggle), false), None);
         assert_eq!(by_hand(None, true), None);
+    }
+
+    #[test]
+    fn an_unlit_saber_in_hand_stays_unlit_through_a_conversation() {
+        let hands = |on, saber| ByHand {
+            on,
+            saber,
+            asked: None,
+        };
+        assert!(kept_in_hand(&hands(true, true), true, true), "talking");
+        assert!(kept_in_hand(&hands(true, true), false, true), "just after");
+        assert!(!kept_in_hand(&hands(true, true), false, false), "out");
+        assert!(!kept_in_hand(&hands(true, false), false, true), "put away");
+        assert!(!kept_in_hand(&hands(false, true), true, true), "by the key");
     }
 
     #[test]
