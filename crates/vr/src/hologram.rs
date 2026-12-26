@@ -72,6 +72,11 @@ pub struct VrHolograms {
     pub tested: bool,
 }
 
+/// Where what hangs over the arm was last placed (the play space), its face
+/// +Z; none while nothing hangs there. The game reads what touches it.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct HologramOver(pub Option<Transform>);
+
 /// How fast what hangs over the arm follows it (a share a second, as
 /// `1 - exp(-FOLLOWS * dt)`): a hand's tremble is smoothed away.
 const FOLLOWS: f32 = 22.0;
@@ -87,12 +92,14 @@ pub(crate) struct HologramPlugin;
 
 impl Plugin for HologramPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VrHolograms>().add_systems(
-            PostUpdate,
-            show.in_set(HologramsPlaced)
-                .after(crate::FollowAnchor)
-                .before(TransformSystems::Propagate),
-        );
+        app.init_resource::<VrHolograms>()
+            .init_resource::<HologramOver>()
+            .add_systems(
+                PostUpdate,
+                show.in_set(HologramsPlaced)
+                    .after(crate::FollowAnchor)
+                    .before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -247,7 +254,7 @@ fn placed(holo: &Holo) -> Transform {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
-    wanted: Res<VrHolograms>,
+    (wanted, mut hung): (Res<VrHolograms>, ResMut<HologramOver>),
     arms: Query<&Transform, With<LeftAim>>,
     (transforms, parents): (Query<&Transform>, Query<&ChildOf>),
     roots: Query<Entity, With<XrTrackingRoot>>,
@@ -274,6 +281,7 @@ fn show(
             shown.quads.clear();
             shown.beam = None;
             if wanted.quads.is_empty() {
+                hung.0 = None;
                 shown.anchors = None;
                 return;
             }
@@ -313,6 +321,7 @@ fn show(
         commands.entity(anchors[1]).insert(place);
         over = any.then_some(place);
     }
+    hung.0 = over;
     // The beam, its mesh made anew each frame: both its ends move.
     if let Some((beam, over)) = wanted.beam.as_ref().zip(over) {
         let from = arm.transform_point(beam.from);
@@ -508,6 +517,8 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(quads(&mut app), 3);
+        let over = app.world().resource::<HologramOver>().0.unwrap();
+        assert!((over.translation.y - 1.4).abs() < 1e-5, "{over:?}");
         app.world_mut().resource_mut::<VrHolograms>().beam = None;
         app.update();
         assert_eq!(quads(&mut app), 2);

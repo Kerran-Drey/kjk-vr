@@ -10,6 +10,9 @@
 //! - The map (`map_view::page`: the map page's own, not the minimap) floats
 //!   over the forearm, follows it, and faces the head. It closes by its
 //!   button, or with the arm lowered (`commlink_drop`).
+//! - The map's notes can be touched, as the map page's are clicked: the one
+//!   nearest the finger grows, a push on it (`poke`) shows its words beside
+//!   it (`Label`), and another push, or one beside every note, hides them.
 //! - It lies on the drawn body's forearm (`forearm`), in one place there
 //!   however the arm is held; without that body, behind the controller.
 //! - All of it is one colour, the game's own or the player's choice
@@ -27,7 +30,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ui::draw::Textures;
 use ui::raster::Pixels;
 use ui::skin::Source;
-use ui::vm::{FogView, MapView};
+use ui::vm::{FogView, MapNoteView, MapView};
 
 use super::forearm::Limbs;
 use super::settings::VrSettings;
@@ -122,6 +125,28 @@ const ARROW: f32 = 0.075;
 const MEMBER: f32 = 0.045;
 const NOTE: f32 = 0.04;
 
+/// A push on the map: from over the first height before it (metres) to under
+/// the second, no deeper than the third.
+const POKE_FROM_M: f32 = 0.012;
+const POKED_M: f32 = 0.001;
+const POKE_DEEPEST_M: f32 = -0.07;
+/// The finger chooses the note nearest it within this (metres), shown grown
+/// once the finger is this near the map.
+const NOTE_REACH_M: f32 = 0.024;
+const NOTE_NEAR_M: f32 = 0.07;
+/// How much larger the note under the finger is, and the chosen one.
+const NOTE_NEAR: f32 = 1.35;
+const NOTE_CHOSEN: f32 = 1.6;
+
+/// A note's words: a line's height and the room round them (shares of the
+/// map's width and of a line), the widest line and the most lines, and how
+/// many pixels a line is drawn with.
+const LINE: f32 = 0.042;
+const ROOM: f32 = 0.45;
+const WIDEST: f32 = 11.0;
+const LINES: usize = 4;
+const LINE_PX: f32 = 48.0;
+
 /// The buttons, from the elbow to the hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
@@ -172,6 +197,20 @@ pub(super) struct Commlink {
     down_for: f32,
     who: Option<sim::SimId>,
     chart: Chart,
+    /// The finger was before the map since it last came.
+    poke_ready: bool,
+    /// The note under the finger (`MapView::notes`).
+    near_note: Option<usize>,
+    chosen: Option<Label>,
+}
+
+/// The note chosen, its words drawn.
+struct Label {
+    note: MapNoteView,
+    words: Handle<Image>,
+    pane: Handle<Image>,
+    /// How large the words are, in lines' heights.
+    size: Vec2,
 }
 
 /// 0 at `from`, 1 at `to`, smooth between.
@@ -215,18 +254,49 @@ fn along(n: usize, size: f32) -> f32 {
 fn touch(ready: &mut bool, tip: Vec3, n: usize, size: f32) -> bool {
     let reach = size * (1.0 + GAP) / 2.0;
     let over = (tip.x - along(n, size)).abs() <= reach && tip.y.abs() <= reach;
-    if !over || tip.z < DEEPEST_M {
+    pushed(ready, over, tip.z, [FROM_M, PUSHED_M, DEEPEST_M])
+}
+
+/// A finger `height` before something, `over` it: whether it pushes it now,
+/// from over the first of the heights to under the second and no deeper than
+/// the third; once until it comes again.
+fn pushed(ready: &mut bool, over: bool, height: f32, [from, to, deepest]: [f32; 3]) -> bool {
+    if !over || height < deepest {
         *ready = false;
         return false;
     }
-    if tip.z >= FROM_M {
+    if height >= from {
         *ready = true;
     }
-    if *ready && tip.z <= PUSHED_M {
+    let pushes = *ready && height <= to;
+    if pushes {
         *ready = false;
-        return true;
     }
-    false
+    pushes
+}
+
+/// The finger at `tip` (the map's space, its middle 0) on a map `size`
+/// large: whether it pushes the map now.
+fn poke(ready: &mut bool, tip: Vec3, size: Vec2) -> bool {
+    let half = size / 2.0 + NOTE_REACH_M;
+    let over = tip.x.abs() <= half.x && tip.y.abs() <= half.y;
+    pushed(ready, over, tip.z, [POKE_FROM_M, POKED_M, POKE_DEEPEST_M])
+}
+
+/// The map's point `at` (shares across and down) on a map `size` large, from
+/// its middle; none outside it.
+fn on_map([across, down]: [f32; 2], size: Vec2) -> Option<Vec2> {
+    let inside = (0.0..=1.0).contains(&across) && (0.0..=1.0).contains(&down);
+    inside.then(|| Vec2::new(across - 0.5, 0.5 - down) * size)
+}
+
+/// The note nearest `at` within a finger's reach.
+fn note_at(notes: &[MapNoteView], at: Vec2, size: Vec2) -> Option<usize> {
+    (notes.iter().enumerate())
+        .filter_map(|(n, note)| Some((n, on_map(note.at, size)?.distance(at))))
+        .filter(|(_, away)| *away <= NOTE_REACH_M)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(n, _)| n)
 }
 
 fn image(width: u32, height: u32, alpha: impl Fn(u32, u32) -> f32) -> Image {
@@ -509,6 +579,113 @@ impl Chart {
     }
 }
 
+impl Label {
+    /// `note`'s words in the map page's own font; none without any.
+    fn new(
+        note: &MapNoteView,
+        assets: &mut ui::assets::GuiAssets,
+        images: &mut Assets<Image>,
+    ) -> Option<Label> {
+        let page = assets.screen_layout("map").ok();
+        let source = page
+            .as_ref()
+            .map_or(ui::skin::Source::Campaign, |page| page.1);
+        let name = (page.as_ref())
+            .and_then(|(gui, _)| gui.find("LBL_MapNote"))
+            .and_then(|label| Some(label.text.as_ref()?.font.clone()))
+            .filter(|font| !font.is_empty())
+            .unwrap_or_else(|| "dialogfont16x16".into());
+        let mut painter = ui::paint::Painter::new(assets, ui::paint::Palette::k1());
+        painter.source = source;
+        // As large as it is drawn, the larger letters read where there are any.
+        let own = painter.font_at(&name, 1.0)?.1.line_height().max(1.0);
+        let large = LINE_PX / own;
+        let (_, font) = painter.font_at(&name, large)?;
+        let line = font.line_height().max(1.0);
+        let lines = ui::paint::wrap(&font, &note.text, line * WIDEST);
+        let wide = (lines.iter().take(LINES))
+            .map(|words| font.measure(words))
+            .fold(0.0, f32::max);
+        if wide <= 0.0 {
+            return None;
+        }
+        let size = Vec2::new(wide.ceil() + 2.0, line * lines.len().min(LINES) as f32);
+        let mut list = ui::draw::DrawList {
+            size: (size.x, size.y),
+            ..ui::draw::DrawList::default()
+        };
+        let (left, top) = (1, 8);
+        painter.text_sized(
+            (&name, large),
+            &note.text,
+            [1.0, 0.0, size.x, size.y + 0.5],
+            left | top,
+            [1.0; 4],
+            &mut list,
+        );
+        let (width, height) = (size.x.ceil() as u32, size.y.ceil() as u32);
+        let assets: &ui::assets::GuiAssets = assets;
+        let drawn = ui::raster::raster(&list, &|id| assets.pixels(id), width, height, [0; 4]);
+        let pixels = Pixels {
+            width,
+            height,
+            rgba: drawn,
+            shape: true,
+        };
+        let size = size / line;
+        Some(Label {
+            note: note.clone(),
+            words: images.add(outline(&pixels)?),
+            pane: images.add(pane(size + 2.0 * ROOM)),
+            size,
+        })
+    }
+
+    /// Its quads beside the note's mark at `at` on a map `map` large, its
+    /// words and pane `alpha` there: towards the map's middle, never over
+    /// its upper or lower edge.
+    fn quads(&self, at: Vec2, map: Vec2, scheme: Scheme, alpha: f32) -> [vr::Holo; 2] {
+        let line = map.x * LINE;
+        let words = self.size * line;
+        let pane = words + 2.0 * ROOM * line;
+        let away = map.x * NOTE * NOTE_CHOSEN / 2.0 + line * 0.25 + pane.x / 2.0;
+        let side = if at.x > 0.0 { -1.0 } else { 1.0 };
+        let room = ((map.y - pane.y) / 2.0).max(0.0);
+        let middle = Vec2::new(at.x + side * away, at.y.clamp(-room, room));
+        let quad = |image: &Handle<Image>, before: f32, size: Vec2, color| vr::Holo {
+            image: image.clone(),
+            color,
+            at: vr::HoloAt::Above,
+            place: Transform::from_translation(middle.extend(before)),
+            size,
+        };
+        [
+            // Dark glass in the hologram's colour: the words are read over
+            // the map's bright parts too.
+            quad(
+                &self.pane,
+                0.006,
+                pane,
+                tinted(scheme.base * 0.16, alpha * 0.85),
+            ),
+            quad(&self.words, 0.008, words, tinted(scheme.lit, alpha)),
+        ]
+    }
+}
+
+/// A pane `size` large (in lines' heights), its corners round.
+fn pane(size: Vec2) -> Image {
+    const LINE: f32 = 32.0;
+    let pixels = (size * LINE).max(Vec2::ONE).ceil();
+    let half = pixels / 2.0;
+    let round = (LINE * 0.35).min(half.min_element());
+    image(pixels.x as u32, pixels.y as u32, |x, y| {
+        let from = (Vec2::new(x as f32, y as f32) + 0.5 - half).abs() - (half - round);
+        let out = from.max(Vec2::ZERO).length() + from.max_element().min(0.0) - round;
+        (0.5 - out).clamp(0.0, 1.0)
+    })
+}
+
 /// `color` showing `alpha` of itself.
 fn tinted(color: Vec3, alpha: f32) -> LinearRgba {
     LinearRgba::new(color.x, color.y, color.z, alpha.clamp(0.0, 1.0))
@@ -520,6 +697,7 @@ fn chart_quads(
     chart: &Chart,
     scheme: Scheme,
     (width, alpha): (f32, f32),
+    (near, chosen): (Option<usize>, Option<&Label>),
 ) -> Vec<vr::Holo> {
     let (Some(view), Some(picture)) = (&chart.view, &chart.picture) else {
         return Vec::new();
@@ -533,10 +711,7 @@ fn chart_quads(
             .with_rotation(Quat::from_rotation_z(-spin)),
         size,
     };
-    let on = |[across, down]: [f32; 2]| {
-        let inside = (0.0..=1.0).contains(&across) && (0.0..=1.0).contains(&down);
-        inside.then(|| Vec2::new(across - 0.5, 0.5 - down) * size)
-    };
+    let on = |at: [f32; 2]| on_map(at, size);
     let mark = |image: &Handle<Image>, at: Vec2, share: f32, spin: f32, color: Vec3| {
         let color = tinted(color, (alpha * 1.4).min(1.0));
         quad(image, at, Vec2::splat(width * share), spin, color)
@@ -548,14 +723,28 @@ fn chart_quads(
         0.0,
         tinted(scheme.base, alpha),
     )];
-    let notes = view.notes.iter().filter_map(|note| on(note.at));
-    quads.extend(notes.map(|at| mark(&art.note, at, NOTE, 0.0, scheme.lit)));
+    for (n, note) in view.notes.iter().enumerate() {
+        let Some(at) = on(note.at) else { continue };
+        let grown = if chosen.is_some_and(|chosen| chosen.note == *note) {
+            NOTE_CHOSEN
+        } else if near == Some(n) {
+            NOTE_NEAR
+        } else {
+            1.0
+        };
+        quads.push(mark(&art.note, at, NOTE * grown, 0.0, scheme.lit));
+    }
     let party = view.party.iter().filter_map(|at| on(*at));
     quads.extend(party.map(|at| mark(&art.member, at, MEMBER, 0.0, scheme.lit)));
     if let Some((at, spin)) = view.player
         && let Some(at) = on(at)
     {
         quads.push(mark(&art.arrow, at, ARROW, spin, scheme.lit));
+    }
+    if let Some(chosen) = chosen
+        && let Some(at) = on(chosen.note.at)
+    {
+        quads.extend(chosen.quads(at, size, scheme, (alpha * 1.4).min(1.0)));
     }
     quads
 }
@@ -593,11 +782,12 @@ pub(super) fn commlink(
         Local<super::body::ByBody<Option<Limbs>>>,
         ResMut<super::body::Pointing>,
     ),
-    (mut stealth, mut solo, mut haptics, mut holograms): (
+    (mut stealth, mut solo, mut haptics, mut holograms, over): (
         ResMut<crate::combat_modes::StealthToggleLatch>,
         ResMut<crate::leader_view::SoloAsked>,
         ResMut<vr::VrHaptics>,
         ResMut<vr::VrHolograms>,
+        Res<vr::HologramOver>,
     ),
     mut ui: Option<ResMut<crate::ui_view::Ui>>,
     mut images: ResMut<Assets<Image>>,
@@ -769,7 +959,9 @@ pub(super) fn commlink(
             .collect();
         Some((points, turns))
     });
-    let tip = hands[0].zip(arm).and_then(|(aim, arm)| {
+    // Against something at `to`, its face +Z: the finger's lowest point.
+    let against = |to: Transform| {
+        let aim = hands[0]?;
         let reach = if holds { TIP_CLOSED_M } else { TIP_OPEN_M };
         let points = match &finger {
             Some((points, _)) => points.clone(),
@@ -777,15 +969,20 @@ pub(super) fn commlink(
         };
         points
             .into_iter()
-            .map(|at| arm.rotation.inverse() * (at - arm.translation))
+            .map(|at| to.rotation.inverse() * (at - to.translation))
             .min_by(|a, b| a.z.total_cmp(&b.z))
-    });
-    // The empty hand near the buttons points.
-    let points = !holds
-        && link.shown > 0.3
-        && hands[0]
-            .zip(arm)
-            .is_some_and(|(aim, arm)| aim.translation.distance(arm.translation) < POINTS_M);
+    };
+    let tip = arm.and_then(against);
+    let chart_tip = (over.0)
+        .filter(|_| link.open && link.opened >= 1.0 && arm.is_some() && !two_handed.0)
+        .and_then(against);
+    // The empty hand near the buttons, or the map, points.
+    let near = |to: Option<Vec3>| {
+        (hands[0].zip(to)).is_some_and(|(aim, to)| aim.translation.distance(to) < POINTS_M)
+    };
+    let near_map = link.open && near(over.0.map(|over| over.translation));
+    let near_arm = link.shown > 0.3 && near(arm.map(|arm| arm.translation));
+    let points = !holds && (near_arm || near_map);
     let wanted = if points { 1.0 } else { 0.0 };
     let turn = pointing.1 + (wanted - pointing.1) * (1.0 - (-SHOWS * dt).exp());
     pointing.1 = if turn < 0.01 { 0.0 } else { turn };
@@ -838,6 +1035,40 @@ pub(super) fn commlink(
     link.chart.read_in -= dt;
     if link.open && link.chart.read_in <= 0.0 && !read(&mut link.chart, &mut images) {
         link.open = false;
+    }
+    // The finger on the map's notes.
+    let map = Vec2::new(1.0, link.chart.tall) * settings.commlink_map;
+    let notes = (link.chart.view.as_ref()).map_or(&[][..], |view| &view.notes[..]);
+    if !link.open
+        || link
+            .chosen
+            .as_ref()
+            .is_some_and(|was| !notes.contains(&was.note))
+    {
+        link.chosen = None;
+    }
+    let near_note = chart_tip
+        .filter(|tip| (POKE_DEEPEST_M..NOTE_NEAR_M).contains(&tip.z))
+        .and_then(|tip| note_at(notes, tip.truncate(), map));
+    if near_note != link.near_note {
+        link.near_note = near_note;
+        if near_note.is_some() {
+            buzz(0, 0.15, 0.01);
+        }
+    }
+    match chart_tip {
+        Some(tip) if poke(&mut link.poke_ready, tip, map) => {
+            let note = near_note.map(|n| notes[n].clone());
+            let was = link.chosen.take().map(|was| was.note);
+            // The one shown pushed again, or no note pushed: none shown.
+            let next = note.filter(|note| was.as_ref() != Some(note));
+            if next.is_some() || was.is_some() {
+                buzz(0, 0.6, 0.04);
+            }
+            link.chosen = next.and_then(|note| Label::new(&note, assets, &mut images));
+        }
+        Some(_) => {}
+        None => link.poke_ready = false,
     }
     let step = dt / OPENS_S;
     link.opened = if link.open {
@@ -914,7 +1145,8 @@ pub(super) fn commlink(
             settings.commlink_map,
             settings.commlink_map_solid * link.opened * unrest,
         );
-        quads.extend(chart_quads(art, &link.chart, scheme, look));
+        let marked = (link.near_note, link.chosen.as_ref());
+        quads.extend(chart_quads(art, &link.chart, scheme, look, marked));
     }
     let above = settings.commlink_map_up + settings.commlink_map * link.chart.tall / 2.0;
     holograms.quads = quads;
@@ -1029,6 +1261,50 @@ mod tests {
     }
 
     #[test]
+    fn a_push_on_the_map_takes_the_nearest_note() {
+        let map = Vec2::new(0.28, 0.16);
+        let note = |at| MapNoteView {
+            at,
+            text: b"Shadowlands".to_vec(),
+        };
+        let notes = [note([0.5, 0.5]), note([0.6, 0.5]), note([1.2, 0.5])];
+        assert_eq!(note_at(&notes, Vec2::new(0.004, 0.0), map), Some(0));
+        assert_eq!(note_at(&notes, Vec2::new(0.02, 0.0), map), Some(1));
+        assert_eq!(note_at(&notes, Vec2::new(-0.1, 0.0), map), None);
+        let pokes = |way: &[Vec3]| {
+            let mut ready = false;
+            (way.iter())
+                .filter(|tip| poke(&mut ready, **tip, map))
+                .count()
+        };
+        let at = |z| Vec3::new(0.05, 0.02, z);
+        assert_eq!(pokes(&[at(0.05), at(0.01), at(-0.01), at(-0.02)]), 1);
+        assert_eq!(pokes(&[at(-0.1), at(-0.02), at(0.0)]), 0, "from behind");
+        assert_eq!(pokes(&[at(0.05) + Vec3::X * 0.3, at(-0.01)]), 0);
+    }
+
+    #[test]
+    fn a_notes_words_stand_beside_it_within_the_maps_height() {
+        let label = Label {
+            note: MapNoteView::default(),
+            words: Handle::default(),
+            pane: Handle::default(),
+            size: Vec2::new(8.0, 2.0),
+        };
+        let map = Vec2::new(0.28, 0.16);
+        for at in [[0.05, 0.02], [0.95, 0.98], [0.4, 0.5]] {
+            let mark = on_map(at, map).unwrap();
+            let [pane, words] = label.quads(mark, map, BLUE, 1.0);
+            let away = (pane.place.translation.x - mark.x).abs() - pane.size.x / 2.0;
+            assert!(away > map.x * NOTE / 2.0, "clear of its mark: {away}");
+            let edge = pane.place.translation.y.abs() + pane.size.y / 2.0;
+            assert!(edge <= map.y / 2.0 + 1e-6);
+            assert!(words.size.x < pane.size.x && words.size.y < pane.size.y);
+            assert!(words.place.translation.z > pane.place.translation.z);
+        }
+    }
+
+    #[test]
     fn the_map_has_no_rim() {
         let pixels = Pixels {
             width: 512,
@@ -1127,7 +1403,7 @@ mod tests {
             tall: 0.5,
             read_in: 0.0,
         };
-        let quads = chart_quads(&art, &chart, BLUE, (0.4, 0.7));
+        let quads = chart_quads(&art, &chart, BLUE, (0.4, 0.7), (None, None));
         assert_eq!(quads.len(), 3, "the picture, one member on it, the arrow");
         assert_eq!(quads[0].size, Vec2::new(0.4, 0.2));
         assert_eq!(quads[1].place.translation, Vec3::ZERO);
