@@ -97,16 +97,15 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 - **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 5 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
   - Put your empty right hand on an item (the controller vibrates, and its name shows). Hold the right grip and pull the item away. A click tells you that it is in your hand.
   - The items hang from the front of the belt to your right side.
-  - **Grenades:** press and hold the right trigger (the grenade is active immediately). Swing your arm and release the trigger or the grip. The speed and the direction of your swing set the throw. If you release the trigger without a swing, the grenade stays in your hand and is not active. If you release the grip without a swing, the grenade falls to the floor.
+  - **Grenades:** hold the right trigger until the controller vibrates strongly (a third of a second). The grenade is now armed and stays armed, also when you release the trigger. To throw it, swing your arm and release the trigger during the swing, or release the grip. The speed and the direction of your swing set the throw. If you release the grip without a swing, the armed grenade falls to the floor. Put the grenade back on the belt to disarm it.
   - **Medpacs and stims** are hologram icons. With one in your hand, move your hand very fast to your body to use it. A red flash and two vibrations tell you that you cannot use it now (for example, a stim is already active).
   - **Change the item:** put your hand on it, hold the right grip for a moment and move your hand to the side (right: next, left: previous).
   - **Put it back:** press the right grip at the belt.
   - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
-- **Shoulder shields** (on by default): start the energy shield on an arm at the shoulder of that arm.
-  - Move your right hand to your left shoulder (left arm), or your left hand to your right shoulder (right arm). A hologram circle shows, and your controller vibrates.
-  - Hold the grip of that hand and push the circle to your shoulder, or hold your hand there for a moment. One strong vibration: the shield starts.
+- **Arm shields** (on by default): start an energy shield at the arm that wears it.
+  - Move your right hand to the front of your left upper arm, below the shoulder (or your left hand to your right upper arm). The icon of the shield shows in a hologram circle. An arm without an energy shield shows nothing.
+  - Pull the trigger of that hand and move the hand to the circle or through it. One strong vibration: the shield starts.
   - A red circle and two vibrations tell you that it cannot start now (for example, a shield is already active).
-  - A dim, empty circle: this arm has no energy shield. Other arm bands do not count.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 

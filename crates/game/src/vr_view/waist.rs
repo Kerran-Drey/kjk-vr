@@ -3,7 +3,8 @@
 //! - Six places round the belt, from its front to its right side
 //!   (`Waist::place`), just out from the clothes, those at the front as far
 //!   out as the chest over them leaves them seen from the player's eyes.
-//! - A place before each shoulder (`Waist::shoulders`).
+//! - A place on the front of each upper arm, right under the shoulder
+//!   (`Waist::arms`, `on_the_arm`), wherever that arm is held.
 
 use asset_odyssey::model::ModelIr;
 use bevy::prelude::*;
@@ -49,13 +50,38 @@ const EYES_OVER: f32 = 0.15;
 const PAST_CHEST_M: f32 = 0.12;
 const CLEAR_M: f32 = 0.02;
 
-/// A shoulder's place: its way from the joint (out, ahead, up), how far
-/// over the surface (metres), and then so far in, ahead and down: before the
-/// shoulder, where the eyes see it and a real one is not in the way.
-const SHOULDER_WAY: Vec3 = Vec3::new(0.35, 0.65, 0.67);
-const SHOULDER_LIFT_M: f32 = 0.02;
-const SHOULDER_M: f32 = 0.08;
-const BEFORE_M: Vec3 = Vec3::new(-0.02, 0.13, -0.03);
+/// A place on the front of an upper arm: this share of the way from the
+/// shoulder's joint to the elbow, and how far over the surface (metres). The
+/// arm's half thickness is read round there, or taken as it mostly is.
+const DOWN_THE_ARM: f32 = 0.22;
+const ARM_BAND_M: f32 = 0.03;
+const OVER_ARM_M: f32 = 0.015;
+const ARM_THICK_M: [f32; 2] = [0.045, 0.11];
+/// Its way out from the arm: ahead most of all, a little out and up (as the
+/// torso stands).
+const ARM_WAY: Vec3 = Vec3::new(0.35, 1.0, 0.3);
+
+/// The way out of upper arm `side` (0 right, 1 left), as the model stands.
+fn way_out(side: usize) -> Vec3 {
+    ARM_WAY * Vec3::new(if side == 0 { 1.0 } else { -1.0 }, 1.0, 1.0)
+}
+
+/// An upper arm (its bone's node, and the forearm's), and how far its front
+/// is from its middle.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct UpperArm {
+    pub nodes: [usize; 2],
+    pub thick: f32,
+}
+
+/// The place on the front of an upper arm from `joint` to `elbow`, `thick`
+/// there: its middle, and the way it faces. `way` is the torso's (`side_way`).
+pub(super) fn on_the_arm(joint: Vec3, elbow: Vec3, way: Vec3, thick: f32) -> Option<(Vec3, Vec3)> {
+    let along = (elbow - joint).try_normalize()?;
+    let out = way.reject_from_normalized(along).try_normalize()?;
+    let on = joint.lerp(elbow, DOWN_THE_ARM);
+    Some((on + out * (thick + OVER_ARM_M), out))
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct Waist {
@@ -72,10 +98,11 @@ pub(super) struct Waist {
     /// (at each height).
     shoulder: Vec3,
     front: Vec<Vec2>,
-    /// The bone the shoulders' places go with, and the right and the left
-    /// one there.
+    /// The upper torso's bone, and the model's ways in its space.
     pub upper: usize,
-    pub shoulders: [Vec3; 2],
+    into_upper: Quat,
+    /// The right and the left upper arm.
+    pub arms: [UpperArm; 2],
 }
 
 impl Waist {
@@ -86,8 +113,8 @@ impl Waist {
         let named = |names: &[&str]| names.iter().find_map(|name| ir.node_index(name));
         let node = named(&["pelvis_g", "torso_g"])?;
         let upper = named(&["torsoupr_g", "torso_g"])?;
-        let biceps = arms_of(ir)?.map(|arm| arm.nodes[0]);
-        let [right, left] = biceps.map(at);
+        let limbs = arms_of(ir)?.map(|arm| arm.nodes);
+        let [right, left] = limbs.map(|nodes| at(nodes[0]));
         let shoulder = (right + left) / 2.0;
         // The surface of each bone's skin, in the model's space.
         let surface = |bones: &[usize]| -> Vec<Vec3> {
@@ -99,7 +126,7 @@ impl Waist {
             bones.iter().flat_map(of).collect()
         };
         let middle = ["pelvis_g", "torso_g", "torsoupr_g", "rthigh_g", "lthigh_g"];
-        let mut bones: Vec<usize> = middle.iter().filter_map(|n| ir.node_index(n)).collect();
+        let bones: Vec<usize> = middle.iter().filter_map(|n| ir.node_index(n)).collect();
         let points = surface(&bones);
         let height = at(node).z * (1.0 - UNDER);
         let band = |point: &&Vec3| (point.z - height).abs() < BAND_M;
@@ -129,23 +156,29 @@ impl Waist {
                     .max_by(|a, b| a.x.total_cmp(&b.x))
             })
             .collect();
-        bones.extend(biceps);
-        let upper_points = surface(&bones);
-        let into_upper = world(upper).inverse();
-        let shoulders = [(right, 1.0), (left, -1.0)].map(|(joint, side)| {
-            let way = (SHOULDER_WAY * Vec3::new(side, 1.0, 1.0)).normalize();
-            let far = (upper_points.iter())
-                .map(|point| *point - joint)
-                .filter(|from| from.reject_from_normalized(way).length() < 0.025)
-                .map(|from| from.dot(way))
+        let arms = [0, 1].map(|side| {
+            let [bicep, forearm, _] = limbs[side];
+            let (joint, elbow) = (at(bicep), at(forearm));
+            let along = (elbow - joint).normalize_or(Vec3::NEG_Z);
+            let level = joint.lerp(elbow, DOWN_THE_ARM);
+            let out = way_out(side)
+                .reject_from_normalized(along)
+                .normalize_or(Vec3::Y);
+            let far = (surface(&[bicep]).iter())
+                .map(|point| *point - level)
+                .filter(|from| from.dot(along).abs() < ARM_BAND_M)
+                .map(|from| from.dot(out))
                 .fold(0.0, f32::max);
-            let far = if far > 0.02 { far } else { SHOULDER_M };
-            let at = joint + way * (far.min(0.16) + SHOULDER_LIFT_M);
-            into_upper.transform_point3(at + BEFORE_M * Vec3::new(side, 1.0, 1.0))
+            let thick = if far > 0.0 { far } else { ARM_THICK_M[0] };
+            UpperArm {
+                nodes: [bicep, forearm],
+                thick: thick.clamp(ARM_THICK_M[0], ARM_THICK_M[1]),
+            }
         });
+        let into_upper = world(upper).inverse().to_scale_rotation_translation().1;
         let into = world(node).inverse();
         let turn = into.to_scale_rotation_translation().1.normalize();
-        let sane = into.is_finite() && shoulders.iter().all(|at| at.is_finite());
+        let sane = into.is_finite() && into_upper.is_finite();
         sane.then_some(Waist {
             node,
             into,
@@ -155,8 +188,15 @@ impl Waist {
             shoulder,
             front,
             upper,
-            shoulders,
+            into_upper: into_upper.normalize(),
+            arms,
         })
+    }
+
+    /// The way out of upper arm `side` (0 right, 1 left), in the upper
+    /// torso's bone's space.
+    pub(super) fn side_way(&self, side: usize) -> Vec3 {
+        self.into_upper * way_out(side)
     }
 
     /// The belt's places, from the player's left to the right, as far from
@@ -205,10 +245,10 @@ pub(super) fn from_head(n: usize, [out, up]: [f32; 2]) -> Vec3 {
     Vec3::new(way.x, -0.66 + up, 0.05 - way.y)
 }
 
-/// A shoulder's place so (0 right, 1 left).
-pub(super) fn shoulder_from_head(side: usize) -> Vec3 {
-    let out = if side == 0 { 0.18 } else { -0.18 };
-    Vec3::new(out, -0.2, -0.08)
+/// An upper arm's place so (0 right, 1 left).
+pub(super) fn arm_from_head(side: usize) -> Vec3 {
+    let out = if side == 0 { 0.2 } else { -0.2 };
+    Vec3::new(out, -0.26, -0.02)
 }
 
 #[cfg(test)]
@@ -225,7 +265,11 @@ mod tests {
             shoulder: Vec3::new(0.0, 0.0, 1.45),
             front: vec![Vec2::new(chest, 1.3)],
             upper: 0,
-            shoulders: [Vec3::ZERO; 2],
+            into_upper: Quat::IDENTITY,
+            arms: [UpperArm {
+                nodes: [0; 2],
+                thick: 0.06,
+            }; 2],
         }
     }
 
@@ -244,6 +288,18 @@ mod tests {
             let out = place.translation.truncate().normalize();
             assert!(ahead.dot(out) > 0.95, "{n}: {place:?}");
         }
+    }
+
+    #[test]
+    fn an_upper_arms_place_is_on_its_front_however_it_is_held() {
+        let joint = Vec3::new(0.17, 0.0, 1.46);
+        let on = |elbow: Vec3| on_the_arm(joint, elbow, way_out(0), 0.06).unwrap();
+        let (at, out) = on(joint - Vec3::Z * 0.28);
+        assert!(at.y > 0.06 && (1.36..1.44).contains(&at.z), "{at}");
+        assert!(out.y > 0.9 && out.x > 0.0, "{out}");
+        // Raised ahead: on its upper, outer side.
+        let (at, out) = on(joint + Vec3::Y * 0.28);
+        assert!(at.z > joint.z + 0.03 && out.y.abs() < 1e-5, "{at} {out}");
     }
 
     #[test]

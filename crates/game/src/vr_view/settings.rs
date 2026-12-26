@@ -690,7 +690,7 @@ const KEYS: [Key; 179] = [
     },
     Key {
         name: "belt",
-        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To throw a grenade, hold the right trigger, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To arm a grenade, hold the right trigger until the controller vibrates strongly. The grenade stays armed. To throw it, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.belt,
@@ -725,7 +725,7 @@ const KEYS: [Key; 179] = [
     },
     Key {
         name: "shield_buttons",
-        about: "Energy shields on your shoulders (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Move your right hand to your left shoulder for the shield on your left arm. Move your left hand to your right shoulder for the shield on your right arm. A hologram circle shows when your hand is near. Hold the grip of that hand and push, or hold your hand there for a moment. One strong vibration: the shield starts. Red circle and two vibrations: it cannot start now, or this arm has no energy shield (other arm bands do not count).",
+        about: "Energy shields on your upper arms (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Move your right hand to the front of your left upper arm, below the shoulder, for the shield on your left arm. Use your left hand for the shield on your right arm. The icon of the shield shows when your hand is near. Pull the trigger of that hand and move the hand to the icon. One strong vibration: the shield starts. Red and two vibrations: it cannot start now. An arm without an energy shield shows nothing.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.shield_buttons,

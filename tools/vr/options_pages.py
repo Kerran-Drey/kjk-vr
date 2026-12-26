@@ -248,7 +248,7 @@ PAGES = [
    ms("belt_jab","Use from",0.5,5.0,0.25),
    m("belt_out","Belt away",-0.1,0.3,0.01),
    m("belt_up","Belt up",-0.3,0.4,0.01),
-   tog("shield_buttons","Shoulder shields"),
+   tog("shield_buttons","Arm shields"),
  ]),
  ("options_vr_talk","VR_TALK","VR: Consoles and talk",[
    ("#","Consoles"),

@@ -187,8 +187,10 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<crate::minigame_view::SeatAt>()
             .add_systems(
                 PreUpdate,
+                // In the set, so before the command is made (`sim_host`).
                 force_gestures
-                    .after(crate::hud_api::BarUsed)
+                    .in_set(crate::hud_api::BarUsed)
+                    .after(crate::hud_api::ActionBarUsed)
                     .after(gestures)
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
@@ -238,6 +240,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             )
             .init_resource::<draw_zones::GripTaken>()
             .init_resource::<belt::Belt>()
+            .init_resource::<gestures::Armed>()
             .init_resource::<belt::ItemUse>()
             .init_resource::<belt::Pictures>()
             .init_resource::<shoulders::Shoulders>()
@@ -246,7 +249,8 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .add_systems(
                 PreUpdate,
                 belt::press_items
-                    .after(crate::hud_api::BarUsed)
+                    .in_set(crate::hud_api::BarUsed)
+                    .after(crate::hud_api::ActionBarUsed)
                     .run_if(resource_exists::<vr::VirtualPad>),
             )
             .init_resource::<draw_each::Drawn>()
@@ -607,9 +611,10 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
-    (grip_taken, belt, shoulders, drawn, aim): (
+    (grip_taken, belt, mut grenade, shoulders, drawn, aim): (
         Res<draw_zones::GripTaken>,
         Res<belt::Belt>,
+        ResMut<gestures::Armed>,
         Res<shoulders::Shoulders>,
         Res<draw_each::Drawn>,
         Option<ResMut<crate::sim_host::CameraAim>>,
@@ -652,12 +657,19 @@ fn play_scheme(
         kinds,
         choices,
         classic: classic.on,
-        grip_taken: [
-            grip_taken.0[0] || belt.has_grip() || shoulders.takes(0),
-            grip_taken.0[1] || shoulders.takes(1),
-        ],
+        grip_taken: [grip_taken.0[0] || belt.has_grip(), grip_taken.0[1]],
         left_gun: drawn.left_gun,
     };
+    // A trigger pulled at a shoulder's button is that button's.
+    let mut controls = *controls;
+    for (hand, control) in [vr::Control::RightTrigger, vr::Control::LeftTrigger]
+        .into_iter()
+        .enumerate()
+    {
+        if shoulders.takes(hand) {
+            controls.leave_out(control);
+        }
+    }
     let mut out = scheme.step(&controls, &context, dt);
     // A gun in the left hand is fired by the left trigger (`draw_each`),
     // but with the grip held, which has the power wheel.
@@ -689,7 +701,16 @@ fn play_scheme(
     if *across != out.sticks_taken {
         *across = out.sticks_taken;
     }
-    trigger.0 = out.held.contains(&crate::settings::Action::Attack);
+    // An armed grenade stays so with the trigger let go: its button is held
+    // on for the player until the hand throws it, by letting go of the
+    // trigger in a swing or of the grip (`gestures`).
+    let pulled = out.held.contains(&attack);
+    let thrown = grenade.pulled && !pulled && grenade.swings;
+    if grenade.on && !pulled && !thrown && !belt.let_go && !context.pointing && !menu {
+        out.held.push(attack);
+    }
+    grenade.pulled = pulled;
+    trigger.0 = out.held.contains(&attack);
     for action in &out.held {
         actions.set_held(*action, true);
     }
@@ -986,9 +1007,10 @@ fn gestures(
         Option<Res<crate::ui_view::UiOpen>>,
         Option<Res<crate::sim_host::SceneSwap>>,
     ),
-    (claim, belt, aim, drawn, kotor): (
+    (claim, belt, mut grenade, aim, drawn, kotor): (
         Res<vr::PointerClaim>,
         Res<belt::Belt>,
+        ResMut<gestures::Armed>,
         Option<Res<crate::play_view::Aim>>,
         Option<Res<crate::scene::DrawnBlades>>,
         Option<Res<crate::weapon_sounds::WeaponSounds>>,
@@ -1017,11 +1039,12 @@ fn gestures(
         Local<[gestures::Motion; 2]>,
         Local<[gestures::Whoosh; 2]>,
     ),
-    (mut throw, mut left, mut rolled, mut primed_s): (
+    (mut throw, mut left, mut rolled, mut primed_s, mut held_out): (
         Local<gestures::Throw>,
         Local<(f32, f32)>,
         Local<u32>,
         Local<f32>,
+        Local<bool>,
     ),
 ) {
     let dt = time.delta_secs();
@@ -1207,17 +1230,25 @@ fn gestures(
     let right = places[0].filter(|_| who.is_some() && !menu);
     let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
     let swing = throw.step(trigger.0, velocity, dt);
-    // A grenade is primed as the trigger goes down (the sim's, with a throw
-    // sent): the hand feels it.
-    let by_swing = readied && settings.grenade_full_speed > 0.0;
+    // A grenade is armed once the trigger was held `ARM_S`, and stays so
+    // until it is thrown or put back; the hand feels both.
+    let by_swing = readied && settings.grenade_full_speed > 0.0 && !belt.stows;
     let held_for = *primed_s;
     let holds = trigger.0 && by_swing && right.is_some();
     *primed_s = if holds { held_for + dt } else { 0.0 };
-    if holds && held_for == 0.0 {
+    let was_armed = grenade.on;
+    grenade.on = by_swing && (was_armed || *primed_s >= gestures::ARM_S);
+    grenade.swings = throw.swings();
+    let cue = if holds && held_for == 0.0 && !was_armed {
+        Some((0.25, 0.03))
+    } else {
+        (grenade.on && !was_armed).then_some((0.9, 0.1))
+    };
+    if let Some((amplitude, seconds)) = cue {
         haptics.0.push(vr::Pulse {
             hand: 0,
-            amplitude: 0.7,
-            seconds: 0.08,
+            amplitude,
+            seconds,
         });
     }
     let saber = in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
@@ -1236,11 +1267,10 @@ fn gestures(
                 swing.grenade,
                 (settings.grenade_full_speed, settings.grenade_most),
             );
-            // Without a swing: dropped by an opened hand (the grip let go),
-            // kept by one that only let the trigger go (no strength).
-            let swung = swing.grenade.length() >= gestures::SWUNG_FROM;
+            // Not armed yet: it stays in the hand (no strength).
+            let armed = std::mem::take(&mut grenade.on);
             let sent = match (strength * 255.0).round() as u8 {
-                strength if swung || belt.let_go => strength.max(1),
+                strength if armed => strength.max(1),
                 _ => 0,
             };
             if let (Some(mut camera_aim), Some(crosshair)) = (camera_aim, crosshair) {
@@ -1251,7 +1281,7 @@ fn gestures(
                 *send_left = gestures::THROW_SEND_S;
             }
             info!(
-                "vr: a grenade let go after {held_for:.2} s by the {}: thrown by {:.1} m/s, way {way:?}, strength {sent} of 255; as it let go {:?}",
+                "vr: a grenade let go after {held_for:.2} s by the {}, armed: {armed}: thrown by {:.1} m/s, way {way:?}, strength {sent} of 255; as it let go {:?}",
                 if belt.let_go { "grip" } else { "trigger" },
                 swing.grenade.length(),
                 swing.release,
@@ -1284,20 +1314,23 @@ fn gestures(
         }
         return;
     }
-    // While a grenade's trigger is held, the sim knows a hand will throw it.
-    if holds
-        && let Some((_, global)) = right
-        && let Some(camera_aim) = camera_aim.as_mut()
-    {
-        let crosshair = aim.as_deref().and_then(|aim| aim.0).map(|look| look.from);
-        if let Some(crosshair) = crosshair {
+    // While a grenade is in the hand, the sim knows that only the hand throws
+    // it: with some strength it is armed, with none it is not (and a menu
+    // that takes the trigger throws nothing).
+    if by_swing && *send_left <= 0.0 {
+        let look = aim.as_deref().and_then(|aim| aim.0);
+        if let (Some(camera_aim), Some(look)) = (camera_aim.as_mut(), look) {
+            let at = right.map_or(Vec3::ZERO, |(_, global)| global.translation());
             camera_aim.4 = Some(sim::Throw {
-                aim: hands::hand_aim(global.translation(), Vec3::NEG_Y, crosshair),
-                strength: 0,
+                aim: hands::hand_aim(at, Vec3::NEG_Y, look.from),
+                strength: u8::from(grenade.on && holds),
             });
-            *send_left = dt.max(f32::EPSILON);
+            *held_out = true;
         }
         return;
+    }
+    if std::mem::take(&mut *held_out) && *send_left <= 0.0 {
+        *send_left = f32::EPSILON;
     }
     if *send_left > 0.0 {
         *send_left -= dt;

@@ -413,14 +413,14 @@ pub fn pull(
 }
 
 /// Before `pull` on a tick whose command has a tracked hand's throw
-/// (`Command::throw`, the VR fork's): the grenade is primed as the trigger
-/// goes down (`held`) and flies whenever a swing lets it go (`swung`). Let
-/// go without one, it stays in the hand.
-pub fn by_hand(pack: &mut Pack, held: bool, swung: bool, now: u64, book: &rules::RuleBook) {
+/// (`Command::throw`, the VR fork's): with some strength (`armed`) the
+/// grenade is primed at once while the button is `held`, and flies as it is
+/// let go; without any, one let go stays in the hand.
+pub fn by_hand(pack: &mut Pack, held: bool, armed: bool, now: u64, book: &rules::RuleBook) {
     let primed = now.saturating_sub(book.grenades.throw.prime_ms);
     pack.charging_from = (pack.charging_from)
-        .filter(|_| held || swung)
-        .map(|from| from.min(primed));
+        .filter(|_| held || armed)
+        .map(|from| if armed { from.min(primed) } else { from });
 }
 
 pub fn pull_with_rules(
@@ -489,7 +489,7 @@ mod by_hand_tests {
     use super::*;
 
     #[test]
-    fn a_hands_grenade_is_primed_at_once_and_flies_only_by_a_swing() {
+    fn a_hands_grenade_is_primed_once_armed_and_flies_as_it_is_let_go() {
         let frag = crate::combat::spells::ITEM_ABILITY_GRENADE_FRAGMENTATION;
         let mut items = [None; KINDS];
         items[0] = Some(Carried {
@@ -498,19 +498,18 @@ mod by_hand_tests {
         });
         let book = &rules::DEFAULTS;
         let mut pack = Pack::default();
-        let mut tick = |held: bool, swung: bool, now: u64| {
-            by_hand(&mut pack, held, swung, now, book);
+        let mut tick = |held: bool, armed: bool, now: u64| {
+            by_hand(&mut pack, held, armed, now, book);
             let thrown = pull(&mut pack, (&items, None), 0, held, now);
             let from = pack.charging_from;
             (thrown.is_some(), from.map(|from| primed(now - from)))
         };
         assert_eq!(tick(true, false, 1000), (false, Some(false)));
-        assert_eq!(tick(true, false, 1008), (false, Some(true)), "primed");
-        // The trigger let go without a swing: kept.
-        assert_eq!(tick(false, false, 1016), (false, None));
-        assert_eq!(tick(false, false, 1024), (false, None));
-        // A quick throw.
-        tick(true, false, 1032);
-        assert_eq!(tick(false, true, 1040), (true, None));
+        assert_eq!(tick(true, false, 1300), (false, Some(false)), "not yet");
+        assert_eq!(tick(true, true, 1350), (false, Some(true)), "armed");
+        assert_eq!(tick(false, true, 1360), (true, None), "thrown");
+        // Let go before it is armed: kept.
+        tick(true, false, 1400);
+        assert_eq!(tick(false, false, 1500), (false, None));
     }
 }

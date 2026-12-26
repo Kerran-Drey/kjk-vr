@@ -49,8 +49,11 @@ const PEAK_S: f32 = 0.3;
 /// How long a grenade's throw is sent after the trigger goes up (seconds),
 /// so the sim's tick that lets the grenade go sees it.
 pub(super) const THROW_SEND_S: f32 = 0.3;
-/// Slower than this (m/s), a grenade is not thrown.
-pub(super) const SWUNG_FROM: f32 = 1.0;
+/// Slower than this (m/s), a hand that lets the trigger go throws nothing.
+const SWUNG_FROM: f32 = 2.0;
+/// How long the trigger is held to arm a grenade (seconds; shorter than the
+/// sim's own priming, `grenades::by_hand`).
+pub(super) const ARM_S: f32 = 0.35;
 /// How long before the trigger is let go a grenade's swing counts, and how
 /// far either side of its fastest moment its way is taken over (seconds).
 const GRENADE_S: f32 = 0.2;
@@ -177,6 +180,32 @@ pub(super) struct Swing {
     pub grenade: Vec3,
 }
 
+/// The grenade in the right hand (`gestures`, `play_scheme`).
+#[derive(Resource, Debug, Default)]
+pub(super) struct Armed {
+    /// Armed: thrown when it is let go, until then live in the hand.
+    pub on: bool,
+    /// The hand swings: the trigger let go now throws.
+    pub swings: bool,
+    /// The trigger was held the frame before.
+    pub pulled: bool,
+}
+
+/// The mean velocity over the last `span` seconds before `clock` of `recent`
+/// (when and how fast); its fastest where that has none.
+fn let_go(recent: &[(f32, Vec3)], clock: f32, span: f32) -> Vec3 {
+    let last: Vec<Vec3> = (recent.iter())
+        .filter(|(at, _)| clock - at <= span)
+        .map(|(_, velocity)| *velocity)
+        .collect();
+    if last.is_empty() {
+        return (recent.iter().map(|(_, velocity)| *velocity))
+            .max_by(|a, b| a.length().total_cmp(&b.length()))
+            .unwrap_or(Vec3::ZERO);
+    }
+    last.iter().sum::<Vec3>() / last.len() as f32
+}
+
 /// The mean velocity round the fastest moment of the last `GRENADE_S` before
 /// `clock`, of `recent` (when and how fast), while the hand went about the
 /// way it did as it let go (`release`): the wind-up back is no throw.
@@ -210,6 +239,13 @@ impl Throw {
         self.held
     }
 
+    /// Whether the hand swings now, fast enough for a grenade's throw.
+    pub(super) fn swings(&self) -> bool {
+        let recent: Vec<(f32, Vec3)> = self.recent.iter().copied().collect();
+        let release = let_go(&recent, self.clock, RELEASE_S);
+        thrown_by(&recent, self.clock, release).length() >= SWUNG_FROM
+    }
+
     /// With the trigger `held` and the hand at `velocity`: as the trigger is
     /// let go, the swing.
     pub(super) fn step(&mut self, held: bool, velocity: Option<Vec3>, dt: f32) -> Option<Swing> {
@@ -241,16 +277,7 @@ impl Throw {
             .map(|(_, velocity)| *velocity)
             .max_by(|a, b| a.length().total_cmp(&b.length()))
             .unwrap_or(Vec3::ZERO);
-        let last: Vec<Vec3> = recent
-            .iter()
-            .filter(|(at, _)| clock - at <= RELEASE_S + dt)
-            .map(|(_, velocity)| *velocity)
-            .collect();
-        let release = if last.is_empty() {
-            fastest
-        } else {
-            last.iter().sum::<Vec3>() / last.len() as f32
-        };
+        let release = let_go(&recent, clock, RELEASE_S + dt);
         Some(Swing {
             fastest,
             release,
@@ -387,6 +414,17 @@ mod tests {
         let (way, strength) = grenade_throw(swing.grenade, (9.0, 0.6));
         assert!(way.z < -0.95 && way.y > -0.05, "{way:?}");
         assert!((strength - 0.4).abs() < 0.05, "{strength}");
+    }
+
+    #[test]
+    fn the_hand_swings_only_at_a_throws_speed() {
+        let mut throw = Throw::default();
+        for (speed, swings) in [(0.3, false), (6.0, true), (1.2, false)] {
+            for _ in 0..30 {
+                throw.step(true, Some(Vec3::NEG_Z * speed), DT);
+            }
+            assert_eq!(throw.swings(), swings, "{speed} m/s");
+        }
     }
 
     #[test]

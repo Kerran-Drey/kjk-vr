@@ -265,6 +265,14 @@ impl VrControls {
         self.pressed & 1 << control.index() != 0
     }
 
+    /// Without `control`: as if it were not touched.
+    pub fn leave_out(&mut self, control: Control) {
+        let bit = 1 << control.index();
+        self.values[control.index()] = 0.0;
+        self.held &= !bit;
+        self.pressed &= !bit;
+    }
+
     /// `values` as this frame reads them, `held` and `pressed` from them
     /// (against the frame before).
     pub fn read(&mut self, values: [f32; Control::COUNT]) {

@@ -10,8 +10,9 @@
 //!   seconds, it is in the hand. Moved to the side before that, the slot
 //!   uses the next of its kind (to the left, the one before), as holding its
 //!   key and turning the wheel does.
-//! - A grenade in the hand is a readied one, and flies as ever: the right
-//!   trigger held, the throw, and the trigger or the grip let go. A medpac
+//! - A grenade in the hand is a readied one: the right trigger held a moment
+//!   arms it (`gestures::Armed`), and it flies as the trigger is let go in a
+//!   swing, or the grip. A medpac
 //!   or a stim is used by a fast move of the hand to the body (`Jab`,
 //!   `belt_jab`).
 //! - The right grip at the belt with one of them in the hand puts it back,
@@ -84,6 +85,29 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
+    /// `icon`'s picture as a hologram's.
+    pub(super) fn icon(
+        &mut self,
+        icon: &str,
+        (assets, images): (&mut ui::assets::GuiAssets, &mut Assets<Image>),
+    ) -> Handle<Image> {
+        if self.game != Some(assets.game) {
+            self.icons.clear();
+            self.plate = images.add(plate_image());
+            self.game = Some(assets.game);
+        }
+        if let Some(shown) = self.icons.get(icon) {
+            return shown.clone();
+        }
+        let made = picture(assets, icon).unwrap_or_else(|| {
+            warn!("vr: the icon {icon} is not in the game's files");
+            plate_image()
+        });
+        let made = images.add(made);
+        self.icons.insert(icon.into(), made.clone());
+        made
+    }
+
     /// `icon`'s picture on a plate, `side` metres, at `at` facing the head,
     /// `before` it (metres).
     pub(super) fn button(
@@ -94,23 +118,7 @@ impl Pictures {
         color: LinearRgba,
         (assets, images): (&mut ui::assets::GuiAssets, &mut Assets<Image>),
     ) -> [vr::Holo; 2] {
-        if self.game != Some(assets.game) {
-            self.icons.clear();
-            self.plate = images.add(plate_image());
-            self.game = Some(assets.game);
-        }
-        let shown = match self.icons.get(icon) {
-            Some(shown) => shown.clone(),
-            None => {
-                let made = picture(assets, icon).unwrap_or_else(|| {
-                    warn!("vr: the icon {icon} is not in the game's files");
-                    plate_image()
-                });
-                let made = images.add(made);
-                self.icons.insert(icon.into(), made.clone());
-                made
-            }
-        };
+        let shown = self.icon(icon, (assets, images));
         let quad = |image: Handle<Image>, side: f32, before: f32| vr::Holo {
             image,
             color,
@@ -294,9 +302,12 @@ pub(super) struct Belt {
     refused: f32,
     again: Option<f32>,
     rumble_in: f32,
-    /// A grenade is held out, the right trigger held, and the right grip
-    /// was let go: the throw, whatever the trigger does (`play_scheme`).
+    /// A grenade is held out, the right trigger held or the grenade armed,
+    /// and the right grip was let go: the throw, whatever the trigger does
+    /// (`play_scheme`).
     pub let_go: bool,
+    /// The readied grenade goes back on the belt, unarmed.
+    pub stows: bool,
     gripped: bool,
     /// The grenade just taken is named for this long (seconds).
     words: Option<(Vec<u8>, Label)>,
@@ -400,6 +411,14 @@ impl Stage<'_, '_> {
         vr::on_bone(&root.affine(), &self.places.get(node).ok()?.affine(), place)
     }
 
+    /// `at` (the play space) in the space of the bone `node`, as last drawn.
+    pub(super) fn into_bone(&self, node: Entity, at: Vec3) -> Option<Vec3> {
+        let root = self.places.get(self.roots.single().ok()?).ok()?;
+        let bone = root.affine().inverse() * self.places.get(node).ok()?.affine();
+        let at = bone.inverse().transform_point3(at);
+        at.is_finite().then_some(at)
+    }
+
     pub(super) fn buzz(&mut self, hand: usize, amplitude: f32, seconds: f32) {
         self.haptics.0.push(vr::Pulse {
             hand,
@@ -421,7 +440,7 @@ impl Stage<'_, '_> {
 pub(super) fn belt(
     mut stage: Stage,
     controls: Res<vr::VrControls>,
-    stock: Res<BeltStock>,
+    (stock, grenade): (Res<BeltStock>, Res<super::gestures::Armed>),
     grips: Query<(Entity, &Transform, &vr::Tracked), With<vr::RightGrip>>,
     (mut belt, mut on_belt, mut holograms, mut pictures): (
         ResMut<Belt>,
@@ -466,8 +485,9 @@ pub(super) fn belt(
     // Taken with the grip, a grenade is thrown by opening the hand too.
     let grips_now = controls.held(vr::Control::RightGrip);
     let opened = std::mem::replace(&mut belt.gripped, grips_now) && !grips_now;
-    belt.let_go =
-        controls.held(vr::Control::RightTrigger) && (belt.let_go || (readied && opened && !busy));
+    belt.stows &= readied;
+    let live = controls.held(vr::Control::RightTrigger) || (grenade.on && readied);
+    belt.let_go = live && (belt.let_go || (readied && opened && !busy));
 
     // Each place: what it hangs from, and where that is now.
     let spread = [settings.belt_out, settings.belt_up];
@@ -538,6 +558,7 @@ pub(super) fn belt(
         info!(target: "vr", "vr: belt: put back");
         if belt.holds.take().is_none() {
             send(Action::Grenade(GrenadeOrder::PutAway));
+            belt.stows = true;
         }
         belt.reach = Reach::Done;
         stage.buzz(0, 0.5, 0.05);
