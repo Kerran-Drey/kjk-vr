@@ -92,8 +92,6 @@ pub(super) enum Does {
     Act(Action),
     /// The active slot used (`left_slot`: it was the left hand's alone).
     UseSlot,
-    /// The next filled slot made the active one.
-    StepSlot,
     /// The quick wheel open while held (`quick`).
     QuickWheel,
     /// The feat attack (held as long as it is).
@@ -136,12 +134,11 @@ const CLASSIC_KEEPS: [Does; 6] = [
 ];
 
 /// Every action's name in the scheme's file.
-pub(super) const NAMES: [(&str, Does); 36] = [
+pub(super) const NAMES: [(&str, Does); 35] = [
     ("attack", Does::Act(Action::Attack)),
     ("wheel", Does::Act(Action::Wheel)),
     ("quick_wheel", Does::QuickWheel),
     ("left_slot", Does::UseSlot),
-    ("step_left_slot", Does::StepSlot),
     ("feat_attack", Does::FeatAttack),
     ("next_feat", Does::NextFeat),
     ("use", Does::Act(Action::Use)),
@@ -199,8 +196,15 @@ pub(super) const NAMES: [(&str, Does); 36] = [
 ];
 
 /// Actions of older schemes, their lines skipped without a word: the right
-/// hand's own active slot.
-const RETIRED: [&str; 2] = ["right_slot", "step_right_slot"];
+/// hand's own active slot, and the next slot without the quick wheel.
+const RETIRED: [&str; 3] = ["right_slot", "step_right_slot", "step_left_slot"];
+
+/// The words by which a file says that it has the defaults of scheme 2, and
+/// the lines of those before it that changed: what they were, and are.
+const MARK: &str = "# Scheme 2";
+const LEADER: (&str, &str) = ("a double", "x double");
+const USE: (&str, &str) = ("x press", "a press");
+const SETS: (&str, &str) = ("y tap, right_grip+y press", "y tap");
 
 /// How a binding's control plays it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,6 +271,53 @@ impl Map {
         (map, notes)
     }
 
+    /// An older file's `text` with the lines that still say an old default
+    /// saying the new one; none for a file that has them. What the player
+    /// changed stays, and so do "use" and "leader" both where the player has
+    /// another action on their new buttons.
+    pub(super) fn renewed(text: &str) -> Option<String> {
+        if text.lines().any(|line| line.trim_start().starts_with(MARK)) {
+            return None;
+        }
+        let read = |words: &str| Map::read(words).0.0;
+        let own = read(text);
+        let of = |map: &[Binding], does: Does| -> Vec<Binding> {
+            (map.iter().filter(|binding| binding.does == does).copied()).collect()
+        };
+        let renew = |text: String, does: Does, (old, new): (&str, &str)| {
+            let line = |words: &str| read(&format!("{} = {words}", name_of(does)));
+            if of(&own, does) == line(old) {
+                super::remap::with_line(&text, does, &line(new))
+            } else {
+                text
+            }
+        };
+        let text =
+            format!("{MARK} (without this line, the game puts its newer defaults in once)\n{text}");
+        let text = renew(text, Does::Act(Action::SwitchWeapons), SETS);
+        let moves = [Does::Act(Action::Use), Does::Act(Action::Leader)];
+        let moved = renew(text.clone(), moves[0], USE);
+        let moved = renew(moved, moves[1], LEADER);
+        let map = Map::over_default(&moved).0.0;
+        // Of the buttons A and X with no grip, in the fight.
+        let on = |does: Does| {
+            (map.iter()).filter(move |binding| {
+                binding.does == does
+                    && binding.grip == Grip::None
+                    && matches!(binding.control, Control::A | Control::X)
+            })
+        };
+        let clash = map.iter().any(|binding| {
+            let others = (moves.into_iter()).filter(|does| *does != binding.does);
+            !matches!(binding.does, Does::Pad(_) | Does::PadShifted(_))
+                && binding.grip == Grip::None
+                && others
+                    .flat_map(on)
+                    .any(|other| other.control == binding.control)
+        });
+        Some(if clash { text } else { moved })
+    }
+
     /// `text` read alone.
     fn read(text: &str) -> (Map, Vec<String>) {
         let (lines, notes) = parse(text);
@@ -311,7 +362,6 @@ pub(super) fn name_of(does: Does) -> &'static str {
 pub(super) fn title_of(does: Does) -> String {
     match does {
         Does::UseSlot => return "Use the selected element of the action bar".into(),
-        Does::StepSlot => return "Select the next element of the action bar".into(),
         _ => {}
     }
     let words = name_of(does).replace('_', " ");
@@ -651,7 +701,6 @@ impl Scheme {
         // The active slot kept on one with something in it.
         let filled = |slot: &usize| context.kinds[*slot].is_some();
         if let Some(picked) = context.picked.filter(filled) {
-            out.stepped = true;
             self.slot = Some(picked);
         }
         if !self.slot.as_ref().is_some_and(filled) {
@@ -708,6 +757,12 @@ impl Scheme {
             (context.choices || !matches!(binding.does, Does::NextAction | Does::PreviousAction))
                 && binding.does.plays_in(context.classic)
                 && !(context.classic && binding.control == Control::RightTrigger)
+                && !(context.classic
+                    && binding.does == Does::Act(Action::Use)
+                    && map.iter().any(|pad| {
+                        matches!(pad.does, Does::Pad(_) | Does::PadShifted(_))
+                            && (pad.grip, pad.control) == (binding.grip, binding.control)
+                    }))
                 && !(context.left_gun
                     && binding.control == Control::LeftTrigger
                     && binding.grip == Grip::None)
@@ -854,10 +909,6 @@ impl Scheme {
             match does {
                 Does::Act(action) => taps.push(action),
                 Does::UseSlot => taps.extend(self.slot.map(|at| BAR[at])),
-                Does::StepSlot => {
-                    self.slot = next_slot(&context.kinds, self.slot);
-                    out.stepped = true;
-                }
                 Does::QuickWheel => {}
                 Does::FeatAttack => taps.push(Action::DuelAltAttack),
                 Does::NextFeat => {
@@ -1067,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn the_left_trigger_uses_the_active_slot_whatever_is_in_it_and_x_steps_it() {
+    fn the_left_trigger_uses_the_active_slot_whatever_is_in_it() {
         let mut scheme = Scheme::default();
         let lt: &[Control] = &[Control::LeftTrigger];
         let frames = run(
@@ -1081,21 +1132,22 @@ mod tests {
         // A quick pull still holds it a moment.
         let frames = run(&mut scheme, &context(), &[lt, &[], &[]]);
         assert!(held_at(&frames, 1, BAR[1]));
-        // Left grip + X: the next slot, no cast, no use; the bar shows.
-        let step: &[&[Control]] = &[&[Control::LeftGrip], &[Control::LeftGrip, Control::X], &[]];
-        let stepped = outs(&mut scheme, &context(), step);
-        assert!(stepped[1].stepped);
-        assert!(stepped.iter().all(|out| out.pressed.is_empty()));
-        assert_eq!(scheme.slot, Some(2));
+        // Another picked on the quick wheel: no cast, and no bar shows.
+        let pick = |scheme: &mut Scheme, slot: usize| {
+            let picked = Context {
+                picked: Some(slot),
+                ..context()
+            };
+            let picked = outs(scheme, &picked, &[&[]]);
+            assert!(!picked[0].stepped && picked[0].pressed.is_empty());
+            assert_eq!(scheme.slot, Some(slot));
+        };
+        pick(&mut scheme, 2);
         // An item: once for the pull, not held on.
         let frames = run(&mut scheme, &context(), &[lt; 8]);
         assert!(pressed_any(&frames[..1], BAR[2]));
         assert!(!pressed_any(&frames[1..], BAR[2]) && !held_at(&frames, 7, BAR[2]));
-        // On past the last of them, round to the first.
-        outs(&mut scheme, &context(), step);
-        assert_eq!(scheme.slot, Some(3));
-        outs(&mut scheme, &context(), step);
-        assert_eq!(scheme.slot, Some(1));
+        pick(&mut scheme, 1);
         // What it held is gone: the next.
         let mut less = context();
         less.kinds[1] = None;
@@ -1122,7 +1174,7 @@ mod tests {
             picked: Some(3),
             ..context()
         };
-        assert!(outs(&mut scheme, &picked, &[&[]])[0].stepped);
+        assert!(!outs(&mut scheme, &picked, &[&[]])[0].stepped, "no bar");
         let used = outs(&mut scheme, &context(), &[lt]);
         assert!(used[0].pressed.contains(&BAR[3]), "{used:?}");
         // An empty one cannot be.
@@ -1179,13 +1231,13 @@ mod tests {
     }
 
     #[test]
-    fn a_tapped_does_nothing_and_tapped_twice_switches_the_leader() {
+    fn x_tapped_does_nothing_and_tapped_twice_switches_the_leader() {
         let mut scheme = Scheme::default();
-        let a: &[Control] = &[Control::A];
+        let x: &[Control] = &[Control::X];
         let off: &[Control] = &[];
-        let once = run(&mut scheme, &context(), &[a, off, off, off, off, off, off]);
+        let once = run(&mut scheme, &context(), &[x, off, off, off, off, off, off]);
         assert!(once.iter().all(|(p, h)| p.is_empty() && h.is_empty()));
-        let twice = run(&mut scheme, &context(), &[a, off, a, off, off, off, off]);
+        let twice = run(&mut scheme, &context(), &[x, off, x, off, off, off, off]);
         assert!(pressed_any(&twice, Action::Leader));
     }
 
@@ -1211,10 +1263,51 @@ mod tests {
     }
 
     #[test]
-    fn x_uses_the_target_at_once() {
-        let mut scheme = Scheme::default();
-        let frames = run(&mut scheme, &context(), &[&[Control::X]]);
+    fn a_uses_the_target_at_once_and_in_classic_only_confirms() {
+        let a: &[&[Control]] = &[&[Control::A], &[]];
+        let frames = run(&mut Scheme::default(), &context(), a);
+        assert!(pressed_any(&frames[..1], Action::Use));
+        let classic = Context {
+            classic: true,
+            ..context()
+        };
+        let played = outs(&mut Scheme::default(), &classic, a);
+        assert!(played.iter().all(|out| out.pressed.is_empty()));
+        assert!(played[1].pad.contains(&GamepadButton::South));
+        // Moved off that button, it plays there too.
+        let (map, _) = Map::over_default("use = x press");
+        let frames = run(&mut Scheme::new(map), &classic, &[&[Control::X]]);
         assert!(pressed_any(&frames, Action::Use));
+    }
+
+    #[test]
+    fn an_older_file_gets_the_new_defaults_once_and_keeps_what_was_changed() {
+        let played = |text: &str| {
+            let text = Map::renewed(text).expect("an older one");
+            assert_eq!(Map::renewed(&text), None, "once");
+            let map = Map::over_default(&text).0;
+            [Action::Use, Action::Leader, Action::SwitchWeapons].map(|action| {
+                let all: Vec<String> = map.of(Does::Act(action)).map(|b| written(&b)).collect();
+                all.join(", ")
+            })
+        };
+        let sets = "switch_weapons = y tap, right_grip+y press\n";
+        let old = format!(
+            "# mine\nuse = x press\nleader = a double\n{sets}step_left_slot = left_grip+x press\n"
+        );
+        let new = ["a press", "x double", "y tap"];
+        assert_eq!(played(&old), new);
+        assert!(Map::renewed(&old).unwrap().contains("# mine"));
+        // Use on A by the player's own hand, and the right hand's old slot.
+        let own = format!("use = a press\nleader = a double\n{sets}right_slot = x tap\n");
+        assert_eq!(played(&own), new);
+        // Another action on X, or on A: both stay where they are.
+        for taken in ["stealth = x long", "jump = a hold"] {
+            let kept = played(&format!("{old}{taken}\n"));
+            assert_eq!(kept, ["x press", "a double", "y tap"], "{taken}");
+        }
+        assert_eq!(played("switch_weapons = b long\n")[2], "b long");
+        assert_eq!(Map::renewed(DEFAULT_SCHEME), None);
     }
 
     #[test]
@@ -1295,10 +1388,10 @@ mod tests {
         );
         step(&[Control::LeftGrip]);
         assert_eq!(step(&[Control::LeftGrip, Control::LeftStickLeft]).cycle, -1);
-        // Without the grip the stick only walks; X still uses the target.
+        // Without the grip the stick only walks; A still uses the target.
         let out = step(&[Control::LeftStickRight]);
         assert!(!out.sticks_taken.left_across && out.cycle == 0);
-        assert!(step(&[Control::X]).pressed.contains(&Action::Use));
+        assert!(step(&[Control::A]).pressed.contains(&Action::Use));
         // The right grip no longer cycles on the right stick: it jumps.
         let out = step(&[Control::RightGrip, Control::RightStickUp]);
         assert_eq!(out.cycle, 0);
@@ -1316,7 +1409,7 @@ mod tests {
     #[test]
     fn a_scheme_file_rebinds_an_action_and_says_what_it_cannot_read() {
         let text =
-            "use = a press\njump = left_grip+b hold\nleader =\nfly = a tap\ncrouch = q hold\n";
+            "use = y press\njump = left_grip+b hold\nleader =\nfly = a tap\ncrouch = q hold\n";
         let (map, notes) = Map::over_default(text);
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].contains("\"fly\" is no action"));
@@ -1326,7 +1419,7 @@ mod tests {
         assert_eq!(using.len(), 1);
         assert_eq!(
             (using[0].control, using[0].gesture),
-            (Control::A, Gesture::Press)
+            (Control::Y, Gesture::Press)
         );
         assert_eq!(of(Does::Act(Action::Jump))[0].grip, Grip::Left);
         assert!(of(Does::Act(Action::Leader)).is_empty(), "unbound");
@@ -1335,11 +1428,11 @@ mod tests {
             of(Does::Act(Action::Crouch))[0].control,
             Control::RightStickDown
         );
-        // And it plays: A uses the target at once, X no longer does.
+        // And it plays: Y uses the target at once, A no longer does.
         let mut scheme = Scheme::new(map);
-        let frames = run(&mut scheme, &context(), &[&[Control::A]]);
+        let frames = run(&mut scheme, &context(), &[&[Control::Y]]);
         assert!(pressed_any(&frames, Action::Use));
-        let frames = run(&mut scheme, &context(), &[&[], &[Control::X]]);
+        let frames = run(&mut scheme, &context(), &[&[], &[Control::A]]);
         assert!(!pressed_any(&frames, Action::Use));
     }
 
@@ -1441,28 +1534,6 @@ mod tests {
         let frames = run(&mut scheme, &context(), &long);
         assert!(pressed_any(&frames, Action::Stealth));
         assert!(!pressed_any(&frames, Action::Solo));
-        // Right grip + Y: the weapon sets alone.
-        let frames = run(
-            &mut scheme,
-            &context(),
-            &[
-                &[Control::RightGrip],
-                &[Control::RightGrip, Control::Y],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-            ],
-        );
-        let switched = frames
-            .iter()
-            .filter(|(pressed, _)| pressed.contains(&Action::SwitchWeapons))
-            .count();
-        assert_eq!(switched, 1, "once, no tap after");
-        assert!(!pressed_any(&frames, Action::Solo) && !pressed_any(&frames, Action::Stealth));
     }
 
     #[test]
@@ -1582,9 +1653,9 @@ mod tests {
         );
         assert!(!pulled[0].held.contains(&Action::Attack));
         assert!(pulled[0].pad.is_empty());
-        // X still uses the target.
-        let used = outs(&mut scheme, &classic, &[&[Control::X], &[]]);
-        assert!(used[0].pressed.contains(&Action::Use));
+        // A confirms (the pad's A), which uses an object too.
+        let used = outs(&mut scheme, &classic, &[&[Control::A], &[]]);
+        assert!(used[1].pad.contains(&GamepadButton::South));
         // B cancels (the pad's B), with the right grip it clears (X).
         let cancel = outs(&mut scheme, &classic, &[&[Control::B], &[]]);
         assert!(cancel[0].pad.contains(&GamepadButton::East));

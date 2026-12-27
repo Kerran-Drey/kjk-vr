@@ -729,7 +729,7 @@ const KEYS: [Key; 181] = [
     },
     Key {
         name: "shield_buttons",
-        about: "Energy shields on your upper arms (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. The icon of the shield is on the biceps of the arm that wears it. Look at your upper arm, or move your other hand near it, to see the icon. For the shield on your left arm, move your right hand to the icon, pull the right trigger and push the icon. Use your left hand for the shield on your right arm. One strong vibration: the shield starts. Red and two vibrations: it cannot start now. An arm without an energy shield shows nothing.",
+        about: "Energy shields on your upper arms (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. The icon of the shield is on the biceps of the arm that wears it. To see the icon, move your other hand to it. The icon shows only when that hand is very near. For the shield on your left arm, move your right hand to the icon, pull the right trigger and push the icon. Use your left hand for the shield on your right arm. One strong vibration: the shield starts. Red and two vibrations: it cannot start now. An arm without an energy shield shows nothing.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.shield_buttons,
@@ -785,7 +785,7 @@ const KEYS: [Key; 181] = [
     },
     Key {
         name: "bar_shown",
-        about: "How long the action bar shows after you change the selected element or the feat attack (seconds; 0 = always shown).",
+        about: "How long the action bar shows after you change the feat attack (seconds; 0 = always shown).",
         default: 3.0,
         range: (0.0, 60.0),
         field: |s| &mut s.bar_shown,

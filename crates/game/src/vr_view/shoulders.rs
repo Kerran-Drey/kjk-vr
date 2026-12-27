@@ -4,8 +4,8 @@
 //!
 //! - The button is a hologram's circle round the shield's own icon, lying on
 //!   the arm model's biceps and going with it (`vr::HoloAt::On`), tipped a
-//!   little to the eyes. It shows as the player looks at it or that hand comes
-//!   near; none for an arm without an energy shield.
+//!   little to the eyes. It shows only with that hand almost on it; none for an
+//!   arm without an energy shield.
 //! - Its push (`Press`): that hand's trigger pulled there, and the hand then
 //!   moved on to the circle or through it. The motion counts, not a place
 //!   reached: the player's own arm may be a little elsewhere than the drawn
@@ -28,7 +28,7 @@ use super::waist;
 
 /// A hand this near a circle's middle (metres) may push it, and this much
 /// farther off a push begun is none.
-const ZONE_M: f32 = 0.14;
+const ZONE_M: f32 = 0.12;
 const LEAVES_M: f32 = 0.08;
 /// So far on (metres) and it is all the way in.
 const PUSH_M: f32 = 0.03;
@@ -37,15 +37,8 @@ const AT_IT_M: f32 = 0.04;
 /// How fast a button comes back out (a share a second).
 const RISES: f32 = 12.0;
 /// The circle shows from the first of these on (metres), all from the
-/// second; and so with a weapon in the hand.
-const SHOWS_M: [f32; 2] = [0.34, 0.22];
-const SHOWS_ARMED_M: [f32; 2] = [0.15, 0.12];
-/// It shows too as the head looks at it and it is turned to the head, each as
-/// a cosine (none below the first, all from the second), this much of it; not
-/// with a weapon or an item in the hand.
-const LOOKED: [f32; 2] = [0.84, 0.94];
-const TURNED: [f32; 2] = [0.0, 0.25];
-const LOOKED_SHOWS: f32 = 0.8;
+/// second: nowhere farther off than it can be pushed from.
+const SHOWS_M: [f32; 2] = [ZONE_M, 0.09];
 /// How far the button tips from the arm to the eyes (radians).
 const TIPS: f32 = 0.6;
 /// The fingers from the grip pose (the right hand's, as `PALM`).
@@ -185,14 +178,6 @@ fn worn(goods: &sim::inventory::Goods, level: &sim::Level, body: u32) -> [Option
             template: item.template.to_string(),
         })
     })
-}
-
-/// How far the button at `at`, facing `out`, shows for being looked at.
-fn looked_at(at: Vec3, out: Vec3, head: &super::belt::Head) -> f32 {
-    let Some(to_head) = (head.at - at).try_normalize() else {
-        return 0.0;
-    };
-    LOOKED_SHOWS * between(LOOKED, head.look.dot(-to_head)) * between(TURNED, out.dot(to_head))
 }
 
 /// The shoulders' buttons each frame, before the weapons' zones and the
@@ -339,14 +324,7 @@ pub(super) fn shoulders(
             }
         }
         // The circle.
-        let from = if armed { SHOWS_ARMED_M } else { SHOWS_M };
-        let looked = if armed {
-            0.0
-        } else {
-            looked_at(at, out, &head)
-        };
-        let shown = between(from, away)
-            .max(looked)
+        let shown = between(SHOWS_M, away)
             .max(state.flash[side] / FLASH_S)
             .max(state.refused[side] / REFUSED_S);
         let Some(scheme) = scheme.filter(|_| shown > 0.01) else {
@@ -456,21 +434,6 @@ mod tests {
             press.step(&touch(0.1, (false, false)), DT);
         }
         assert!(press.sunk < 0.01 && !press.done && !press.pulled);
-    }
-
-    #[test]
-    fn a_button_shows_as_it_is_looked_at() {
-        let at = Vec3::new(-0.2, 1.35, 0.02);
-        let eyes = Vec3::new(0.0, 1.65, -0.08);
-        let head = |look: Vec3| super::super::belt::Head {
-            at: eyes,
-            ahead: Vec3::NEG_Z,
-            look: look.normalize(),
-        };
-        // Raised ahead, its upper side up.
-        assert!(looked_at(at, Vec3::Y, &head(at - eyes)) > 0.7);
-        assert!(looked_at(at, Vec3::Y, &head(Vec3::NEG_Z)) < 0.01, "ahead");
-        assert!(looked_at(at, Vec3::NEG_Y, &head(at - eyes)) < 0.01, "away");
     }
 
     /// Each system's parameters go together (none asks for one thing twice).

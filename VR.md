@@ -112,7 +112,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - The weapon zone on the right hip is near these items. The nearer of the two counts.
   - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
 - **Arm shields** (on by default): start an energy shield at the arm that wears it.
-  - The icon of the shield is in a hologram circle on the arm that wears it, at the lower end of the biceps, just before the elbow, on the side of your body. Look at your upper arm with your hands empty, or move your other hand near it, to see the icon. An arm without an energy shield shows nothing.
+  - The icon of the shield is in a hologram circle on the arm that wears it, at the lower end of the biceps, just before the elbow, on the side of your body. To see the icon, move your other hand to it: it shows only when that hand is very near. An arm without an energy shield shows nothing.
   - Use your right hand for the shield on your left arm, and your left hand for the shield on your right arm.
   - Pull the trigger of that hand and move the hand to the circle or through it. One strong vibration: the shield starts.
   - A red circle and two vibrations tell you that it cannot start now (for example, a shield is already active).
@@ -155,13 +155,12 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Select an element (quick wheel) | hold left grip + left trigger, move the left hand onto it, release |
 | Fire the left hand's gun | left trigger |
 | Force gesture | hold the left stick in and move the left hand |
-| Use / interact | X |
-| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); X uses it |
+| Use / interact | A |
+| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); A uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
-| Select the next element | left grip + X |
-| Switch party leader | A (double tap) |
-| Weapon set | Y (tap), or right grip + Y |
+| Switch party leader | X (double tap) |
+| Weapon set | Y (tap) |
 | Solo mode | Y (double tap), or the Commlink |
 | Stealth | Y (long press), or the Commlink |
 | Area map | the Commlink (or the menu) |
@@ -202,7 +201,7 @@ To change a binding, edit the file: each line is `control = input`, the input an
 
 On SteamVR you can also rebind in SteamVR's own controller binding settings, where the game is listed as **kjk vr** (before v0.25.0-vr.2 it was "Bevy": bindings made there for "Bevy" no longer apply). A binding chosen there for kjk vr wins over the game's files, so if editing a file changes nothing on SteamVR, set kjk vr's binding there back to the default one.
 
-**The control scheme** is a file of its own in the same folder, `scheme.ini`, for every controller: which control does what in play (attack, the power wheel, the action bar's slots, feats, use, jump, the menu, the party…). Each line is `action = binding`, a binding being a control (a button, a trigger, a grip, or a stick pushed one way, such as `right_stick_left`), optionally with a grip held first (`left_grip+x`), and a gesture: `hold`, `press`, `tap`, `long` or `double`. For example `jump = a press` makes A jump, `stealth = left_grip+y long` puts stealth on a long press of Y with the left grip held. The file explains every action, control and gesture; an action you leave out keeps the game's default, and kjk.log says which lines it could not read. Menus, conversations and the minigames keep their own buttons.
+**The control scheme** is a file of its own in the same folder, `scheme.ini`, for every controller: which control does what in play (attack, the power wheel, the action bar's slots, feats, use, jump, the menu, the party…). Each line is `action = binding`, a binding being a control (a button, a trigger, a grip, or a stick pushed one way, such as `right_stick_left`), optionally with a grip held first (`left_grip+x`), and a gesture: `hold`, `press`, `tap`, `long` or `double`. For example `jump = a press` makes A jump, `stealth = left_grip+y long` puts stealth on a long press of Y with the left grip held. The file explains every action, control and gesture; an action you leave out keeps the game's default, and kjk.log says which lines it could not read. Menus, conversations and the minigames keep their own buttons. When a new release changes a default, the game puts it into your `scheme.ini` once. Lines that you changed stay as they are.
 
 **The Controls page** (Options → VR → Controls) changes the scheme from the game: one row per action, showing its binding (`LG+LS< press`: left grip held, left stick pushed left, pressed; `+1` when it has more). Choose a row, let go, then press the control to use (hold a grip with it to bind the pair); nothing pressed for eight seconds keeps the old one. Left and right on the row change the gesture. Binding a row replaces all of that action's bindings with the one pressed; several bindings per action are for `scheme.ini` by hand. Each change is written into `scheme.ini` at once (its other lines and comments kept) and plays at once, no restart; the page's Defaults writes the game's own scheme back.
 

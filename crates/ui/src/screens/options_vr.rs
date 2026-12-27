@@ -244,7 +244,7 @@ const VR_SCENES: [Line; 15] = [
     vr_row("HUD tilt", "vr.swoop_hud_tilt", &[("-60", "-60 deg"), ("-55", "-55 deg"), ("-50", "-50 deg"), ("-45", "-45 deg"), ("-40", "-40 deg"), ("-35", "-35 deg"), ("-30", "-30 deg"), ("-25", "-25 deg"), ("-20", "-20 deg"), ("-15", "-15 deg"), ("-10", "-10 deg"), ("-5", "-5 deg"), ("0", "0 deg"), ("5", "5 deg"), ("10", "10 deg"), ("15", "15 deg"), ("20", "20 deg"), ("25", "25 deg"), ("30", "30 deg"), ("35", "35 deg"), ("40", "40 deg"), ("45", "45 deg"), ("50", "50 deg"), ("55", "55 deg"), ("60", "60 deg"), ("65", "65 deg"), ("70", "70 deg"), ("75", "75 deg"), ("80", "80 deg")]),
 ];
 
-const VR_CONTROLS: [Line; 42] = [
+const VR_CONTROLS: [Line; 41] = [
     section("Fighting"),
     bind_row("Attack", "scheme.attack"),
     bind_row("Power wheel", "scheme.wheel"),
@@ -253,7 +253,6 @@ const VR_CONTROLS: [Line; 42] = [
     section("Action bar"),
     bind_row("Quick wheel", "scheme.quick_wheel"),
     bind_row("Use selected", "scheme.left_slot"),
-    bind_row("Select next", "scheme.step_left_slot"),
     section("Target"),
     bind_row("Use", "scheme.use"),
     bind_row("Next action", "scheme.next_action"),

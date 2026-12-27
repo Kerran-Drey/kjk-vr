@@ -294,7 +294,6 @@ PAGES = [
    ("#","Action bar"),
    bind("quick_wheel","Quick wheel"),
    bind("left_slot","Use selected"),
-   bind("step_left_slot","Select next"),
    ("#","Target"),
    bind("use","Use"),
    bind("next_action","Next action"),

@@ -2474,8 +2474,8 @@ fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
 const FADE_S: f32 = 0.3;
 
 /// When the HUD's parts shown a while were last asked for: the action bar's
-/// time left (`bar_shown`, set when an active slot or the feat attack
-/// changes: `scheme::Out::stepped`).
+/// time left (`bar_shown`, set when the feat attack changes:
+/// `scheme::Out::stepped`).
 #[derive(Resource, Default)]
 struct HudFlash {
     bar: f32,
@@ -4080,6 +4080,17 @@ fn load_scheme() -> scheme::Map {
             );
             return scheme::Map::default();
         }
+    };
+    let text = match scheme::Map::renewed(&text) {
+        Some(renewed) => {
+            let written = std::fs::write(&path, &renewed);
+            info!(
+                "vr: control scheme: the newer defaults put into {}, written: {written:?}",
+                path.display()
+            );
+            renewed
+        }
+        None => text,
     };
     let (map, notes) = scheme::Map::over_default(&text);
     for note in notes {
