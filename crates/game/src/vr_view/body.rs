@@ -197,7 +197,7 @@ impl<T> ByBody<T> {
 /// The own body's arms found (by the model's node names, kept per body).
 pub(super) fn find_arms(
     held: Option<Res<OwnHeld>>,
-    scene: Option<Res<crate::scene::SceneContent>>,
+    scene: crate::active_scenes::PrimaryScene,
     settings: Res<super::VrSettings>,
     mut arms: ResMut<BodyArms>,
     mut by_body: Local<ByBody<Option<BodyIr>>>,
@@ -207,7 +207,7 @@ pub(super) fn find_arms(
         .as_deref()
         .and_then(|held| held.kotor.as_ref())
         .and_then(|(model, nodes)| {
-            let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
+            let ir = &scene.get()?.models.get(*model)?.ir;
             let found = by_body
                 .of(*model, nodes, || {
                     let Some(arms) = arms_of(ir) else {
@@ -1883,11 +1883,11 @@ mod tests {
     }
 
     /// A scene with `ir` as its one model.
-    fn scene_of(ir: ModelIr) -> crate::scene::SceneContent {
-        crate::scene::SceneContent(Box::new(crate::viewer::LoadedScene {
+    fn scene_of(ir: ModelIr) -> Box<crate::viewer::LoadedScene> {
+        Box::new(crate::viewer::LoadedScene {
             models: vec![crate::viewer::Placed::at(ir, [0.0; 3])],
             ..default()
-        }))
+        })
     }
 
     /// Another area's scene has another body under the same model index: the
@@ -1908,7 +1908,8 @@ mod tests {
                 ["rbicep_g", "rforearm_g", "rhand_g"].map(at),
                 ["lbicep_g", "lforearm_g", "lhand_g"].map(at),
             ];
-            app.insert_resource(scene_of(ir)).insert_resource(OwnHeld {
+            crate::active_scenes::set_primary_scene_world(app.world_mut(), scene_of(ir));
+            app.insert_resource(OwnHeld {
                 kotor: Some((0, nodes)),
                 ..default()
             });

@@ -37,13 +37,13 @@ pub(super) fn vitals_on_arm(
     settings: Res<VrSettings>,
     held: Option<Res<crate::play_view::OwnHeld>>,
     arms: Res<super::body::BodyArms>,
-    scene: Option<Res<crate::scene::SceneContent>>,
+    scene: crate::active_scenes::PrimaryScene,
     mut limbs: Local<ByBody<Option<Limbs>>>,
     mut panel: ResMut<vr::VrPanel>,
 ) {
     let kotor = held.as_ref().and_then(|held| held.kotor.as_ref());
     let found = kotor.filter(|_| arms.shown).and_then(|(model, nodes)| {
-        let ir = &scene.as_ref()?.0.models.get(*model)?.ir;
+        let ir = &scene.get()?.models.get(*model)?.ir;
         let limbs = limbs.of(*model, nodes, || Limbs::of(ir))?.as_ref()?;
         let node = *nodes.get(limbs.forearm.node)?;
         Some((node, on_forearm(&limbs.forearm, &settings)))

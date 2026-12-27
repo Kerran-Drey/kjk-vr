@@ -1,6 +1,7 @@
 //! Shared area object facts, mutable object state, faction reputation, and the
 //! [`Object`] ECS component.
 
+use crate::math::DetFloat as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -465,7 +466,8 @@ impl ObjectData {
             ]
         };
         let far = |p: &[f32; 3]| {
-            (p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) + (p[2] - from[2]).powi(2)
+            let (dx, dy, dz) = (p[0] - from[0], p[1] - from[1], p[2] - from[2]);
+            dx * dx + dy * dy + dz * dz
         };
         let mut points: Vec<[f32; 3]> = self.use_points.iter().map(world).collect();
         points.sort_by(|a, b| far(a).total_cmp(&far(b)));
@@ -478,7 +480,7 @@ impl ObjectData {
         let to = |at: [f32; 3]| math::flat_distance(at, from);
         self.nearest_use_point(from)
             .map_or(f32::INFINITY, to)
-            .min(to(self.position))
+            .fmin(to(self.position))
     }
 
     /// Its tag as its data writes it (a trigger's `GetTag`).
@@ -595,7 +597,7 @@ impl ObjectData {
             .geometry
             .iter()
             .fold((f32::MAX, f32::MIN), |(low, high), p| {
-                (low.min(p[2]), high.max(p[2]))
+                (low.fmin(p[2]), high.fmax(p[2]))
             });
         let (low, high) = (low + self.position[2], high + self.position[2]);
         let floors = nav.and_then(|nav| {
@@ -647,12 +649,26 @@ fn inside_ring(outline: &[[f32; 3]], at: [f32; 2]) -> bool {
 /// trigger's place).
 pub fn inside_outline(outline: &[[f32; 3]], at: [f32; 2]) -> bool {
     if let [v0, v1, v2, v3] = *outline {
+        let y = at[1];
+        let above = v0[1] > y;
+        if (v1[1] > y) == above && (v2[1] > y) == above && (v3[1] > y) == above {
+            return false;
+        }
         if segments_cross(v0, v1, v2, v3) {
             return inside_ring(&[v0, v2, v1, v3], at);
         }
         if segments_cross(v1, v2, v3, v0) {
             return inside_ring(&[v0, v1, v3, v2], at);
         }
+        return inside_ring(outline, at);
+    }
+    let Some(first) = outline.first() else {
+        return false;
+    };
+    let y = at[1];
+    let above = first[1] > y;
+    if outline[1..].iter().all(|v| (v[1] > y) == above) {
+        return false;
     }
     inside_ring(outline, at)
 }
@@ -771,7 +787,11 @@ pub struct Standing<'a> {
 impl Standing<'_> {
     #[inline]
     pub fn of(&self, a: u8, b: u8) -> u8 {
-        let by = self.adjusted.get(&cell(a, b)).copied().unwrap_or(0);
+        let by = if self.adjusted.is_empty() {
+            0
+        } else {
+            self.adjusted.get(&cell(a, b)).copied().unwrap_or(0)
+        };
         let highest = i16::from(rules::world::factions::HIGHEST);
         (i16::from(self.table.row(a, b)) + by).clamp(0, highest) as u8
     }
@@ -799,15 +819,20 @@ pub struct Side {
 /// How `a` stands to `b`, the one rule every system asks.
 #[inline]
 pub fn relation(standing: Option<Standing<'_>>, a: Side, b: Side) -> Relation {
-    let (from, to) = (party_faction(a), party_faction(b));
     if a.id == b.id {
         Relation::Itself
     } else if a.party && b.party {
         Relation::Party
-    } else if standing.is_some_and(|standing| standing.hostile(from, to)) {
-        Relation::Hostile
-    } else if standing.is_some_and(|standing| standing.friendly(from, to)) {
-        Relation::Party
+    } else if let Some(standing) = standing {
+        let (from, to) = (party_faction(a), party_faction(b));
+        let score = standing.of(from, to);
+        if score <= rules::world::factions::HOSTILE_AT_MOST {
+            Relation::Hostile
+        } else if score >= rules::world::factions::FRIENDLY_AT_LEAST {
+            Relation::Party
+        } else {
+            Relation::Outsider { aimed: false }
+        }
     } else {
         Relation::Outsider { aimed: false }
     }

@@ -26,11 +26,14 @@ pub mod muzzle;
 pub mod notice;
 pub mod object;
 pub mod party;
+pub mod rebase;
 pub mod saber;
+pub mod shared_sections;
 pub mod skeleton;
 pub mod stages;
 pub mod stances;
 pub mod step;
+pub mod universe_views;
 pub mod vr_tuning;
 pub mod walk;
 pub mod world;
@@ -51,7 +54,7 @@ pub use ground_nav::{
     MAX_REPLICATED_EXCHANGES, ModFacingGoals, ModNavGoals, NavGoalEntry, WeaponGripStyle,
     classify_exchange_kind, creature_model, opt_sim_id, walks_or_runs_motion,
 };
-pub use history::{Fence, HISTORY, History, REWIND_MS, Stand};
+pub use history::{Fence, HISTORY, History, REWIND_MS, RehomedHistory, Stand, Undo};
 pub use hooks::{
     ComponentRowReader, MoveComponents, MoveSite, SaberMoveHooks, SharedSaberMoves, mod_inputs_for,
 };
@@ -77,6 +80,7 @@ pub use notice::{ModNotice, ModNoticeSink, Notice, Notices};
 pub use object::{Object, ObjectData, ObjectKind, ObjectState, Repute, Side, Standing};
 pub use party::{PartyState, ReadyCheck};
 pub use saber::{Blades, Kit, Rules, SaberRules, SaberState, StrikeBlow, Style};
+pub use shared_sections::SharedSections;
 #[cfg(feature = "probes")]
 pub use stages::LockOpening;
 pub use stages::{
@@ -87,6 +91,10 @@ pub use step::{
     Avatar, Away, BODY, Benched, Clock, DespawnedIds, Heals, Id, NextId, Placed, RuleBookRes,
     SABER, ShotTraps, Spent, StepReason, Streams, TorsoSent, humanoid_space,
     humanoid_space_with_rules,
+};
+pub use universe_views::{
+    ActiveEntityEntry, CampaignIntent, CampaignOverlay, PortalNeighbor, PortalNeighborView,
+    SeamEntityPose, UniversePartyView,
 };
 pub use world::{
     BashableRegard, Casts, CombatAction, ConversationHold, DOOR_BODY, FactionReputation,

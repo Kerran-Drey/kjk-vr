@@ -74,7 +74,7 @@ impl Suit {
 /// Keeps `Suit` as the body the player looks out of is.
 pub(super) fn find_suit(
     held: Option<Res<OwnHeld>>,
-    scene: Option<Res<crate::scene::SceneContent>>,
+    scene: crate::active_scenes::PrimaryScene,
     mut suit: ResMut<Suit>,
 ) {
     let held = held.as_deref().and_then(|held| held.kotor.as_ref());
@@ -83,10 +83,10 @@ pub(super) fn find_suit(
         return;
     }
     *suit = Suit { of, ..default() };
-    let Some(((model, nodes), scene)) = held.zip(scene) else {
+    let Some(((model, nodes), scene)) = held.zip(scene.get()) else {
         return;
     };
-    let Some(ir) = scene.0.models.get(*model).map(|placed| &placed.ir) else {
+    let Some(ir) = scene.models.get(*model).map(|placed| &placed.ir) else {
         return;
     };
     let Some(found) = crate::first_person::suit_eyes(ir, super::EYE_SHARE) else {

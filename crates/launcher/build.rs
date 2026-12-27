@@ -17,7 +17,8 @@ fn main() {
         left_out.extend(["combat_rtwp", "combat_rtwp_types", "game_rtwp_hud"]);
     }
     stamp::git_sha("launcher", &left_out);
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    #[cfg(windows)]
+    {
         // A `vr` build (the VR fork's, kjk VR) carries its own icon.
         let rc = if std::env::var_os("CARGO_FEATURE_VR").is_some() {
             "kjk-vr.rc"

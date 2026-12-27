@@ -316,7 +316,7 @@ pub(super) struct Stage<'w, 's> {
     replies: Option<Res<'w, crate::dialogue_view::ReplyInput>>,
     movie: Option<Res<'w, crate::movie_view::Showing>>,
     eyes: Query<'w, 's, &'static Transform, (With<vr::XrCamera>, Without<super::VrHudCamera>)>,
-    scene: Option<Res<'w, crate::scene::SceneContent>>,
+    scene: crate::active_scenes::PrimaryScene<'w>,
     pub swap: Option<Res<'w, crate::sim_host::SceneSwap>>,
     arms: Res<'w, super::body::BodyArms>,
     places: Query<'w, 's, &'static GlobalTransform>,
@@ -330,13 +330,11 @@ pub(super) struct Stage<'w, 's> {
     pub time: Res<'w, Time>,
 }
 
-/// The player's head (the play space): its place, its level way ahead, and
-/// where it looks.
+/// The player's head (the play space): its place and its level way ahead.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Head {
     pub at: Vec3,
     pub ahead: Vec3,
-    pub look: Vec3,
 }
 
 impl Stage<'_, '_> {
@@ -374,7 +372,6 @@ impl Stage<'_, '_> {
             Head {
                 at: sum(&|eye| eye.translation) / count as f32,
                 ahead: sum(&|eye| level_forward(eye.rotation)).normalize_or(Vec3::NEG_Z),
-                look: sum(&|eye| eye.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
             }
         })
     }
@@ -386,7 +383,7 @@ impl Stage<'_, '_> {
             return None;
         }
         let (model, nodes) = self.held.as_ref()?.kotor.as_ref()?;
-        let ir = &self.scene.as_ref()?.0.models.get(*model)?.ir;
+        let ir = &self.scene.get()?.models.get(*model)?.ir;
         let waist = self.waists.of(*model, nodes, || Waist::of(ir))?.as_ref()?;
         Some((waist.clone(), nodes.clone()))
     }

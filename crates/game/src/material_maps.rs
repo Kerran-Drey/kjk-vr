@@ -471,10 +471,16 @@ fn small_rgba(ir: &TextureIr) -> Option<&[u8]> {
         .filter(|m| m.len() >= 4)
 }
 
-/// Readies a single `_rm` map for the shader (`settle_rm_maps`).
+/// Readies a single `_rm` map for the shader (`settle_rm_maps`), and caches
+/// its paint-coat flag on `TextureFacts::rm_has_coat` while pixels are present.
 pub fn settle_rm_map(name: &str, ir: &mut TextureIr) {
-    if name.ends_with(".kjk_rm") && !ir.cube && rm_without_cavity(ir) {
-        open_cavity(ir);
+    if name.ends_with(".kjk_rm") && !ir.is_cube() {
+        if rm_without_cavity(ir) {
+            open_cavity(ir);
+        }
+        if ir.has_pixels() {
+            ir.facts.rm_has_coat = Some(rm_has_coat_from_pixels(ir));
+        }
     }
 }
 
@@ -547,7 +553,17 @@ fn open_cavity(ir: &mut TextureIr) {
 
 /// Whether a `_rm` map has texels whose alpha is under 1, which carry the
 /// paint coat (`MapParams::paint`). A BC1 map has no such alpha.
+///
+/// Uses the cached value in `TextureFacts::rm_has_coat` when available so
+/// post-strip metadata queries remain accurate.
 pub fn rm_has_coat(ir: &TextureIr) -> bool {
+    if let Some(cached) = ir.facts.rm_has_coat {
+        return cached;
+    }
+    rm_has_coat_from_pixels(ir)
+}
+
+fn rm_has_coat_from_pixels(ir: &TextureIr) -> bool {
     let Some(top) = ir.mips.first() else {
         return false;
     };
@@ -811,7 +827,7 @@ fn dilate_extrema_3x3(src: &[u8], w: usize, h: usize, clamp_edge: bool, is_max: 
             }
         }
     };
-    let threads = if w * h >= 1_048_576 {
+    let default_threads = if w * h >= 1_048_576 {
         std::thread::available_parallelism()
             .map(std::num::NonZeroUsize::get)
             .unwrap_or(1)
@@ -819,6 +835,7 @@ fn dilate_extrema_3x3(src: &[u8], w: usize, h: usize, clamp_edge: bool, is_max: 
     } else {
         1
     };
+    let (threads, _permits) = rules::task_budget::acquire_workers(default_threads);
     if threads <= 1 {
         horiz_rows(&mut horiz, 0);
         vert_rows(&mut out, &horiz, 0);
@@ -1203,7 +1220,7 @@ pub fn prepare_height_aux(ir: &TextureIr, look: &MaterialLook, per_metre: [f32; 
             }
         };
 
-        let threads = if aw0 * ah0 >= 262_144 {
+        let default_threads = if aw0 * ah0 >= 262_144 {
             std::thread::available_parallelism()
                 .map(std::num::NonZeroUsize::get)
                 .unwrap_or(1)
@@ -1211,6 +1228,7 @@ pub fn prepare_height_aux(ir: &TextureIr, look: &MaterialLook, per_metre: [f32; 
         } else {
             1
         };
+        let (threads, _permits) = rules::task_budget::acquire_workers(default_threads);
         if threads <= 1 {
             compute_rows(&mut r0, &mut g0, 0);
         } else {

@@ -405,6 +405,25 @@ impl Level {
         self.scripts.as_ref()
     }
 
+    /// Replaces the script library's voice-duration table with the host's
+    /// ordered durations and clears the cached digest `OnceLock` so digests
+    /// recompute cleanly. Returns `None` if this level has no scripts or the
+    /// table fails validation.
+    pub fn with_adopted_voices(&self, durations: &[Option<u32>]) -> Option<Level> {
+        let adopted = Arc::new(self.scripts.as_ref()?.with_adopted_voices(durations)?);
+        let digests = Arc::new(OnceLock::new());
+        if let Some(existing) = self.digests.get() {
+            let mut updated = existing.clone();
+            updated.scripts = Some(Box::new(adopted.digests()));
+            let _ = digests.set(updated);
+        }
+        Some(Level {
+            scripts: Some(adopted),
+            digests,
+            ..self.clone()
+        })
+    }
+
     /// This level with its module's compiled scripts (its own, or another
     /// level's shared), and with the mod styles of the library
     /// (`with_styles`).
@@ -564,6 +583,16 @@ impl Level {
     /// The module this level is the entry area of, if it is one.
     pub fn module(&self) -> Option<&Arc<ModuleData>> {
         self.module.as_ref()
+    }
+
+    /// Whether nothing in this level has a place of its own, as in open space.
+    /// Only then can the origin of its cell move (`Universe::rebase_frame`).
+    pub fn is_open_space(&self) -> bool {
+        self.collision.is_empty()
+            && self.module.is_none()
+            && self.nav.is_none()
+            && self.minigame.is_none()
+            && self.arena.is_none()
     }
 
     /// The level's name and digest.
@@ -753,9 +782,9 @@ impl Level {
             hasher.update(b"friendly fire");
             hasher.update(&[self.friendly_fire as u8]);
         }
-        if let Some(scripts) = &self.scripts {
+        if let Some(scripts) = &digests.scripts {
             hasher.update(b"scripts");
-            hasher.update(&scripts.digest());
+            hasher.update(&scripts.whole);
         }
         if let Some(minigame) = &self.minigame {
             hasher.update(b"minigame");

@@ -54,6 +54,10 @@ fn sim_determinism() {
         ground.door_opened_at.is_some(),
         "the pilot never opened the proving ground's door: the run no longer exercises door states"
     );
+    if let Ok(path) = std::env::var("KJK_SIM_DETERMINISM_DIGEST") {
+        std::fs::write(&path, format!("sim_determinism={}\n", report.final_hash))
+            .unwrap_or_else(|err| panic!("failed to write {path}: {err}"));
+    }
     if !left.is_empty() {
         println!("the pin is left to the merge: {}", left.join(", "));
         return;
@@ -126,11 +130,18 @@ fn collision_probes() {
 /// (`rooms_out_of_sight`, the Jedi council corridor) were added and
 /// approved 2026-11-15. The placeables' drawn shapes, the furniture edge walls,
 /// the low benches (issue 442) and the steep faces left out of a clip were
-/// approved 2026-11-16.
+/// approved 2026-11-16. The navigation mesh of the turret area's floor, two
+/// faces 3.9 km across, and the coarse levels of the mesh's grid of faces
+/// were proposed 2026-12-20 (issue 1308) and approved 2026-12-21. The
+/// grid's checks in place of its coarse levels (`nav_grid_levels`: the
+/// list of large faces, bytes that are not a grid refused, and the cells
+/// near a long edge), a mesh stored in the format before refused, and a
+/// floor whose edges run diagonally for 5.5 km (`diagonal_edge_nav`) were
+/// proposed and approved 2026-12-22.
 #[test]
 fn surface_probes() {
     approved_tests::init_stage_plugins();
-    probed("surfaces", &collision_odyssey::probes::probes(), 22);
+    probed("surfaces", &collision_odyssey::probes::probes(), 26);
 }
 
 /// `audio::probes`: a stereo signal through the code that fills the sound
@@ -140,6 +151,17 @@ fn surface_probes() {
 fn sound_device_layouts() {
     approved_tests::init_stage_plugins();
     probed("sound device", &audio::probes::device_layouts(), 45);
+}
+
+/// `audio::probes::device_switches`: the mix on a made-up sound system
+/// whose default device changes, goes away, comes back, refuses streams,
+/// reports errors or stops asking for sound. The mix moves to each new
+/// default device at its rate, channel count and sample type, keeps its
+/// pitch, and opens one new stream for each change.
+#[test]
+fn sound_device_switches() {
+    approved_tests::init_stage_plugins();
+    probed("sound device switch", &audio::probes::device_switches(), 18);
 }
 
 /// `bink::probes`: the movie decoder's parts, without a movie. The Huffman
@@ -417,6 +439,38 @@ fn grunts() {
     probed("grunts", &kjk_game::grunts::probes(), 7);
 }
 
+/// A model given a clip is never drawn in its rest pose
+/// (`game_render::first_pose_probes`). A model spawned in a frame after the
+/// clips were posed, as a screen's 3D view is, is drawn in its clip's pose
+/// in that frame, not with its arms out in its bind pose (#1307). A model
+/// the clips had already posed keeps what later systems did to it, and one
+/// whose clip was taken off stays at rest. Needs `--features rig`; no
+/// installs (proposed 2026-12-20, approved 2026-12-21).
+#[test]
+fn first_pose() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("first_pose skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("first pose", &game_render::first_pose_probes(), 4);
+}
+
+/// A screen's new 3D view shows the picture drawn before it in its place
+/// until its own camera has drawn it whole (`kjk_game::gui_scene::probes`).
+/// The party selection's next companion thus shows the last one, not an
+/// empty view that the black panel shows through (#1307). A new view with
+/// no picture before it in its place shows nothing until its own picture is
+/// whole, not a backdrop without its figure. Needs `--features rig`; no
+/// installs (proposed 2026-12-20, approved 2026-12-21).
+#[test]
+fn view_stand_ins() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("view_stand_ins skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("view stand-ins", &kjk_game::gui_scene::probes(), 6);
+}
+
 /// Where a disruptor's beam aims from (`kjk_game::shot_fx::probes`). A
 /// companion leading the party aims its beam from its crosshair line, the
 /// line the sim shoots along, and not from its eye. Needs `--features
@@ -428,6 +482,83 @@ fn disruptor_beams() {
     println!("disruptor_beams skipped: run with --features rig (builds the game's library)");
     #[cfg(feature = "rig")]
     probed("disruptor beams", &kjk_game::shot_fx::probes(), 1);
+}
+
+/// A texture the graphics card has no memory for (`kjk_game::video_memory::probes`).
+/// The renderer makes the texture smaller and the refusal never reaches the
+/// program, which used to end the game (#1310). Needs `--features rig` and a
+/// graphics card; no installs (proposed 2026-12-20, approved 2026-12-21).
+#[test]
+fn texture_memory() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("texture_memory skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("video memory", &kjk_game::video_memory::probes(), 3);
+}
+
+/// A room that moves while the ray tracing structure of its area is built
+/// over several frames (`game_render::ray_structures::moved_room_probes`). The
+/// unfinished structure is given up, and the one built afterwards holds the
+/// room where it moved to. Needs `--features rig`; no installs and no
+/// graphics card (proposed and approved 2026-12-24).
+#[test]
+fn ray_rooms_moved() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("ray_rooms_moved skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed(
+        "ray tracing rooms",
+        &game_render::ray_structures::moved_room_probes(),
+        1,
+    );
+}
+
+/// The table of the room triangles' surfaces and the structures that read it
+/// (`game_render::ray_structures::room_table_probes`). The table grows
+/// without losing a row, and never past what a shader can read. Rooms get
+/// their surfaces once the graphics card has memory again, and an area whose
+/// new structure is refused keeps the old one. Needs `--features rig`; no
+/// installs and no graphics card (proposed and approved 2026-12-24).
+#[test]
+fn ray_room_table() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("ray_room_table skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed(
+        "ray tracing room table",
+        &game_render::ray_structures::room_table_probes(),
+        4,
+    );
+}
+
+/// An urgent shader that never gets ready holds back the background shaders
+/// (`game_render::stuck_probes`) only until the game has given it up. Needs
+/// `--features rig`; no installs and no graphics card (proposed and approved
+/// 2026-12-25).
+#[test]
+fn background_shaders_after_stuck() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!(
+        "background_shaders_after_stuck skipped: run with --features rig (builds the game's library)"
+    );
+    #[cfg(feature = "rig")]
+    probed("background shaders", &game_render::stuck_probes(), 1);
+}
+
+/// A job that panics on a `Worker` thread (`kjk_game::worker::probes`). The
+/// next job still runs on that thread. Needs `--features rig`; no installs
+/// and no graphics card (proposed and approved 2026-12-25).
+#[test]
+fn worker_after_panic() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("worker_after_panic skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("worker thread", &kjk_game::worker::probes(), 1);
 }
 
 /// Which lines of a computer's conversation show a camera feed
@@ -468,6 +599,28 @@ fn photo_camera() {
     println!("photo_camera skipped: run with --features rig (builds the game's library)");
     #[cfg(feature = "rig")]
     probed("photo camera", &kjk_game::photo_mode::camera_probes(), 18);
+}
+
+/// One press that reaches the game from two devices counts once, and the
+/// Input Device setting (`kjk_game::input_devices::probes`, also `kjk sim
+/// probes --only "input devices"`). Steam Input can send a keyboard key as
+/// well as a gamepad button for one press, and Windows can show one
+/// controller as two pads. Enter with A in one frame activates a menu
+/// once, the Down arrow with the D-pad's Down moves it once, and Space with
+/// A jumps once. The second device's press a frame later counts once too,
+/// and two pads pressing A in one frame activate once. A double tap on one
+/// device still counts twice, and another device's press 11 frames later
+/// counts. "Controller only" ignores the keyboard while a pad is connected,
+/// shows the pad's prompts and still takes typed text, and reads the
+/// keyboard with no pad connected. "Keyboard and mouse only" ignores every
+/// pad. Needs `--features rig`; no installs (proposed 2026-12-20 for
+/// issue 1309, approved 2026-12-21).
+#[test]
+fn input_devices() {
+    #[cfg(not(feature = "rig"))]
+    println!("input_devices skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed("input devices", &kjk_game::input_devices::probes(), 7);
 }
 
 /// The movement keys with Always Face Forward off
@@ -653,6 +806,45 @@ fn bolt_burns() {
     println!("bolt_burns skipped: run with --features rig (builds the game's library)");
     #[cfg(feature = "rig")]
     probed("bolt burns", &game_effects::body_marks::probes(), 11);
+}
+
+/// A pipeline that waits in the background lane is compiled as soon as a
+/// camera needs it (`kjk_game::pipelines::background_probes`). Without this,
+/// the target glow stayed invisible until the pipeline's turn came. Needs
+/// `--features rig` and a graphics card; no installs (proposed and approved
+/// 2026-12-25).
+#[test]
+fn background_pipeline_needed_now() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("background_pipeline_needed_now skipped: run with --features rig");
+    #[cfg(feature = "rig")]
+    probed(
+        "background pipelines",
+        &kjk_game::pipelines::background_probes(),
+        1,
+    );
+}
+
+/// The target glow after a time without one
+/// (`game_effects::target_glow::after_idle_probe`). While no glow shows, a
+/// material becomes additive, a mesh is exchanged and copies lose their
+/// meshes. The first frame of the next glow has the right copies. Needs
+/// `--features rig`; no installs (proposed and approved 2026-12-25).
+#[test]
+fn glow_after_idle() {
+    approved_tests::init_stage_plugins();
+    #[cfg(not(feature = "rig"))]
+    println!("glow_after_idle skipped: run with --features rig (builds the game's library)");
+    #[cfg(feature = "rig")]
+    probed(
+        "target glow after a time without one",
+        &[(
+            "the first frame has the right copies",
+            game_effects::target_glow::after_idle_probe(),
+        )],
+        1,
+    );
 }
 
 /// A bolt burn on armour (`game_effects::body_marks::armour_probes`). The Sith
@@ -5529,6 +5721,110 @@ fn tsl_force() {
     probed("tsl force", &sim::force_probes::probes(), 24);
 }
 
+/// Force powers in Classic combat (`kjk sim probes --only "classic force"`).
+/// A power's own script finds its targets in the script's area, in the order
+/// both games find them, and its push slides each one 5 m back along the
+/// floor or up to the wall behind it. A target that resists, one that saves,
+/// an ally inside the area and an enemy outside it are not pushed. A world
+/// saved in the middle of a slide goes on as the world that was not saved.
+/// Turrets are not pushed, a slide goes up the stairs that a run goes up, and
+/// a script that moves the character ends its slide. A save and a recording
+/// say which script a power runs, and older ones are read as they were made.
+/// The sim alone [approved on 2026-12-23].
+#[test]
+fn classic_force_powers() {
+    approved_tests::init_stage_plugins();
+    probed("classic force", &sim::force_probes::classic::probes(), 15);
+    // A merge folds the bump file into the number of the recordings. Until
+    // then the number written by hand has to be the one the file will get.
+    let root = approved_tests::workspace();
+    let replay = bumps::format("replay").expect("the recordings' number");
+    let pending = bumps::pending(&root).expect("the bump files");
+    let place = (bumps::pending_since(&pending, "replay").into_iter())
+        .find(|(name, _)| name == "CLASSIC_FORCE_PUSH");
+    if let Some((_, place)) = place {
+        let base = bumps::base(&root, replay).expect("the merged number");
+        assert_eq!(sim::Recording::CLASSIC_FORCE_PUSH, base + place);
+    }
+}
+
+/// What the Classic rig shows of a character that is knocked down. A person
+/// and a creature each fall with both games' own clips for their kind of body
+/// (`kjk sim probes --only "knocked down clips"`), laid over the clip that
+/// they stand in. A body without those clips shows the nearest one that it
+/// has. No blow, and no attack of its own, takes the place of the fall while
+/// the character is down. The probe group needs `--features rig` (the game's
+/// library), and the rest does not [approved on 2026-12-23].
+#[test]
+fn classic_knockdown_clips() {
+    use session::odyssey_anim::{
+        OdysseyActorState, OdysseyAnimRuntime, OdysseyClipCatalog, OdysseyStatusLoop,
+        select_base_clip,
+    };
+    use sim::SimId;
+    use sim::ground_nav::{CombatExchange, CombatExchangeKind, WeaponGripStyle};
+    use sim::hooks::exchange_flags;
+    approved_tests::init_stage_plugins();
+    #[cfg(feature = "rig")]
+    probed(
+        "knocked down clips",
+        &kjk_game::gait_probes::fall_probes(),
+        3,
+    );
+    let (down, other) = (SimId(1), SimId(2));
+    let exchange = |attacker, defender| CombatExchange {
+        exchange_id: 7,
+        attacker,
+        defender: Some(defender),
+        kind: CombatExchangeKind::MeleeStrike,
+        attacker_grip: WeaponGripStyle::SingleSaber,
+        defender_grip: WeaponGripStyle::SingleSaber,
+        swing_row: 1,
+        answer_row: 1,
+        start_tick: 60,
+        start_ms: 960,
+        hit_ms: 250,
+        duration_ms: 900,
+        flags: exchange_flags::ANSWER_HURT,
+        bolt_style: 0,
+        bolt_color: 0,
+    };
+    let humanoid = OdysseyClipCatalog::humanoid_supermodel(true);
+    let creature = |clips: &[&'static str]| {
+        let stands = ["cpause1", "cwalk", "cdamages"];
+        OdysseyClipCatalog::from_names(stands.into_iter().chain(clips.iter().copied()))
+    };
+    let whole = creature(&["ckdbcklp", "ckdbck", "cgustandb"]);
+    let lacking = creature(&["ckdbcklp"]);
+    for (is_creature, catalog, clip, under) in [
+        (false, &humanoid, "g1x1", "pause1"),
+        (true, &whole, "ckdbcklp", "cpause1"),
+        (true, &lacking, "ckdbcklp", "ckdbcklp"),
+    ] {
+        // It slides at more than a walk's speed.
+        let state = OdysseyActorState {
+            entity_id: down,
+            is_creature,
+            status: OdysseyStatusLoop::Knockdown,
+            speed_mps: 2.0,
+            ..OdysseyActorState::default()
+        };
+        let stands = select_base_clip(&state.under_its_fall(catalog), catalog);
+        assert_eq!(stands.expect("a clip").clip, under);
+        for exchanges in [
+            vec![],
+            vec![exchange(other, down)],
+            vec![exchange(down, other)],
+        ] {
+            let shown = OdysseyAnimRuntime::new(true, false)
+                .resolve_actor_clip(&state, &exchanges, catalog, &Default::default(), 1200)
+                .expect("a clip");
+            assert_eq!(shown.clip, clip, "{} exchanges", exchanges.len());
+            assert_eq!(shown.exchange_id, None);
+        }
+    }
+}
+
 /// Force Scream's ear covering (`kjk sim probes --only "force scream"`): a
 /// foe that fails its save covers its ears for the rulebook's time and plays
 /// JA's clips for it, one that makes the save does not, a droid never does,
@@ -6785,12 +7081,13 @@ fn made_waypoint_is_an_arrival() {
 
 /// A playthrough's character up on a raised floor its walk's goal is not
 /// on steps down where it can walk straight over to, not into a wall on
-/// the goal's side: `sim::step_down_probes` (Dantooine's Enclave sublevel,
-/// the ledge round the dung pit).
+/// the goal's side, and onto floor from which a way leads to the goal, not
+/// into a pocket that a placeable shuts in: `sim::step_down_probes`
+/// (Dantooine's Enclave sublevel, the ledge round the dung pit).
 #[test]
 fn steps_down_where_it_can_walk() {
     approved_tests::init_stage_plugins();
-    probed("step down", &sim::step_down_probes::probes(), 1);
+    probed("step down", &sim::step_down_probes::probes(), 2);
 }
 
 /// A route through a doorway whose walkable floor runs on under the wall
@@ -8737,6 +9034,20 @@ fn net_core() {
     }
 }
 
+/// Whole sessions with several active cells, in virtual time over links that
+/// lose, delay and reorder packets (`kjk net probes`, the group "sessions with
+/// cells"). The host's loop steps a universe, the server sends each player its
+/// cells, and every snapshot that a client rebuilds is compared with the host's
+/// world. Each session is also replayed from its recording. It was proposed on
+/// 2026-12-22 for co-op in several cells, and approved on 2026-12-23.
+#[test]
+fn net_sessions_with_cells() {
+    approved_tests::init_stage_plugins();
+    for (name, run) in universe_host::probes::groups() {
+        probed(name, &net_checks(run()), 1);
+    }
+}
+
 /// The snapshot codec (`kjk net codec`, no install): known answers on
 /// made-up parts; the pinned determinism run with 1, 2 and 4 seats, every
 /// snapshot rebuilt exactly from a keyframe and from each baseline up to
@@ -10602,6 +10913,7 @@ fn stance_sets_coop() {
         name: "player".to_string(),
         reconnect: None,
         client_mods: net::handshake::ClientModsSummary::default(),
+        target: Default::default(),
     };
     let refused = Err(Refusal::GameData {
         game: STANCE_GAME.to_string(),
@@ -10924,7 +11236,7 @@ fn program_image(bytes: &[u8]) -> Result<(original_find::Image<'_>, bool), Strin
     }
 }
 
-const PREPASS_READERS: [(&str, &str); 20] = [
+const PREPASS_READERS: [(&str, &str); 21] = [
     (
         "detail_normals.rs",
         "The main pass's shading normal target exists only in a view that already has the normal prepass, so it declares nothing. `detail_normals::main_pass` reads the normal prepass texture only when `KJK_PASS_TIMES` times the main opaque pass, to start the pass's timer after the prepass. The target takes its size from the view's main texture.",
@@ -10976,6 +11288,10 @@ const PREPASS_READERS: [(&str, &str); 20] = [
     (
         "rt_direct.rs",
         "ReSTIR DI reads full depth, normals, and motion. `rolloff::mark` declares `phase6 rt` (`PrepassNeeds`) for it.",
+    ),
+    (
+        "shadow_rays.rs",
+        "Compute shadow rays read full depth, normals, and the hardware surface-ID prepass target. `shadow_rays::mark` declares `shadow_rays` (`PrepassNeeds`: full depth + normals) for it.",
     ),
     (
         "ssr.rs",
@@ -11602,7 +11918,7 @@ object GetFirstPC();
         )
     };
     let mut state = world.script_state().clone();
-    state.pending.push(sim::script::Pending::new(
+    state.pending.push_back(sim::script::Pending::new(
         "k2_sp2_icontest",
         sim::script::MODULE,
     ));
@@ -11620,7 +11936,7 @@ object GetFirstPC();
     );
 
     let mut state = world.script_state().clone();
-    state.pending.push(sim::script::Pending::new(
+    state.pending.push_back(sim::script::Pending::new(
         "k_mod_icontest",
         sim::script::MODULE,
     ));
@@ -14492,4 +14808,251 @@ fn motion_vector_prepasses_use_unjittered_previous_clip_from_world() {
         jittered_reads.is_empty(),
         "shaders reading jittered previous_view_uniforms.clip_from_world: {jittered_reads:?}"
     );
+}
+
+/// `asset_odyssey::tables::Tables::get_checked` distinguishes a missing 2DA
+/// from one whose bytes did not parse, and `creature::resolve_appearance`
+/// reports `BadAppearanceTable` (with the `TwoDa::parse` error) rather than
+/// collapsing a corrupt `appearance.2da` into `NoAppearanceTable`. No installs.
+#[test]
+fn bad_appearance_table_surfaces_parse_error() {
+    use asset_odyssey::creature::{CreatureRefusal, resolve_appearance};
+    use asset_odyssey::module::Source;
+    use asset_odyssey::tables::{TableError, Tables};
+    use fmt_odyssey::ResType;
+
+    struct SingleSource(Option<Vec<u8>>);
+    impl Source for SingleSource {
+        fn read(&self, resref: &str, res_type: ResType) -> Option<Vec<u8>> {
+            self.exists(resref, res_type)
+                .then(|| self.0.clone())
+                .flatten()
+        }
+        fn exists(&self, resref: &str, res_type: ResType) -> bool {
+            resref.eq_ignore_ascii_case("appearance")
+                && res_type == ResType::TWO_DA
+                && self.0.is_some()
+        }
+    }
+
+    let missing = SingleSource(None);
+    let mut tables = Tables::default();
+    assert_eq!(
+        tables.get_checked(&missing, "appearance"),
+        Err(TableError::Missing)
+    );
+    assert_eq!(
+        resolve_appearance(&missing, 0, None, &mut tables),
+        Err(CreatureRefusal::NoAppearanceTable)
+    );
+
+    let ascii_2da = SingleSource(Some(b"2DA V2.0\r\n\r\nlabel\r\n0\ttest\r\n".to_vec()));
+    let mut tables = Tables::default();
+    let err = tables
+        .get_checked(&ascii_2da, "appearance")
+        .expect_err("ASCII 2DA V2.0 must fail binary TwoDa::parse");
+    match err {
+        TableError::Parse(msg) => {
+            assert!(msg.contains("2DA"), "parse error names 2DA: {msg}");
+        }
+        TableError::Missing => panic!("expected TableError::Parse, got Missing"),
+    }
+    match resolve_appearance(&ascii_2da, 0, None, &mut tables) {
+        Err(CreatureRefusal::BadAppearanceTable(why)) => {
+            assert!(why.contains("2DA"), "refusal carries parse error: {why}");
+        }
+        other => panic!("expected BadAppearanceTable, got {other:?}"),
+    }
+}
+
+/// `kjk_game::installs::check_story_file` reports read and parse failures with
+/// byte count, leading bytes and `FormatError`; when an `override/` copy of
+/// `appearance.2da` or `heads.2da` fails to parse, character rendering
+/// (`persona::wear` and `CreatureLoad::place_appearance`) falls back to the
+/// base game's copy in `rims/global.rim` instead of leaving every creature
+/// invisible. No installs (`--features rig`).
+#[cfg(feature = "rig")]
+#[test]
+fn story_file_diagnostics_and_corrupt_override_appearance_fallback() {
+    use asset_odyssey::creature::{Aligned, Dressing};
+    use asset_odyssey::tables::Tables;
+    use fmt_odyssey::ResType;
+    use fmt_odyssey::twoda::TwoDa;
+    use vfs::resolver::{Resolver, TextureQuality};
+    use vfs::{DirIndex, Game};
+
+    let row = |cells: &[&str]| cells.iter().map(|c| c.as_bytes().to_vec()).collect();
+    let appearance_2da = TwoDa {
+        columns: vec![
+            b"label".to_vec(),
+            b"modeltype".to_vec(),
+            b"modela".to_vec(),
+            b"normalhead".to_vec(),
+        ],
+        row_labels: vec![b"0".to_vec()],
+        cells: vec![row(&["Test_Hero", "B", "pmbam", "0"])],
+        column_separator: b'\t',
+        row_separator: b'\t',
+    };
+    let heads_2da = TwoDa {
+        columns: vec![b"head".to_vec()],
+        row_labels: vec![b"0".to_vec()],
+        cells: vec![row(&["pmha01"])],
+        column_separator: b'\t',
+        row_separator: b'\t',
+    };
+
+    // Story-file diagnostic checks.
+    assert!(
+        kjk_game::installs::check_story_file(
+            "appearance.2da",
+            ResType::TWO_DA,
+            "override",
+            Ok(appearance_2da.write()),
+        )
+        .expect("valid 2DA parses")
+        .is_some()
+    );
+    let bad_2da = kjk_game::installs::check_story_file(
+        "appearance.2da",
+        ResType::TWO_DA,
+        "override",
+        Ok(b"2DA V2.0\r\n\r\nlabel\r\n".to_vec()),
+    )
+    .expect_err("ASCII 2DA must produce a diagnostic");
+    assert!(
+        bad_2da.contains("appearance.2da")
+            && bad_2da.contains("override")
+            && bad_2da.contains("2DA V2.0\\r\\n")
+            && bad_2da.contains("did not parse"),
+        "unexpected diagnostic: {bad_2da}"
+    );
+    let io_err = kjk_game::installs::check_story_file(
+        "appearance.2da",
+        ResType::TWO_DA,
+        "override",
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        )),
+    )
+    .expect_err("I/O error must produce a diagnostic");
+    assert!(
+        io_err.contains("could not be read") && io_err.contains("denied"),
+        "unexpected I/O diagnostic: {io_err}"
+    );
+    let bad_jrl = kjk_game::installs::check_story_file(
+        "global.jrl",
+        ResType::JRL,
+        "override",
+        Ok(b"not a gff".to_vec()),
+    )
+    .expect_err("bad JRL must produce a diagnostic");
+    assert!(
+        bad_jrl.contains("global.jrl") && bad_jrl.contains("did not parse"),
+        "unexpected JRL diagnostic: {bad_jrl}"
+    );
+
+    // Build a minimal fake K1 install: chitin.key + rims/global.rim + override/.
+    let rim = |entries: &[(&str, ResType, &[u8])]| -> Vec<u8> {
+        let table = 20usize;
+        let mut data = table + entries.len() * 32;
+        let mut out = vec![0u8; data];
+        out[..8].copy_from_slice(b"RIM V1.0");
+        out[12..16].copy_from_slice(&(entries.len() as u32).to_le_bytes());
+        out[16..20].copy_from_slice(&(table as u32).to_le_bytes());
+        let mut blobs = Vec::new();
+        for (i, (resref, restype, bytes)) in entries.iter().enumerate() {
+            let at = table + i * 32;
+            out[at..at + resref.len()].copy_from_slice(resref.as_bytes());
+            out[at + 16..at + 18].copy_from_slice(&(restype.0 as u16).to_le_bytes());
+            out[at + 24..at + 28].copy_from_slice(&(data as u32).to_le_bytes());
+            out[at + 28..at + 32].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data += bytes.len();
+            blobs.extend_from_slice(bytes);
+        }
+        out.extend_from_slice(&blobs);
+        out
+    };
+    let mut key = vec![0u8; 64];
+    key[..8].copy_from_slice(b"KEY V1  ");
+    key[16..20].copy_from_slice(&64u32.to_le_bytes());
+    key[20..24].copy_from_slice(&64u32.to_le_bytes());
+
+    let appearance_bytes = appearance_2da.write();
+    let heads_bytes = heads_2da.write();
+    let global_rim = rim(&[
+        ("appearance", ResType::TWO_DA, &appearance_bytes),
+        ("heads", ResType::TWO_DA, &heads_bytes),
+    ]);
+
+    let root = std::env::temp_dir().join(format!(
+        "kjk-bad-override-appearance-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("rims")).expect("create rims");
+    std::fs::create_dir_all(root.join("override")).expect("create override");
+    std::fs::write(root.join("chitin.key"), &key).expect("write chitin.key");
+    std::fs::write(root.join("rims/global.rim"), &global_rim).expect("write global.rim");
+
+    // Case 1: corrupt override/appearance.2da falls back to base appearance.2da + heads.2da.
+    std::fs::write(
+        root.join("override/appearance.2da"),
+        b"2DA V2.0\r\n\r\nlabel\r\n",
+    )
+    .expect("write bad appearance.2da");
+    let index = DirIndex::build(&root).expect("index fake install");
+    let resolver =
+        Resolver::base(Game::Kotor1, &index, TextureQuality::High).expect("open base resolver");
+    assert!(resolver.has_mod_copy("appearance", ResType::TWO_DA));
+    assert!(resolver.two_da("appearance").is_none());
+
+    let mut tables = Tables::default();
+    let worn = kjk_game::persona::wear(
+        (&resolver, (None, None)),
+        &mut tables,
+        (0, None, None, Aligned::default()),
+    )
+    .expect("persona::wear must fall back to base appearance.2da");
+    assert_eq!(worn.body, "pmbam");
+    assert_eq!(worn.head, "pmha01");
+
+    let mut load = kjk_game::viewer::CreatureLoad::default();
+    let mut models = Vec::new();
+    let placed = load
+        .place_appearance(
+            &resolver,
+            (0, (None, Dressing::AsMade), None, None),
+            (None, None),
+            Aligned::default(),
+            ([0.0, 0.0, 0.0], 0.0),
+            &mut models,
+        )
+        .expect("place_appearance must fall back instead of returning BadAppearanceTable");
+    assert!(placed.is_none(), "fake install has no MDL bytes");
+    assert_eq!(
+        load.missing_models,
+        vec!["pmbam".to_string()],
+        "fallback resolved pmbam from base appearance.2da"
+    );
+
+    // Case 2: valid override/appearance.2da + corrupt override/heads.2da falls back to base heads.2da.
+    std::fs::write(root.join("override/appearance.2da"), &appearance_bytes)
+        .expect("write valid appearance.2da");
+    std::fs::write(root.join("override/heads.2da"), b"not a 2da").expect("write bad heads.2da");
+    let index = DirIndex::build(&root).expect("reindex fake install");
+    let resolver =
+        Resolver::base(Game::Kotor1, &index, TextureQuality::High).expect("reopen resolver");
+    let mut tables = Tables::default();
+    let worn = kjk_game::persona::wear(
+        (&resolver, (None, None)),
+        &mut tables,
+        (0, None, None, Aligned::default()),
+    )
+    .expect("persona::wear must fall back to base heads.2da");
+    assert_eq!(worn.body, "pmbam");
+    assert_eq!(worn.head, "pmha01");
+
+    let _ = std::fs::remove_dir_all(&root);
 }

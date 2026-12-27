@@ -14,6 +14,7 @@
 //! moves (`saber.rs`) add their own methods to the step's working state,
 //! [`Move`].
 
+use crate::math::DetFloat as _;
 pub(crate) mod anim;
 #[cfg(feature = "probes")]
 pub mod body_probes;
@@ -31,7 +32,7 @@ use crate::math::{self, Vec3, dot, length, mad, normalize, scale};
 pub use anim::is_kick;
 pub use anim::is_run;
 pub use anim::{
-    Anim, AnimInfo, AnimTable, Part, clip_speed, clip_speed_with_rules, is_grapple,
+    Anim, AnimDigests, AnimInfo, AnimTable, Part, clip_speed, clip_speed_with_rules, is_grapple,
     is_saber_swing_anim,
 };
 use anim::{Animator, Parts, play_flags};
@@ -647,7 +648,7 @@ impl Move<'_, '_> {
             } else {
                 divisors[1]
             };
-            speed = ((left / divisor) as f32).min(rolls.most_speed);
+            speed = ((left / divisor) as f32).fmin(rolls.most_speed);
         }
         self.speed = speed;
     }
@@ -1190,30 +1191,50 @@ impl Move<'_, '_> {
     fn free_spot(&self) -> Option<Vec3> {
         let step_height = self.rules.movement.body.step_height;
         let level_or_up = [0.0, step_height / 2.0, step_height];
-        self.free_spot_by(1, &level_or_up, true)
-            .or_else(|| self.free_spot_by(0, &[-step_height / 2.0, -step_height], true))
-            .or_else(|| self.free_spot_by(1, &level_or_up, false))
+        let dirs: [(f32, f32); 16] = std::array::from_fn(|k| math::sin_cos_deg(k as f32 * 22.5));
+        let mut first_fit = None;
+        if let Some(spot) = self.free_spot_by(1, &level_or_up, &dirs, Some(&mut first_fit)) {
+            return Some(spot);
+        }
+        self.free_spot_by(0, &[-step_height / 2.0, -step_height], &dirs, None)
+            .or(first_fit)
     }
 
     /// `free_spot`'s search from ring `first` out, trying the heights
     /// `rises` over the origin at each spot round a ring. Ring 0 is the
-    /// origin itself, one spot. With `reach`, the body's middle must reach
-    /// the spot (`reaches`).
-    fn free_spot_by(&self, first: usize, rises: &[f32], reach: bool) -> Option<Vec3> {
+    /// origin itself, one spot. Returns the first spot where the box fits and
+    /// the body's middle reaches (`reaches`); when `first_fit` is given, also
+    /// records the earliest fitting spot for the unreachable fallback.
+    fn free_spot_by(
+        &self,
+        first: usize,
+        rises: &[f32],
+        dirs: &[(f32, f32); 16],
+        mut first_fit: Option<&mut Option<Vec3>>,
+    ) -> Option<Vec3> {
         let fine = &self.rules.movement.fine;
         let o = self.ps.origin;
         let rings = (fine.unbury_reach / fine.unbury_step) as usize;
-        (first..=rings).find_map(|ring| {
+        for ring in first..=rings {
             let r = ring as f32 * fine.unbury_step;
             let ways = if ring == 0 { 1 } else { 16 };
-            (0..ways).find_map(|k| {
-                let (sin, cos) = math::sin_cos_deg(k as f32 * 22.5);
-                rises.iter().find_map(|&dz| {
+            for &(sin, cos) in &dirs[..ways] {
+                for &dz in rises {
                     let spot = [o[0] + r * cos, o[1] + r * sin, o[2] + dz];
-                    (self.fits(spot) && (!reach || self.reaches(spot))).then_some(spot)
-                })
-            })
-        })
+                    if self.fits(spot) {
+                        if let Some(slot) = first_fit.as_deref_mut()
+                            && slot.is_none()
+                        {
+                            *slot = Some(spot);
+                        }
+                        if self.reaches(spot) {
+                            return Some(spot);
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Whether the body's middle gets from the origin to `spot` in a
@@ -1265,7 +1286,7 @@ impl Move<'_, '_> {
         } else {
             0.0
         };
-        let factor = (speed - drop).max(0.0) / speed;
+        let factor = (speed - drop).fmax(0.0) / speed;
         self.ps.velocity = scale(self.ps.velocity, factor);
     }
 
@@ -1276,7 +1297,7 @@ impl Move<'_, '_> {
         if add <= 0.0 {
             return;
         }
-        let amount = (rate * self.seconds * wanted).min(add);
+        let amount = (rate * self.seconds * wanted).fmin(add);
         self.ps.velocity = mad(self.ps.velocity, amount, way);
     }
 
@@ -1340,7 +1361,7 @@ impl Move<'_, '_> {
         let rate = if knocked_back {
             self.rules.movement.air.air_accelerate
         } else if self.ps.flags & motion_flags::PACED != 0 && wanted > 0.0 {
-            ground.accelerate * (ground.stop_speed / wanted).max(1.0)
+            ground.accelerate * (ground.stop_speed / wanted).fmax(1.0)
         } else {
             ground.accelerate
         };
@@ -1436,10 +1457,7 @@ impl Move<'_, '_> {
     /// Notes the height a jump leaves from (never exactly 0.0, which reads
     /// as no jump).
     pub(super) fn set_jump_start(&mut self, z: f32) {
-        self.ps.takeoff_z = z;
-        if self.ps.takeoff_z == 0.0 {
-            self.ps.takeoff_z = z - 0.1;
-        }
+        self.ps.take_off_at(z);
     }
 
     fn jump_legs(&mut self) {

@@ -825,7 +825,7 @@ pub(super) fn commlink(
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
         Option<Res<crate::sim_host::SceneSwap>>,
-        Option<Res<crate::scene::SceneContent>>,
+        crate::active_scenes::PrimaryScene,
     ),
     (arms, places, roots, mut limbs, mut pointing): (
         Res<super::body::BodyArms>,
@@ -906,7 +906,7 @@ pub(super) fn commlink(
     // are posed after this, and both a frame old they still fit together.
     let kotor = held.as_ref().and_then(|held| held.kotor.as_ref());
     let limbs = kotor.filter(|_| arms.shown).and_then(|(model, nodes)| {
-        let ir = &scene.as_ref()?.0.models.get(*model)?.ir;
+        let ir = &scene.get()?.models.get(*model)?.ir;
         let limbs = limbs.of(*model, nodes, || Limbs::of(ir))?.as_ref()?;
         Some((limbs, nodes))
     });
@@ -968,7 +968,7 @@ pub(super) fn commlink(
     }
     let scheme = Scheme::of(settings.commlink_color, assets.game);
     let mut read = |chart: &mut Chart, images: &mut Assets<Image>| {
-        let map = scene.as_ref().and_then(|scene| scene.0.map.as_ref());
+        let map = scene.get().and_then(|scene| scene.map.as_ref());
         let view = swap
             .as_ref()
             .and_then(|swap| crate::map_view::page(assets, map, &swap.level, snapshot, seat));

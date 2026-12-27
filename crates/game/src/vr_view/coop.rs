@@ -264,7 +264,7 @@ pub(super) fn others_posed(
     coop: Res<Coop>,
     drawn: Res<crate::play_view::OthersDrawn>,
     (scene, presented, settings, time): (
-        Option<Res<crate::scene::SceneContent>>,
+        crate::active_scenes::PrimaryScene,
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Res<VrSettings>,
         Res<Time>,
@@ -337,7 +337,7 @@ pub(super) fn others_posed(
         };
         let Some(rig) = rigs
             .of(*model, nodes, || {
-                let ir = &scene.as_deref()?.0.models.get(*model)?.ir;
+                let ir = &scene.get()?.models.get(*model)?.ir;
                 let rig = body::rig_of(ir);
                 if rig.is_none() {
                     info!(

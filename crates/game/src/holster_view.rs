@@ -285,10 +285,11 @@ fn holster(
                 .fighter
                 .as_ref()
                 .is_none_or(|fighter| fighter.weapon_away(current.time_ms));
-            let in_combat = entity.fighter.as_ref().is_some_and(|fighter| {
-                fighter.in_combat(current.time_ms) || fighter.target.is_some()
-            });
-            Some((entity.id, away, in_combat))
+            let thrown = entity
+                .fighter
+                .as_ref()
+                .is_some_and(|fighter| fighter.saber.thrown.is_some());
+            Some((entity.id, away, thrown))
         });
     let owner = body.map(|(id, _, _)| id);
     if owner != low.owner {
@@ -302,7 +303,7 @@ fn holster(
         RAISED_MS.store(NEVER, Ordering::Relaxed);
     }
     let away = body.is_none_or(|(_, away, _)| away);
-    let in_combat = body.is_some_and(|(_, _, combat)| combat);
+    let thrown = body.is_some_and(|(_, _, thrown)| thrown);
     // The shown world's time (sim ms).
     let now = presented
         .as_ref()
@@ -310,7 +311,10 @@ fn holster(
     if let Some(actions) = actions.as_deref() {
         use crate::settings::Action as Key;
         // Aiming, an attack, a block, a feat attack, or an action-bar attack
-        // ends the low ready.
+        // ends the low ready. (Throw Lightsaber ends low ready once the sim
+        // actually launches it via `fighter.saber.thrown.is_some()`, so a
+        // failed throw with insufficient FP or armor restriction never drops
+        // `LOWERED` and ignites the saber.)
         let bar_attacks = bar_use.as_deref().is_some_and(|bar| {
             bar.buttons & (sim::buttons::ATTACK | sim::buttons::ALT_ATTACK) != 0
                 || bar.holds & (sim::holds::AIM | sim::holds::BLOCK | sim::holds::FEAT) != 0
@@ -332,12 +336,17 @@ fn holster(
         } else {
             0.0
         };
-        // Drawn by hand, a lightsaber may stay unlit in a fight, and a gun
-        // is never held low.
-        let fight_ends = in_combat && !hands.on;
+        // A fight alone does not end the low ready, so a tap of the key right
+        // after a shot puts the gun in the low ready. Before, the low ready
+        // ended for as long as the sim counted the character as in combat,
+        // which is 8 seconds after its last shot or blow, or while it has a
+        // target. The tap then put the gun in the low ready for one frame
+        // and took it out again. That rule was for the Classic mode, which
+        // no longer comes here (`COMBAT_ACTION` above).
+        // Drawn by hand, a gun is never held low.
         let gun_out = hands.on && !hands.saber && !away;
         let gone = away && low.drawing_s <= 0.0;
-        if !kept_in_hand(&hands, busy, gone) && (ends || fight_ends || gun_out || gone) {
+        if !kept_in_hand(&hands, busy, gone) && (ends || thrown || gun_out || gone) {
             low.on = false;
         }
         if hand_asked == Some(HandAsk::Low) {

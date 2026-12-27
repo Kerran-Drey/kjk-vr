@@ -37,6 +37,20 @@
 //!
 //! A view no screen draws any more is despawned; its image stays for the
 //! id (the screens' materials keep it), cleared when shown again.
+//!
+//! A view's control shows only a whole picture (`GuiScenes::shown`). A new
+//! view is read on the task pool for a few frames, and its camera then needs
+//! a frame or more, and its pipelines, before its picture is whole. The
+//! control used to show the view's image all that time (issue 1307). When
+//! the party selection showed the next companion, the stage went black for
+//! two frames, because the new image was empty and the screen's black panel
+//! showed through. On a screen's first showing, the stage's smoke came and
+//! went for a few frames before the figure was drawn. Now the control shows
+//! the last whole picture drawn in the same place on the screen until the
+//! new view's own picture is whole, such as the companion the party
+//! selection showed before. Where no picture was drawn in that place just
+//! before, the control shows nothing until the view's picture is whole. A
+//! view shown again keeps its last picture meanwhile, as before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,11 +80,12 @@ use crate::lifecycle_view::{OverlayCamera, PictureWait};
 use crate::lights::{AreaLight, GpuLight, LightList};
 use crate::model_spawn::{Batch, SpawnModels};
 use crate::pipelines::{Compiled, WarmingUp};
-use crate::scene::{SceneContent, SceneModel, bounds_where, to_mat4};
+use crate::scene::{PrimaryScene, SceneModel, SharedImages, bounds_where, to_mat4};
 use crate::sim_host::{OwnSeat, PresentedSnapshot};
 use crate::ui_composite::UiComposite;
 use crate::ui_view::Ui;
 use crate::viewer::{self, Placed};
+use crate::vram_pool::TextureProvenance;
 use session::portraits::Portraits;
 
 /// The first render layer the views take. Each shown view takes one layer of
@@ -84,6 +99,11 @@ const MENU_LAYER_K2: usize = 15;
 /// The layers past the last one a view may take. Bevy builds a single layer
 /// only below 64.
 const END_LAYER: usize = 64;
+/// The layer of the target glow's mask copies (`game_effects::target_glow`).
+/// It lies among the views' layers, and no view takes it: the glow's camera
+/// would draw the view's model into the mask, and the view's camera the
+/// copies.
+pub const MASK_LAYER: usize = 23;
 /// The character sheet's stage.
 const STAGE: &str = "charrec_light";
 /// The sheet's camera, as K1's executable has it: level at the stage's hook
@@ -217,6 +237,13 @@ struct Stage {
 struct Ready {
     models: Vec<Placed>,
     textures: BTreeMap<String, TextureIr>,
+    /// VFS provenance of loaded textures for process-wide `AssetTexturePool`
+    /// deduplication across world scenes and GUI 3D views.
+    provenance: BTreeMap<String, TextureProvenance>,
+    /// Live GPU image ids snapshotted from the active scene's `SharedImages`
+    /// for views derived from world models (`member`), without inheriting the
+    /// world area's weather/fog look.
+    known_images: BTreeMap<(String, u8, u16), AssetId<Image>>,
     frame: Frame,
     stage: Option<Stage>,
 }
@@ -238,6 +265,71 @@ enum State {
 struct Live {
     image: Handle<Image>,
     state: State,
+    /// Its image holds a whole picture of it, one its camera drew after the
+    /// image was last made or sized. The picture may be from an earlier
+    /// showing of the view.
+    pictured: bool,
+    /// While it is wanted and its image holds no whole picture yet: how
+    /// long it has waited for one.
+    hold: Option<Hold>,
+    /// Where its control was laid out last.
+    place: Option<Place>,
+    /// While it holds: the view whose picture its control shows instead,
+    /// the one shown at the same place on the frame before it was laid out
+    /// (`GuiScenes::shown`).
+    stand_in: Option<u32>,
+}
+
+/// Where a view's control is drawn: its left and bottom edges, its width
+/// and its height, in the window's logical pixels from its centre, rounded.
+pub(crate) type Place = [i32; 4];
+
+/// The longest a view's control shows another view's picture while its own
+/// is read and drawn (seconds). After that it shows its own image as it is.
+const HOLD_LONGEST: f32 = 1.0;
+
+/// A view waiting for its first whole picture: since it was wanted, and,
+/// once its camera is spawned, until that camera has drawn it whole.
+struct Hold {
+    wanted: std::time::Instant,
+    drawn: Option<PictureWait>,
+}
+
+impl Hold {
+    fn begin() -> Hold {
+        Hold {
+            wanted: std::time::Instant::now(),
+            drawn: None,
+        }
+    }
+
+    /// Whether the view's picture is whole (`PictureWait::ready`), or the
+    /// view has waited `HOLD_LONGEST`.
+    fn whole(&mut self, compiled: Option<&Compiled>, warming: bool) -> bool {
+        (self.drawn.as_mut()).is_some_and(|drawn| drawn.ready(compiled, warming))
+            || self.wanted.elapsed().as_secs_f32() >= HOLD_LONGEST
+    }
+}
+
+impl Live {
+    /// Notes, on each frame the view is wanted, whether its image holds a
+    /// whole picture. A view without one holds until its camera has drawn
+    /// one, or it could not be read, or it has held `HOLD_LONGEST`. A view
+    /// with one shows it, and stands in no other view.
+    fn settle(&mut self, compiled: Option<&Compiled>, warming: bool) {
+        if !self.pictured {
+            let hold = self.hold.get_or_insert_with(Hold::begin);
+            if let State::Shown { .. } = self.state {
+                hold.drawn
+                    .get_or_insert_with(|| PictureWait::begin(compiled));
+            }
+            self.pictured = matches!(self.state, State::Failed) || hold.whole(compiled, warming);
+        }
+        if self.pictured {
+            self.hold = None;
+            self.stand_in = None;
+        }
+    }
 }
 
 /// A preloaded main menu 3D scene for one campaign (`Kotor1` or `Kotor2`).
@@ -253,7 +345,7 @@ struct MenuScene {
 /// asked Bevy for layer 64 and the game crashed (issue 530).
 fn free_layer(taken: &BTreeSet<usize>) -> Option<usize> {
     (FIRST_LAYER..END_LAYER)
-        .filter(|layer| !RESERVED_LAYERS.contains(layer))
+        .filter(|layer| *layer != MASK_LAYER && !RESERVED_LAYERS.contains(layer))
         .find(|layer| !taken.contains(layer))
 }
 
@@ -267,6 +359,13 @@ pub(crate) const RESERVED_LAYERS: [usize; 3] = [20, 21, 31];
 #[derive(Resource, Default)]
 pub struct GuiScenes {
     views: BTreeMap<u32, Live>,
+    /// The view whose picture each place showed on the last frame
+    /// (`want_views`).
+    placed: BTreeMap<Place, u32>,
+    /// An image with nothing in it. A view's control shows it while the
+    /// view's own picture is not whole and no other view's picture was
+    /// shown in its place (`shown`).
+    blank: Option<Handle<Image>>,
     /// Main menu 3D scenes by layer (`menu_layer(game)`), sharing the
     /// `SceneView::MainMenu` render target; only the active campaign's camera
     /// and root are enabled so switching campaigns is instant.
@@ -321,16 +420,68 @@ impl GuiScenes {
             })
     }
 
+    /// View `id` (made the first time it is asked for).
+    fn live(&mut self, id: TextureId, images: &mut Assets<Image>) -> &mut Live {
+        self.blank.get_or_insert_with(|| images.add(target(1, 1)));
+        self.views.entry(id.0).or_insert_with(|| Live {
+            image: images.add(target(1, 1)),
+            state: State::Idle,
+            pictured: false,
+            hold: None,
+            place: None,
+            stand_in: None,
+        })
+    }
+
     /// View `id`'s image (made the first time it is asked for).
     pub fn image(&mut self, id: TextureId, images: &mut Assets<Image>) -> Handle<Image> {
-        self.views
-            .entry(id.0)
-            .or_insert_with(|| Live {
-                image: images.add(target(1, 1)),
-                state: State::Idle,
-            })
-            .image
-            .clone()
+        self.live(id, images).image.clone()
+    }
+
+    /// View `id`'s control is laid out at `place`. A view whose image holds
+    /// no whole picture yet stands in the view whose picture `place` showed
+    /// on the frame before, if another view's (`shown`).
+    pub(crate) fn place(&mut self, id: TextureId, place: Place, images: &mut Assets<Image>) {
+        let before = self.placed.get(&place).copied();
+        let live = self.live(id, images);
+        live.place = Some(place);
+        if !live.pictured && live.stand_in.is_none() {
+            live.stand_in = before.filter(|&before| before != id.0);
+        }
+    }
+
+    /// The view whose whole picture view `id`'s control shows: its own once
+    /// it is whole, and before that its stand-in's, if the stand-in's
+    /// picture is whole. None while neither picture is whole.
+    fn shown_id(&self, id: u32) -> Option<u32> {
+        let live = self.views.get(&id)?;
+        if live.pictured {
+            return Some(id);
+        }
+        (live.stand_in)
+            .filter(|stand_in| self.views.get(stand_in).is_some_and(|other| other.pictured))
+    }
+
+    /// The image view `id`'s control shows (`shown_id`), or the blank image
+    /// while no whole picture of it or of its stand-in is drawn. A new view
+    /// thus shows the companion, item or figure drawn whole in its place
+    /// before it until its own picture is whole, or nothing at all. It never
+    /// shows an empty image that flickers, a backdrop without its figure,
+    /// or a figure in its rest pose (issue 1307).
+    pub(crate) fn shown(&self, id: TextureId) -> Option<Handle<Image>> {
+        self.views.get(&id.0)?;
+        match self.shown_id(id.0) {
+            Some(shown) => Some(self.views.get(&shown)?.image.clone()),
+            None => self.blank.clone(),
+        }
+    }
+
+    /// Notes which view's picture each place shows now (`shown_id`), for a
+    /// view laid out there next. `wanted`: the views the screens draw.
+    fn note_placed<'a>(&mut self, wanted: impl IntoIterator<Item = &'a u32>) {
+        self.placed = (wanted.into_iter())
+            .filter_map(|id| Some((self.views.get(id)?.place?, self.shown_id(*id)?)))
+            .collect();
     }
 
     /// Whether `game`'s main menu 3D scene is already spawned (or failed to
@@ -469,7 +620,7 @@ fn main_menu(resolver: Option<Resolver>, game: Game) -> Task<Result<Ready, Strin
         let resolver = match resolver {
             Some(resolver) => resolver,
             None => {
-                let install = crate::installs::open(&crate::discover(), game)?;
+                let install = crate::installs::open_played(&crate::discover(), game)?;
                 install.base()?.clone()
             }
         };
@@ -488,7 +639,7 @@ fn main_menu(resolver: Option<Resolver>, game: Game) -> Task<Result<Ready, Strin
         if let Some(exile) = &figure.exile {
             stand_exile((&resolver, game), exile, &mut models, &mut cache)?;
         }
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         let menu = &models[0].ir;
         let default = menu.animations.iter().find(|clip| clip.name == "default");
         let mut stage = stage_of(&resolver, menu, default);
@@ -496,6 +647,8 @@ fn main_menu(resolver: Option<Resolver>, game: Game) -> Task<Result<Ready, Strin
         Ok(Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame: through_lens(eye),
             stage: Some(stage),
         })
@@ -565,7 +718,7 @@ fn model(resolver: Resolver, name: String, aspect: f32) -> Task<Result<Ready, St
             clip,
             ..Placed::at(ir, [0.0; 3])
         }];
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         let placed = &models[0];
         let frame = match node(&models, hooks::CAMERA_HOOK) {
             Some(eye) if placed.ir.meshes.is_empty() => through_lens(eye),
@@ -579,6 +732,8 @@ fn model(resolver: Resolver, name: String, aspect: f32) -> Task<Result<Ready, St
         Ok(Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame,
             stage,
         })
@@ -606,7 +761,7 @@ fn item(resolver: Resolver, template: String, aspect: f32) -> Task<Result<Ready,
         .ok_or(format!("{template}: no model"))?;
         let ir = viewer::model(&resolver, &name)?.ok_or(format!("{name}.mdl: not found"))?;
         let models = vec![Placed::at(ir, [0.0; 3])];
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         // Across its longest side, its shortest towards the camera.
         let (min, max) = drawn_bounds(&models, &textures);
         let size = max - min;
@@ -630,6 +785,8 @@ fn item(resolver: Resolver, template: String, aspect: f32) -> Task<Result<Ready,
         Ok(Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame,
             stage: None,
         })
@@ -716,13 +873,15 @@ fn class_figure(
                 }
             }
         }
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         let default = stage.animations.iter().find(|clip| clip.name == "default");
         let mut lit = stage_of(&resolver, &stage, default);
         lighting_all(&mut lit, &models);
         Ok(Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame: through_lens(eye),
             stage: Some(lit),
         })
@@ -761,11 +920,13 @@ fn creature_figure(
             ([0.0; 3], facing),
             &mut models,
         )?;
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         let frame = framed((&models, &textures), Vec3::Y, Vec3::Z, aspect);
         let ready = Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame,
             stage: None,
         };
@@ -865,10 +1026,12 @@ fn made_figure(
             lights,
             ..stage_of(&resolver, &stage, default)
         };
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         Ok(Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame: Frame {
                 eye,
                 half,
@@ -907,13 +1070,92 @@ fn stance(alignment: u8) -> &'static str {
 /// from the stage's hook (`own_hook`, the member's own where the stage has
 /// it) raised to the figure's `camerahook` (`STAGE_FOV`); lit by the stage's
 /// lights.
+///
+/// Hydrates the member's textures (diffuse, lightmaps, envmaps, bumpmaps, and
+/// PBR companion maps) from `resolver` off the main thread so models copied
+/// from a pixel-stripped active scene never fall back to 1x1 black textures.
 fn staged(
     resolver: Resolver,
-    (ready, own_hook): (Ready, &'static str),
+    (mut ready, own_hook): (Ready, &'static str),
     alignment: u8,
 ) -> Task<Result<Ready, String>> {
-    AsyncComputeTaskPool::get()
-        .spawn(async move { on_stage(&resolver, (ready, own_hook), alignment) })
+    AsyncComputeTaskPool::get().spawn(async move {
+        hydrate_textures(
+            &resolver,
+            &ready.models,
+            &mut ready.textures,
+            &mut ready.provenance,
+        );
+        on_stage(&resolver, (ready, own_hook), alignment)
+    })
+}
+
+/// Loads live-pixel textures (diffuse, lightmaps, envmaps, bumpmaps, and PBR
+/// companion maps) for `models` from `resolver`, replacing any pixel-stripped
+/// entries copied from an active scene while keeping pre-populated live-pixel
+/// textures (such as procedural textures or Studio edits).
+fn hydrate_textures(
+    resolver: &Resolver,
+    models: &[Placed],
+    textures: &mut BTreeMap<String, TextureIr>,
+    provenance: &mut BTreeMap<String, TextureProvenance>,
+) {
+    let (loaded, _, loaded_prov) = viewer::textures_with_provenance(resolver, models);
+    for (name, tex) in loaded {
+        let keep_existing = textures.get(&name).is_some_and(TextureIr::has_pixels);
+        if !keep_existing {
+            textures.insert(name, tex);
+        }
+    }
+    for (name, prov) in loaded_prov {
+        provenance.entry(name).or_insert(prov);
+    }
+}
+
+/// Collects every texture key referenced by `models`, including worn envmaps,
+/// TXI envmaps/bumpmaps found in `scene_textures`, and mod PBR companion maps.
+fn collect_model_texture_names(
+    models: &[Placed],
+    scene_textures: &BTreeMap<String, TextureIr>,
+) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut diffuse = BTreeSet::new();
+    for placed in models {
+        if let Some(envmap) = viewer::WornEnvMap::name(placed.envmap.as_ref()) {
+            names.insert(envmap.clone());
+        }
+        for mesh in &placed.ir.meshes {
+            if let Some(tex) = &mesh.texture {
+                names.insert(tex.clone());
+                diffuse.insert(tex.to_ascii_lowercase());
+            }
+            if let Some(lm) = &mesh.lightmap {
+                names.insert(lm.clone());
+            }
+        }
+    }
+    let extras: Vec<String> = names
+        .iter()
+        .filter_map(|name| scene_textures.get(name))
+        .flat_map(|tex| {
+            [
+                tex.facts
+                    .envmap
+                    .as_ref()
+                    .filter(|env| !env.eq_ignore_ascii_case("default")),
+                tex.facts.bumpmap.as_ref(),
+            ]
+        })
+        .flatten()
+        .cloned()
+        .collect();
+    names.extend(extras);
+    for base in &diffuse {
+        for (_, key) in crate::material_maps::companions(base) {
+            names.insert(key);
+        }
+    }
+    names
 }
 
 /// What `staged` does, for a caller that is already on the task pool's
@@ -1097,21 +1339,19 @@ fn member(
             }
         })
         .collect();
-    let names: Vec<&String> = models
-        .iter()
-        .flat_map(|placed| &placed.ir.meshes)
-        .flat_map(|mesh| [mesh.texture.as_ref(), mesh.lightmap.as_ref()])
-        .flatten()
-        .collect();
+    let names = collect_model_texture_names(&models, &scene.textures);
     let textures = scene
         .textures
         .iter()
-        .filter(|(name, _)| names.contains(name))
+        .filter(|(name, _)| names.contains(name.as_str()))
         .map(|(name, texture)| (name.clone(), texture.clone()))
         .collect();
+    let known_images = scene.images.snapshot_ids(&names);
     Some(Ready {
         models,
         textures,
+        provenance: BTreeMap::new(),
+        known_images,
         // Seen from the stage's hook once the stage is read (`staged`).
         frame: Frame {
             eye: Mat4::IDENTITY,
@@ -1146,10 +1386,12 @@ fn stand_in_figure(
             ([0.0; 3], 0.0),
             &mut models,
         )?;
-        let (textures, _) = viewer::textures(&resolver, &models);
+        let (textures, _, provenance) = viewer::textures_with_provenance(&resolver, &models);
         let ready = Ready {
             models,
             textures,
+            provenance,
+            known_images: BTreeMap::new(),
             frame: Frame {
                 eye: Mat4::IDENTITY,
                 half: 1.0,
@@ -1200,7 +1442,7 @@ fn drawn(layers: &[DrawList], window: Vec2, scale: f32) -> BTreeMap<u32, UVec2> 
 /// What a party member's view is made from in play: the scene, the
 /// presented snapshot, this player's body model and seat, the level.
 type InPlay<'w> = (
-    Option<Res<'w, SceneContent>>,
+    PrimaryScene<'w>,
     Option<Res<'w, PresentedSnapshot>>,
     Option<Res<'w, crate::play_view::OwnBody>>,
     Option<Res<'w, OwnSeat>>,
@@ -1219,6 +1461,7 @@ fn want<H: crate::model_spawn::RenderHub>(
     visibilities: Query<&mut Visibility>,
     mut assets: StaticSystemParam<H::Models>,
     content_presented_body_own_swap_made: InPlay,
+    compiled_warmup: (Option<Res<Compiled>>, Option<Res<WarmingUp>>),
 ) {
     let assets = <H::Models as crate::model_spawn::ModelsParam>::models(&mut assets);
     want_with(
@@ -1230,6 +1473,7 @@ fn want<H: crate::model_spawn::RenderHub>(
         visibilities,
         assets,
         content_presented_body_own_swap_made,
+        compiled_warmup,
     )
 }
 
@@ -1243,6 +1487,7 @@ fn want_with(
     mut visibilities: Query<&mut Visibility>,
     assets: &mut dyn crate::model_spawn::SpawnModels,
     (content, presented, body, own, swap, made): InPlay,
+    (compiled, warmup): (Option<Res<Compiled>>, Option<Res<WarmingUp>>),
 ) {
     let (Some(ui), Some(camera)) = (ui, window.iter().next()) else {
         return;
@@ -1267,7 +1512,7 @@ fn want_with(
             let body = body.as_ref().and_then(|body| body.0);
             member(
                 nth,
-                (&content.as_ref()?.0, made.as_deref()),
+                (content.get()?, made.as_deref()),
                 snapshot,
                 (own.as_ref()?.0, body),
             )
@@ -1295,7 +1540,7 @@ fn want_with(
         &mut scenes,
         (&ui.layers, gui, &ui.vm.campaigns),
         (logical, physical.x as f32 / logical.x.max(1.0)),
-        &member,
+        (&member, (compiled.as_deref(), warmup.is_some())),
         (&mut cameras, &mut visibilities, &mut *assets),
     );
 }
@@ -1311,6 +1556,7 @@ pub(crate) fn want_staged(
     scenes: &mut GuiScenes,
     (layers, gui, vm): (&[DrawList], &GuiAssets, &ui::vm::ViewModel),
     (window, scale): (Vec2, f32),
+    drawing: Drawing<'_>,
     (cameras, visibilities, assets): (
         &mut Query<&mut Camera, Without<UiComposite>>,
         &mut Query<&mut Visibility>,
@@ -1336,7 +1582,7 @@ pub(crate) fn want_staged(
         scenes,
         (layers, gui, &vm.campaigns),
         (window, scale),
-        &member,
+        (&member, drawing),
         (cameras, visibilities, assets),
     );
 }
@@ -1355,6 +1601,10 @@ pub(crate) fn forget_views(commands: &mut Commands, scenes: &mut GuiScenes) {
     *scenes = GuiScenes::default();
 }
 
+/// What tells when a view's picture is whole (`Hold::whole`): what the
+/// render world has compiled, and whether a pipeline warm-up is under way.
+pub(crate) type Drawing<'a> = (Option<&'a Compiled>, bool);
+
 /// What `want` and `want_staged` share. `member` makes the view of party
 /// member `nth` at an alignment.
 #[allow(clippy::too_many_arguments)]
@@ -1363,7 +1613,7 @@ fn want_views(
     scenes: &mut GuiScenes,
     (layers, gui, campaigns): (&[DrawList], &GuiAssets, &[Game]),
     (logical, scale): (Vec2, f32),
-    member: &dyn Fn(usize, u8) -> State,
+    (member, (compiled, warming)): (&dyn Fn(usize, u8) -> State, Drawing<'_>),
     (cameras, visibilities, assets): (
         &mut Query<&mut Camera, Without<UiComposite>>,
         &mut Query<&mut Visibility>,
@@ -1399,6 +1649,8 @@ fn want_views(
     for (id, live) in &mut scenes.views {
         let Some(size) = wanted.get(id) else {
             put_away(commands, &mut live.state, &mut taken);
+            live.hold = None;
+            live.stand_in = None;
             continue;
         };
         let aspect = size.x as f32 / size.y as f32;
@@ -1414,13 +1666,16 @@ fn want_views(
             // Its camera is made for the image's shape (a wide view's
             // follows the window's).
             put_away(commands, &mut live.state, &mut taken);
+            live.pictured = false;
             resized = true;
         }
         let Some(view) = gui.scene_of(TextureId(*id)) else {
             continue;
         };
+        // The main menu waits for its picture in its own way (`hold_menu`).
         if matches!(view, SceneView::MainMenu) {
             main_menu_live = Some((live.image.clone(), resized));
+            live.pictured = true;
             continue;
         }
         if let State::Idle = live.state {
@@ -1477,7 +1732,9 @@ fn want_views(
                 }
             };
         }
+        live.settle(compiled, warming);
     }
+    scenes.note_placed(wanted.keys());
     match main_menu_live {
         Some((image, resized)) => {
             if resized {
@@ -1619,7 +1876,9 @@ fn spawn(
 ) -> State {
     let Ready {
         models,
-        textures,
+        mut textures,
+        provenance,
+        known_images,
         frame,
         stage,
     } = ready;
@@ -1650,8 +1909,33 @@ fn spawn(
     let aspect = spawning.images().get(image).map_or(1.0, |image| {
         image.width() as f32 / image.height().max(1) as f32
     });
+    // View-local SharedImages: shares live GPU textures from the active scene
+    // and process-wide `AssetTexturePool` without inheriting the world area's
+    // weather, puddles, or height fog (`look` / `area_data`).
+    let view_shared = SharedImages::default();
+    if !provenance.is_empty() {
+        view_shared.adopt_provenance(provenance);
+    }
+    {
+        let images = spawning.images();
+        for ((name, variant, frame), id) in known_images {
+            if images.contains(id) {
+                view_shared.seed_handle(&name, variant, frame, id);
+            }
+        }
+        textures.retain(|name, tex| {
+            tex.has_pixels() || view_shared.has_loaded_variant(name, 0, tex, images)
+        });
+    }
     let area = AreaLight::ambient(ambient);
-    let mut spawner = spawning.spawner((&textures, None), area, Batch::default());
+    let mut spawner = spawning.spawner(
+        (&textures, Some(&view_shared)),
+        area,
+        Batch {
+            standalone: true,
+            ..Batch::default()
+        },
+    );
     let mut nodes = Vec::new();
     for (index, placed) in models.iter().enumerate() {
         let (model, its) = spawner.placed(
@@ -1664,6 +1948,7 @@ fn spawn(
         nodes.push(its);
     }
     drop(spawner);
+    view_shared.fill_cutouts(spawning.images());
     // A stage's backdrop fills the view, drawn on black: its particles add
     // light, which a clear view would not keep. Lights alone keep it clear.
     let clear = if let Some(stage) = stage {
@@ -1882,4 +2167,427 @@ fn layer(
             }
         }
     }
+}
+
+/// The probes of the views' stand-ins (`kjk sim probes`, group "view
+/// stand-ins"). A party companion, then another at the same place: the
+/// second shows the first one's picture until its own camera has drawn it
+/// whole (issue 1307).
+#[cfg(feature = "probes")]
+pub fn probes() -> sim::probe::Checks {
+    let mut images = Assets::<Image>::default();
+    let mut scenes = GuiScenes::default();
+    let [old, new, elsewhere] = [0, 1, 2].map(|nth| TextureId(TextureId::SCENES + nth));
+    let (here, there) = ([-200, -150, 400, 300], [220, -150, 160, 300]);
+    // A renderer that has not drawn the new camera's view yet.
+    let undrawn = Compiled::default();
+    let settle = |scenes: &mut GuiScenes, id: TextureId, compiled: Option<&Compiled>| {
+        if let Some(live) = scenes.views.get_mut(&id.0) {
+            live.settle(compiled, false);
+        }
+    };
+    // The view's camera spawned.
+    let spawned = |scenes: &mut GuiScenes, id: TextureId| {
+        if let Some(live) = scenes.views.get_mut(&id.0) {
+            live.state = State::Shown {
+                camera: Entity::PLACEHOLDER,
+                root: Entity::PLACEHOLDER,
+                layer: FIRST_LAYER,
+            };
+        }
+    };
+    // An image and what it is called.
+    let own = |scenes: &GuiScenes, id: TextureId| {
+        let image = scenes.views.get(&id.0).map(|live| live.image.clone());
+        (image, format!("view {}'s image", id.0))
+    };
+    let blank = |scenes: &GuiScenes| (scenes.blank.clone(), "the blank image".to_string());
+    // Whether view `id`'s control shows that image.
+    let check =
+        |scenes: &GuiScenes, id: TextureId, (whose, name): (Option<Handle<Image>>, String)| {
+            if whose.is_some() && scenes.shown(id) == whose {
+                Ok(format!("view {} shows {name}", id.0))
+            } else {
+                Err(format!("view {} does not show {name}", id.0))
+            }
+        };
+    // The companion shown first, drawn whole at `here`.
+    scenes.place(old, here, &mut images);
+    spawned(&mut scenes, old);
+    settle(&mut scenes, old, None);
+    scenes.note_placed([&old.0]);
+    // The next companion at the same place, and a view at another place,
+    // neither of them read yet.
+    scenes.place(new, here, &mut images);
+    scenes.place(elsewhere, there, &mut images);
+    settle(&mut scenes, new, Some(&undrawn));
+    settle(&mut scenes, elsewhere, Some(&undrawn));
+    scenes.note_placed([&new.0, &elsewhere.0]);
+    let reading = check(&scenes, new, own(&scenes, old));
+    // Their cameras spawned, with no render frame drawn since.
+    for id in [new, elsewhere] {
+        spawned(&mut scenes, id);
+        settle(&mut scenes, id, Some(&undrawn));
+    }
+    let drawing = check(&scenes, new, own(&scenes, old));
+    let nothing = check(&scenes, elsewhere, blank(&scenes));
+    // Drawn whole: with no renderer there is nothing to wait for.
+    for id in [new, elsewhere] {
+        settle(&mut scenes, id, None);
+    }
+    let drawn = check(&scenes, new, own(&scenes, new));
+    let drawn_elsewhere = check(&scenes, elsewhere, own(&scenes, elsewhere));
+    scenes.note_placed([&new.0, &elsewhere.0]);
+    let placed = match scenes.placed.get(&here) {
+        Some(&id) if id == new.0 => Ok(format!("the place shows view {id}")),
+        other => Err(format!("the place shows {other:?}, not view {}", new.0)),
+    };
+    vec![
+        (
+            "a new view shows the picture drawn before it in its place while it is read",
+            reading,
+        ),
+        (
+            "a new view shows the picture drawn before it in its place while its camera draws",
+            drawing,
+        ),
+        (
+            "a new view with no picture before it in its place shows nothing while its camera draws",
+            nothing,
+        ),
+        (
+            "a new view shows its own picture once it is drawn whole",
+            drawn,
+        ),
+        (
+            "a new view with no picture before it shows its own picture once it is drawn whole",
+            drawn_elsewhere,
+        ),
+        (
+            "a place shows the new view once its picture is whole",
+            placed,
+        ),
+        ("no view takes the target glow's layer", {
+            let mut taken = BTreeSet::new();
+            while let Some(layer) = free_layer(&taken) {
+                taken.insert(layer);
+            }
+            sim::probe::check(
+                !taken.contains(&MASK_LAYER) && taken.len() == END_LAYER - FIRST_LAYER - 1,
+                format!("{} layers for the views: {taken:?}", taken.len()),
+            )
+        }),
+        (
+            "member view collects diffuse, envmap, bumpmap, PBR companions and live GPU handles from a pixel-stripped scene",
+            probe_member_stripped_textures(),
+        ),
+        (
+            "SharedImages refuses to cache 1x1 black fallback handles and reuses flipbook frames",
+            probe_shared_images_poison_and_flipbooks(),
+        ),
+        (
+            "TextureIr metadata survives pixel stripping and retain_runtime_textures strips non-emitter copies",
+            probe_metadata_and_runtime_retention(),
+        ),
+    ]
+}
+
+#[cfg(feature = "probes")]
+fn probe_rgba_tex(side: u32, px: [u8; 4]) -> TextureIr {
+    let mut data = Vec::with_capacity((side * side * 4) as usize);
+    for _ in 0..(side * side) {
+        data.extend_from_slice(&px);
+    }
+    TextureIr {
+        width: side,
+        height: side,
+        encoding: asset_odyssey::texture::Encoding::Rgba8,
+        mips: vec![data],
+        cube: false,
+        frames: 1,
+        facts: asset_odyssey::texture::TextureFacts::default(),
+        faces: Vec::new(),
+        frame_mips: Vec::new(),
+    }
+}
+
+#[cfg(feature = "probes")]
+fn probe_member_stripped_textures() -> Result<String, String> {
+    use asset_odyssey::model::{MeshIr, ModelIr, NodeIr};
+    use asset_odyssey::texture::TextureFacts;
+
+    let mut mesh = MeshIr {
+        node: 0,
+        positions: vec![[0.0; 3]; 3],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        uv1: vec![[0.0; 2]; 3],
+        uv2: Vec::new(),
+        indices: vec![0, 1, 2],
+        texture: Some("pmbil01".into()),
+        lightmap: None,
+        diffuse: [1.0; 3],
+        ambient: [1.0; 3],
+        self_illum: [0.0; 3],
+        alpha: 1.0,
+        transparency_hint: 0,
+        skinned: false,
+        uv_scroll: None,
+        skin: None,
+        dangly: None,
+        shadow: true,
+        referenced: false,
+    };
+    let body_ir = ModelIr {
+        id: 0,
+        name: "pmbil".into(),
+        supermodel: None,
+        affected_by_fog: true,
+        animation_scale: 1.0,
+        nodes: vec![NodeIr {
+            name: "root".into(),
+            parent: None,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            world: asset_odyssey::model::IDENTITY,
+            animated: false,
+        }],
+        meshes: vec![mesh.clone()],
+        folded: Vec::new(),
+        lights: Vec::new(),
+        emitters: Vec::new(),
+        animations: Vec::new(),
+        refusals: Vec::new(),
+    };
+    mesh.texture = Some("pmhc01".into());
+    let head_ir = ModelIr {
+        name: "pmhc01".into(),
+        meshes: vec![mesh],
+        ..body_ir.clone()
+    };
+    let models = vec![
+        Placed {
+            envmap: Some(viewer::WornEnvMap(Some("cm_baremetal".into()))),
+            ..Placed::at(body_ir, [0.0; 3])
+        },
+        Placed {
+            hook: Some((0, 0)),
+            ..Placed::at(head_ir, [0.0; 3])
+        },
+    ];
+
+    let mut scene = viewer::LoadedScene::default();
+    let mut body_tex = probe_rgba_tex(4, [200, 180, 160, 255]);
+    body_tex.facts = TextureFacts {
+        envmap: Some("cm_bright".into()),
+        bumpmap: Some("pmbil01b".into()),
+        ..TextureFacts::default()
+    };
+    let head_tex = probe_rgba_tex(4, [210, 170, 140, 255]);
+    let env_worn = probe_rgba_tex(4, [120, 120, 120, 255]);
+    let env_txi = probe_rgba_tex(4, [140, 140, 140, 255]);
+    let bump_tex = probe_rgba_tex(4, [128, 128, 255, 255]);
+    let comp_n = probe_rgba_tex(4, [128, 128, 255, 255]);
+    let comp_rm = probe_rgba_tex(4, [128, 64, 255, 255]);
+
+    let mut images = Assets::<Image>::default();
+    let mut live_handles = Vec::new();
+    for (name, tex) in [
+        ("pmbil01", body_tex),
+        ("pmhc01", head_tex),
+        ("cm_baremetal", env_worn),
+        ("cm_bright", env_txi),
+        ("pmbil01b", bump_tex),
+        ("pmbil01.kjk_n", comp_n),
+        ("pmbil01.kjk_rm", comp_rm),
+    ] {
+        live_handles.push(scene.images.image(name, &tex, &mut images));
+        scene.textures.insert(name.into(), tex);
+    }
+    // Simulate `forget_scene_textures` stripping every texture in the active scene.
+    for tex in scene.textures.values_mut() {
+        viewer::strip_texture_pixels(tex);
+    }
+
+    let names = collect_model_texture_names(&models, &scene.textures);
+    for expected in [
+        "pmbil01",
+        "pmhc01",
+        "cm_baremetal",
+        "cm_bright",
+        "pmbil01b",
+        "pmbil01.kjk_n",
+        "pmbil01.kjk_rm",
+    ] {
+        if !names.contains(expected) {
+            return Err(format!("missing collected texture key {expected:?}"));
+        }
+    }
+    let snapshot = scene.images.snapshot_ids(&names);
+    if snapshot.len() != 7 {
+        return Err(format!(
+            "expected 7 snapshotted live GPU handles, got {}",
+            snapshot.len()
+        ));
+    }
+    let view_shared = SharedImages::default();
+    for ((name, variant, frame), id) in snapshot {
+        if images.contains(id) {
+            view_shared.seed_handle(&name, variant, frame, id);
+        }
+    }
+    let before = crate::scene::upload_fallback_count();
+    for (name, tex) in &scene.textures {
+        if !view_shared.has_loaded_variant(name, 0, tex, &mut images) {
+            return Err(format!("view_shared missing live handle for {name}"));
+        }
+        let reused = view_shared.image(name, tex, &mut images);
+        if !live_handles.iter().any(|h| h.id() == reused.id()) {
+            return Err(format!("view_shared did not reuse live handle for {name}"));
+        }
+    }
+    if crate::scene::upload_fallback_count() != before {
+        return Err("reusing live handles triggered 1x1 black upload fallback".into());
+    }
+    drop(live_handles);
+    Ok(
+        "all 7 diffuse/envmap/bumpmap/PBR textures collected and reused with 0 black fallbacks"
+            .into(),
+    )
+}
+
+#[cfg(feature = "probes")]
+fn probe_shared_images_poison_and_flipbooks() -> Result<String, String> {
+    let mut images = Assets::<Image>::default();
+    let shared = SharedImages::default();
+
+    let live = probe_rgba_tex(4, [220, 100, 50, 255]);
+    let stripped = live.metadata_shell();
+
+    let before = crate::scene::upload_fallback_count();
+    let fallback_handle = shared.image("armor", &stripped, &mut images);
+    if crate::scene::upload_fallback_count() != before + 1 {
+        return Err("expected stripped upload miss to increment fallback count".into());
+    }
+    crate::scene::reset_upload_fallback_count();
+
+    // Subsequent upload with real pixels must NOT receive the 1x1 black fallback.
+    let live_handle = shared.image("armor", &live, &mut images);
+    if live_handle.id() == fallback_handle.id() {
+        return Err("SharedImages was poisoned by 1x1 black fallback handle".into());
+    }
+    if crate::scene::upload_fallback_count() != 0 {
+        return Err("live upload after stripped miss hit fallback".into());
+    }
+    let live_img = images.get(&live_handle).ok_or("live image missing")?;
+    if live_img.width() != 4 || live_img.height() != 4 {
+        return Err(format!(
+            "expected 4x4 live image, got {}x{}",
+            live_img.width(),
+            live_img.height()
+        ));
+    }
+
+    // Flipbook sharing: second call (even with stripped `frame_mips`) must reuse live frames.
+    let mut fb = probe_rgba_tex(4, [50, 150, 250, 255]);
+    fb.frames = 2;
+    fb.facts.cycle = Some((2, 8.0));
+    fb.frame_mips = vec![
+        vec![[50, 150, 250, 255].repeat(16)],
+        vec![[250, 150, 50, 255].repeat(16)],
+    ];
+    let (first_frames, fps1) = shared
+        .flipbook_images("anim", &fb, &mut images)
+        .ok_or("first flipbook_images returned None")?;
+    let stripped_fb = fb.metadata_shell();
+    let (second_frames, fps2) = shared
+        .flipbook_images("anim", &stripped_fb, &mut images)
+        .ok_or("second flipbook_images on stripped metadata returned None")?;
+    if fps1 != fps2
+        || first_frames.len() != 2
+        || first_frames
+            .iter()
+            .zip(&second_frames)
+            .any(|(a, b)| a.id() != b.id())
+    {
+        return Err("SharedImages::flipbook_images did not reuse live flipbook handles".into());
+    }
+    if crate::scene::upload_fallback_count() != 0 {
+        return Err("flipbook reuse hit upload fallback".into());
+    }
+    Ok(
+        "fallback never poisons SharedImages; flipbook handles reused across stripped metadata"
+            .into(),
+    )
+}
+
+#[cfg(feature = "probes")]
+fn probe_metadata_and_runtime_retention() -> Result<String, String> {
+    use asset_odyssey::texture::{TextureIr, looks_like_tangent_normal_map};
+
+    // 1. Cubemap identity survives pixel stripping.
+    let face = vec![vec![200u8; 4 * 4 * 4]];
+    let mut cube = TextureIr {
+        width: 4,
+        height: 4,
+        encoding: asset_odyssey::texture::Encoding::Rgba8,
+        mips: face.clone(),
+        cube: true,
+        frames: 1,
+        facts: Default::default(),
+        faces: vec![face; 6],
+        frame_mips: Vec::new(),
+    };
+    viewer::strip_texture_pixels(&mut cube);
+    if cube.has_pixels() || !cube.is_cube() {
+        return Err("stripped cubemap lost cube identity or still reported pixels".into());
+    }
+
+    // 2. Tangent-space normal map classification survives pixel stripping.
+    let mut normal = probe_rgba_tex(4, [128, 128, 255, 255]);
+    normal.cache_tangent_normal();
+    viewer::strip_texture_pixels(&mut normal);
+    if !looks_like_tangent_normal_map(&normal) {
+        return Err("tangent-space normal map flag was lost after pixel stripping".into());
+    }
+
+    // 3. `_rm` clear-coat classification survives pixel stripping.
+    let mut rm = probe_rgba_tex(4, [128, 64, 0, 128]);
+    crate::material_maps::settle_rm_map("armor.kjk_rm", &mut rm);
+    viewer::strip_texture_pixels(&mut rm);
+    if !crate::material_maps::rm_has_coat(&rm) {
+        return Err("_rm coat flag was lost after pixel stripping".into());
+    }
+
+    // 4. `retain_runtime_textures_ref` strips non-emitter copies without mutating caller's live map,
+    // and restores live pixels when an emitter needs a previously stripped texture.
+    let mut scene = viewer::LoadedScene::default();
+    let mut fx = crate::model_fx::ModelFx::default();
+    fx.emitters
+        .push(crate::model_fx::Emitter::test_emitter("fx_glow"));
+    scene.own_fx.push(viewer::OwnFx {
+        model: 0,
+        plays: viewer::Plays::Body,
+        chunks: std::sync::Arc::new(BTreeMap::new()),
+        fx: std::sync::Arc::new(fx),
+    });
+    scene.textures.insert(
+        "fx_glow".into(),
+        probe_rgba_tex(4, [10, 20, 30, 255]).metadata_shell(),
+    );
+
+    let mut caller_textures = BTreeMap::new();
+    caller_textures.insert("new_robe".into(), probe_rgba_tex(4, [200, 100, 50, 255]));
+    caller_textures.insert("fx_glow".into(), probe_rgba_tex(4, [255, 255, 255, 255]));
+    scene.retain_runtime_textures_ref(&caller_textures);
+
+    if scene.textures["new_robe"].has_pixels() {
+        return Err("retain_runtime_textures_ref leaked CPU pixels into scene.textures".into());
+    }
+    if !caller_textures["new_robe"].has_pixels() {
+        return Err("retain_runtime_textures_ref mutated caller's live textures".into());
+    }
+    if !scene.textures["fx_glow"].has_pixels() {
+        return Err("retain_runtime_textures_ref failed to restore own_fx emitter pixels".into());
+    }
+    Ok("cube, tangent normal, _rm coat survive stripping; runtime retention strips non-emitters cleanly".into())
 }

@@ -43,6 +43,7 @@ use sim::module::ObjectKind;
 use sim::motion;
 use sim::{Instances, SimId, Snapshot};
 
+use crate::active_scenes::CellRenderState;
 use crate::anim_audit_log::{self, AuditLog};
 use crate::armory::Rearms;
 use crate::blade_fx::ClashShake;
@@ -53,9 +54,14 @@ use crate::cast::{
 use crate::fight_effects::{Contact, Contacts};
 use crate::first_person::{self, FirstPerson};
 use crate::going_view::{Fading, Leaves};
+use crate::hardware_budget::{HardwareBudget, Slice};
+use crate::left_scenes::Left;
 use crate::lifecycle_view::SceneCamera;
 use crate::made::Made;
-use crate::scene::{LiveBlades, RetiredBlades, SceneContent, SceneModel, SceneRoot, game_to_bevy};
+use crate::scene::{
+    ActiveScenes, DormantCell, LiveBlades, PrimaryScene, RetiredBlades, SceneModel, SceneRoot,
+    game_to_bevy,
+};
 use crate::script_fx::OwnScreen;
 use crate::shots::{self, OwnFire, Shot};
 use crate::sim_blades::{self, SimBlades};
@@ -745,13 +751,17 @@ type Capsule = (Vec3, Vec3, f32);
 /// test the body's capsules on every pixel in that wider sphere, and the
 /// lamps inside it could not be fitted with a shadow tile (issue 371).
 fn cast_shadows(
-    (view, scene): (Option<Res<View>>, Option<Res<SceneContent>>),
+    (view, primary): (Option<Res<View>>, PrimaryScene),
     globals: Query<(&GlobalTransform, &InheritedVisibility)>,
     nodes: Query<&GlobalTransform>,
     mut casters: ResMut<crate::shadows::Casters>,
+    origin: Option<Res<crate::scene::RenderOrigin>>,
     mut plain: Local<BTreeMap<usize, Option<(Vec3, Vec3)>>>,
+    mut last_rev: Local<u64>,
 ) {
-    if scene.as_ref().is_some_and(|scene| scene.is_changed()) {
+    let rev = primary.rev();
+    if *last_rev != rev {
+        *last_rev = rev;
         plain.clear();
     }
     casters.bodies.clear();
@@ -773,12 +783,11 @@ fn cast_shadows(
             && let Some(doll_ref) = doll
             && let Some((solids, pos_nodes)) = view.cast.ragdolls.shadow_solids(id)
         {
-            let to_bevy = game_to_bevy();
             let mut by_island: Vec<(u8, Entity, Vec<Capsule>)> = Vec::new();
             for (island, orig_part, side, frame, solid) in solids {
                 let (a, b, radius) = crate::shadows::capsule_of(&solid);
-                let wa = to_bevy * frame.point(a);
-                let wb = to_bevy * frame.point(b);
+                let wa = crate::scene::to_bevy_world(frame.point(a), origin.as_deref());
+                let wb = crate::scene::to_bevy_world(frame.point(b), origin.as_deref());
                 let radius = radius * SHADOW_WIDER + SHADOW_WIDER_BY;
                 let capsule = (wa, wb, radius);
                 let caster_root = if island == 0 {
@@ -849,7 +858,7 @@ fn cast_shadows(
             }
             None => {
                 let bounds = *plain.entry(model).or_insert_with(|| {
-                    let placed = scene.as_ref()?.0.models.get(model)?;
+                    let placed = primary.get()?.models.get(model)?;
                     crate::scene::local_bounds(placed)
                 });
                 let Some((low, high)) = bounds else { continue };
@@ -1033,10 +1042,25 @@ pub struct View {
     stunts_heard: StuntsHeard,
     /// The staged line shown last frame (`staged_line`).
     staged: Option<(String, u32, u64)>,
-    /// The module's creatures gone from the world, their bodies hidden.
-    departed: BTreeSet<u32>,
+    /// The module's creatures gone from the world, their bodies hidden, and
+    /// those bodies' roots.
+    departed: BTreeMap<u32, Option<Entity>>,
+    /// What the hidden scenes that the player left keep.
+    elsewhere: Left<InScene>,
     /// Stance picks already sent per body (`stance_picks`).
     stance_sent: std::collections::BTreeMap<SimId, (u8, u64)>,
+}
+
+/// What this view keeps for a hidden scene (`left_scenes`).
+#[derive(Default)]
+struct InScene {
+    cast: cast::InScene,
+    /// The scene's models for `Cast::make_ready`, as in `View::models`.
+    models: Vec<Option<(Entity, Vec<Entity>)>>,
+    /// Its blades to retire once it is shown again.
+    retired: Vec<usize>,
+    /// Its seats dressed again whose new bodies are not hung yet.
+    redressed: Vec<crate::wardrobe::Redress>,
 }
 
 impl View {
@@ -1193,6 +1217,7 @@ pub struct PlayViewAdded;
 impl<H: crate::model_spawn::RenderHub> Plugin for PlayViewPlugin<H> {
     fn build(&self, app: &mut App) {
         app.insert_resource(PlayViewAdded);
+        crate::camera_trace::add(app);
         app.add_plugins(crate::loose_parts::LoosePartsPlugin);
         // Empty until a session is installed; the sounds read them meanwhile.
         app.init_resource::<Guns>()
@@ -1258,6 +1283,7 @@ impl<H: crate::model_spawn::RenderHub> Plugin for PlayViewPlugin<H> {
                     follow_keys,
                     view_keys,
                     draw.in_set(Drawn),
+                    prepare_hidden,
                 )
                     .chain()
                     .run_if(resource_exists::<View>)
@@ -1395,7 +1421,8 @@ pub fn install(app: &mut World, setup: PlayViewSetup) {
             stunt_head_clips: std::sync::Mutex::default(),
             stunts_heard: StuntsHeard::default(),
             staged: None,
-            departed: BTreeSet::new(),
+            departed: BTreeMap::new(),
+            elsewhere: Left::default(),
             stance_sent: std::collections::BTreeMap::new(),
             dialog_shot: std::sync::Mutex::default(),
             sides: std::sync::Mutex::default(),
@@ -2481,14 +2508,48 @@ impl View {
     }
 
     /// Starts over in a new world, in a new scene or the same one: the
-    /// characters, the snapshots, the camera. Blades' indices returned to
+    /// characters, the snapshots, the camera. `redressed` are the seats dressed
+    /// again whose new bodies are not hung yet. Blades' indices returned to
     /// retire.
-    fn reset(&mut self, swap: &SceneSwap, commands: &mut Commands) -> Vec<usize> {
-        self.generation = swap.generation;
+    fn reset(
+        &mut self,
+        swap: &SceneSwap,
+        scenes: Option<&ActiveScenes>,
+        redressed: &mut Vec<crate::wardrobe::Redress>,
+        commands: &mut Commands,
+    ) -> Vec<usize> {
+        let was = std::mem::replace(&mut self.generation, swap.generation);
         // The frames before were of another place, however near the camera
         // stands to where it stood.
         commands.insert_resource(crate::temporal::TemporalCut(true));
-        let retired = self.cast.reset(swap.body.as_deref(), !swap.scene, commands);
+        let kept = !swap.scene || self.elsewhere.stays(scenes);
+        let mut retired = self.cast.reset(kept, commands);
+        let departed = std::mem::take(&mut self.departed);
+        if swap.scene {
+            // Those still gone when the player comes back are hidden anew.
+            for root in departed.into_values().flatten() {
+                commands.entity(root).try_insert(Visibility::Inherited);
+            }
+            let (old, new) = (std::mem::take(redressed).into_iter())
+                .partition(|redress: &crate::wardrobe::Redress| redress.generation == was);
+            let mut scene = InScene {
+                cast: self.cast.leave(),
+                models: Vec::new(),
+                retired: std::mem::take(&mut retired),
+                redressed: old,
+            };
+            self.elsewhere.turn(&mut scene, scenes);
+            self.cast.enter(scene.cast, swap.body.as_deref());
+            retired = scene.retired;
+            *redressed = new;
+            let generation = swap.generation;
+            redressed.extend((scene.redressed.into_iter()).map(|redress| {
+                crate::wardrobe::Redress {
+                    generation,
+                    ..redress
+                }
+            }));
+        }
         self.level = swap.level.clone();
         self.history.clear();
         self.followed = None;
@@ -2512,7 +2573,6 @@ impl View {
         self.watching = None;
         self.close.clear();
         self.own = OwnTimeline::default();
-        self.departed.clear();
         self.clear_owed();
         self.grenade_kept_ms = None;
         self.item_kept_ms = None;
@@ -2863,6 +2923,55 @@ type Pace<'w> = (
     Option<Res<'w, WeaponSounds>>,
 );
 
+/// Makes the bodies of the characters in hidden scenes, a few in each frame.
+/// The frame that shows such a scene is short then.
+fn prepare_hidden(
+    scenes: Option<Res<ActiveScenes>>,
+    swap: Res<SceneSwap>,
+    models: Query<(Entity, &SceneModel)>,
+    blasters: Option<Res<crate::blaster_view::BlasterView>>,
+    mut view: ResMut<View>,
+    mut commands: Commands,
+) {
+    // The frame that shows another scene has enough to do, and so do those after
+    // it that make the models of the shots.
+    let is_busy = swap.is_changed() || blasters.is_some_and(|blasters| blasters.is_making);
+    let Some(scenes) = scenes.filter(|_| !is_busy) else {
+        return;
+    };
+    let is = |state| scenes.iter().any(|(_, entry)| entry.state == state);
+    // The entities of a scene come first in the time that a frame has.
+    if !is(CellRenderState::ResidentHidden) || is(CellRenderState::PendingSpawn { hidden: true }) {
+        return;
+    }
+    let View {
+        cast, elsewhere, ..
+    } = &mut *view;
+    let mut slice = Slice::new(HardwareBudget::current().spawn_slice());
+    for (&cell, entry) in scenes.iter() {
+        if entry.state != CellRenderState::ResidentHidden {
+            continue;
+        }
+        let hidden = elsewhere.of(cell);
+        let scene = &entry.scene;
+        if hidden.models.len() != scene.models.len() {
+            hidden.models = cast::model_index(&models, cell, scene.models.len());
+        }
+        let seats = &entry.bodies;
+        while cast.make_ready(
+            &mut hidden.cast,
+            (scene, seats),
+            &hidden.models,
+            &mut commands,
+        ) {
+            slice.end_part();
+            if !slice.has_room() {
+                return;
+            }
+        }
+    }
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw(
     presented: Res<PresentedSnapshot>,
@@ -2873,9 +2982,12 @@ fn draw(
         Option<Res<crate::bolt_hits::BoltHits>>,
     ),
     (mut rearms, mut retired, mut fire, mut made, mut wardrobe, mut fading): Handovers,
-    swap: Res<SceneSwap>,
-    mut request: ResMut<CameraRequest>,
-    scene: Res<SceneContent>,
+    (swap, mut request, primary, origin): (
+        Res<SceneSwap>,
+        ResMut<CameraRequest>,
+        PrimaryScene,
+        Option<Res<crate::scene::RenderOrigin>>,
+    ),
     (time, (screen, clash), kotor): Pace,
     mut view: ResMut<View>,
     (mut hitboxes, mut guns, (mut roots, mut heights, mut heads), mut eyes, mut own_remote): (
@@ -2885,7 +2997,7 @@ fn draw(
         ResMut<first_person::Eyes>,
         ResMut<OwnRemote>,
     ),
-    scene_models: Query<(Entity, &SceneModel)>,
+    scene_models: Query<(Entity, &SceneModel), Without<DormantCell>>,
     root: Query<Entity, With<SceneRoot>>,
     (mut transforms, mut visibility, globals, (parents, children)): (
         Query<&mut Transform>,
@@ -2970,6 +3082,7 @@ fn draw(
         ),
     ),
     mut commands: Commands,
+    mut last_scene_rev: Local<u64>,
 ) {
     let view = &mut *view;
     // A turn onto an object stepped to, and a while after it, puts the
@@ -2983,6 +3096,10 @@ fn draw(
     view.following = false;
     taken_shot.shot = None;
     taken_shot.me = view.me;
+    let Some((primary_cell, scene)) = primary.cell().zip(primary.get()) else {
+        *camera_aim = crate::sim_host::CameraAim::default();
+        return;
+    };
     // The photo camera's shot while photo mode is on (`photo_mode`).
     let photo = photo
         .as_deref()
@@ -2993,10 +3110,18 @@ fn draw(
     // A new world (a module installed, a joined player starting in the
     // host's): the view starts over from the snapshot it arrived in.
     if swap.generation != view.generation {
-        retired.0.extend(view.reset(&swap, &mut commands));
+        let redressed = &mut wardrobe.done;
+        let blades = view.reset(&swap, primary.scenes(), redressed, &mut commands);
+        retired.0.extend(blades);
         hitboxes.0.clear();
     }
+    view.elsewhere.note(primary.scenes());
     fading.starts(swap.generation);
+    for lying in fading.left_lying.drain(..) {
+        if let Leaves::Made(gone) = lying.leaves {
+            commands.entity(gone.root).try_despawn();
+        }
+    }
     let now_ms = presented.0.current().time_ms;
     let objects = sim::Instances::in_snapshot(&view.level, presented.0.current());
     // A body a dead creature leaves lies on (`going_view`); the rest go now.
@@ -3007,20 +3132,23 @@ fn draw(
             && crate::going_view::lies_on(&view.level, objects.get(index))
     };
     // A new scene, or made creatures' models added to it (`made`).
-    if scene.is_changed() || view.models.len() != scene.0.models.len() {
-        view.models = cast::model_index(&scene_models, scene.0.models.len());
+    let rev = primary.rev();
+    let scene_changed = *last_scene_rev != rev;
+    *last_scene_rev = rev;
+    if scene_changed || view.models.len() != scene.models.len() {
+        view.models = cast::model_index(&scene_models, primary_cell, scene.models.len());
     }
-    view.cast.seed(&scene.0, &view.models);
+    view.cast.seed(scene, &view.models);
     // Made creatures come hold their weapons once drawn; those gone go,
     // with them.
-    for arrival in made.arrived.drain(..) {
+    for arrival in made.here.arrived.drain(..) {
         let at = (arrival.id, Owner::Creature(arrival.index));
         retired
             .0
             .extend(view.cast.arrive(at, arrival.arms, &mut commands));
     }
     let mut leaving: Vec<Leaves> = Vec::new();
-    for gone in made.left.drain(..) {
+    for gone in made.here.left.drain(..) {
         if lies(view, gone.id, gone.index) {
             hitboxes.0.remove(&gone.id);
             fading.lay((gone.id, gone.root), Leaves::Made(gone), now_ms);
@@ -3095,7 +3223,7 @@ fn draw(
         {
             *shown = Visibility::Hidden;
         }
-        let ir = &scene.0.models[redress.body].ir;
+        let ir = &scene.models[redress.body].ir;
         let rig = cast::BodyRig::new(ir, &view.cast.rig, redress.hold)
             .walking(redress.gait)
             .with_acted(redress.acted)
@@ -3112,7 +3240,7 @@ fn draw(
     view.cast.cast(
         newest,
         &view.level,
-        &scene.0,
+        scene,
         &view.models,
         &mut hitboxes,
         &mut commands,
@@ -3121,7 +3249,7 @@ fn draw(
     view.cast.disguise(
         (newest, &view.level),
         |id| made.disguise(id),
-        &scene.0,
+        scene,
         &view.models,
         (&mut hitboxes, &mut visibility),
         &mut commands,
@@ -3140,22 +3268,25 @@ fn draw(
             _ => None,
         })
         .collect();
-    for creature in &scene.0.creature_views {
+    for creature in &scene.creature_views {
         if present.contains(&creature.object)
             || made.makes(creature.object)
-            || !view.departed.insert(creature.object)
+            || view.departed.contains_key(&creature.object)
         {
             continue;
         }
+        let model = view.models.get(creature.body).and_then(Option::as_ref);
+        let root = model.map(|&(root, _)| root);
+        view.departed.insert(creature.object, root);
         let leaves = Leaves::Placed(creature.body, creature.object);
         let fallen = view
             .cast
             .fallen_in(creature.body)
             .filter(|id| lies(view, *id, creature.object));
-        match (fallen, view.models.get(creature.body)) {
-            (Some(id), Some(Some((root, _)))) => {
+        match (fallen, root) {
+            (Some(id), Some(root)) => {
                 hitboxes.0.remove(&id);
-                fading.lay((id, *root), leaves, now_ms);
+                fading.lay((id, root), leaves, now_ms);
             }
             _ => leaving.push(leaves),
         }
@@ -3200,16 +3331,20 @@ fn draw(
         .next()
         .and_then(|(entity, projection)| Some((*transforms.get(entity).ok()?, projection)));
     let eye = camera.map_or(Vec3::ZERO, |(t, _)| {
-        game_to_bevy().inverse() * t.translation
+        crate::scene::to_game_world(t.translation, origin.as_deref())
     });
     let sees = camera.map(|(t, projection)| projection.compute_frustum(&GlobalTransform::from(t)));
     let zoom = camera.and_then(|(_, projection)| match projection {
         Projection::Perspective(perspective) => Some(1.0 / (perspective.fov / 2.0).tan()),
         _ => None,
     });
-    view.close = view
-        .cast
-        .nearest(&view.history, target, (eye, sees.as_ref(), zoom), view.me);
+    view.close = view.cast.nearest(
+        &view.history,
+        target,
+        (eye, sees.as_ref(), zoom),
+        view.me,
+        origin.as_deref(),
+    );
     let shown_ms = view.render_ms;
     while view.render_ms + 1e-6 < target {
         let next = (view.render_ms + STEP_MS).min(target);
@@ -3407,7 +3542,7 @@ fn draw(
     let staged = stage_stunts(
         view,
         ms,
-        &scene.0,
+        scene,
         &mut transforms,
         staged_models.as_deref_mut(),
     );
@@ -3589,14 +3724,13 @@ fn draw(
                 seat.0,
                 (soles, ms),
                 &TalkScene {
-                    placed: &scene.0.cameras,
-                    pull_backs: &scene.0.pull_backs,
-                    models: &scene.0.cutscene_models,
+                    placed: &scene.cameras,
+                    pull_backs: &scene.pull_backs,
+                    models: &scene.cutscene_models,
                     drawn: &|node| {
-                        globals
-                            .get(node)
-                            .ok()
-                            .map(|placed| game_to_bevy().inverse() * placed.translation())
+                        globals.get(node).ok().map(|placed| {
+                            crate::scene::to_game_world(placed.translation(), origin.as_deref())
+                        })
                     },
                 },
             )
@@ -3655,7 +3789,7 @@ fn draw(
         let drawn = first_person::Drawn {
             place: &|entity| first_person::place(entity, &transforms, &parents),
             hung: &|node| first_person::hung(node, &children, &scene_models),
-            scene: &scene.0,
+            scene,
         };
         let looking = first_person::Looking {
             body,
@@ -3819,6 +3953,7 @@ fn draw(
         (photo, talk, first, watching),
         (camera_soles, fov, shaken),
         (mod_pose, time.elapsed_secs(), rig_shot, eye_m),
+        origin.as_deref(),
         wall_trace,
         &mut transforms,
         &mut cameras,
@@ -4038,10 +4173,32 @@ fn own_planning(
             first_person::stepped(&view.history, me, (shown_ms, ms))
         }),
         dt,
-        tumbling: at.alive && sim::motion::tumbles(&at.state),
+        tumbling: rides_head(&at, ms),
         sighted: figure.map_or(0.0, cast::Figure::sighted),
         gun: figure.is_some_and(cast::Figure::gun),
     })
+}
+
+/// Whether the eye the player looks through rides the drawn head all the
+/// way (`first_person::Planning::tumbling`) for the body `at`, as blended at
+/// `ms` (sim ms). It does when the body rolls, flips or cartwheels
+/// (`sim::motion::tumbles`). It also does when the body spins low with a
+/// spin attack of two lightsabers, a double-bladed lightsaber or Tavion's
+/// style, and when the body kneels to set, disarm or recover a mine or plays
+/// another clip that hides its weapons (`acting::hides_items`: an injection
+/// and Security on a door or a container too). Otherwise the eye would stay
+/// at eye height through a spin attack and a mine, and the player would see
+/// the headless body crouched below the view.
+fn rides_head(at: &cast::Blended, ms: f64) -> bool {
+    use sim::motion::Anim;
+    let spins = matches!(
+        at.state.torso.anim,
+        Anim::BOTH_SPINATTACK6 | Anim::BOTH_SPINATTACK7 | Anim::BOTH_ALORA_SPIN_SLASH
+    );
+    let kneels = (at.fighter.as_ref())
+        .and_then(|fighter| fighter.acting)
+        .is_some_and(|acting| crate::acting::hides_items(&acting, ms));
+    at.alive && (sim::motion::tumbles(&at.state) || spins || kneels)
 }
 
 /// The own character's shooting as the own time shows it, and that time.
@@ -6814,6 +6971,7 @@ fn placed_shot(camera: &PlacedCamera) -> TalkShot {
 /// mode is on, a conversation's `talk` shot while the player is in one,
 /// else its mode's (`first`, the eye and view angles, for `First`), unless
 /// a `camera` command took it. The shot taken, and the line aimed along.
+#[allow(clippy::too_many_arguments)]
 fn place_camera(
     view: &View,
     (photo, talk, first, watching): (Option<TalkShot>, Option<TalkShot>, Option<EyeShot>, bool),
@@ -6824,6 +6982,7 @@ fn place_camera(
         Option<session::mod_hooks::CameraShot>,
         [f32; 3],
     ),
+    origin: Option<&crate::scene::RenderOrigin>,
     wall_trace: impl FnOnce([f32; 3], [f32; 3]) -> [f32; 3],
     transforms: &mut Query<&mut Transform>,
     cameras: &mut Query<(Entity, &mut Projection), SceneCamera>,
@@ -6877,11 +7036,14 @@ fn place_camera(
     for (entity, mut projection) in cameras.iter_mut() {
         if let Ok(mut transform) = transforms.get_mut(entity) {
             let (forward, _, up) = sim::math::angle_vectors(angles);
-            *transform = Transform::from_translation(rotation * Vec3::from_array(location))
-                .looking_to(
-                    rotation * Vec3::from_array(forward),
-                    rotation * Vec3::from_array(up),
-                );
+            *transform = Transform::from_translation(crate::scene::to_bevy_world(
+                Vec3::from_array(location),
+                origin,
+            ))
+            .looking_to(
+                rotation * Vec3::from_array(forward),
+                rotation * Vec3::from_array(up),
+            );
         }
         if let Projection::Perspective(perspective) = &mut *projection {
             perspective.fov = fov.to_radians();

@@ -17,6 +17,7 @@ const GROUPS: &[Group] = &[
     ("scaling", sim::scaling::probes),
     ("enemy scaling", sim::combat::balance_probes::probes),
     ("encounter count", session::encounters::probes),
+    ("made creatures", session::made_probes),
     ("speeds", speeds),
     ("creature_blades", creature_blades),
     ("k1 force costs", k1_force_costs),
@@ -35,6 +36,7 @@ const GROUPS: &[Group] = &[
     ("menu figure", kjk_game::menu_figure_probes),
     ("sound groups", asset_odyssey::sound::group_probes),
     ("pad", kjk_game::pad::probes),
+    ("input devices", kjk_game::input_devices::probes),
     #[cfg(feature = "combat-action")]
     ("aim assist", game_action_hud::aim_assist::probes),
     ("stim effect", kjk_game::stim_fx::probes),
@@ -43,13 +45,19 @@ const GROUPS: &[Group] = &[
     ("scene hold", kjk_game::scene_hold_probes),
     ("legacy blend", game_render::legacy_blend_probes),
     ("entity culling", game_render::entity_cull_probes),
+    ("first pose", game_render::first_pose_probes),
     ("tonemapping", kjk_game::rolloff::probes),
     ("gpu load check", kjk_game::load_check_probes),
+    ("video memory", kjk_game::video_memory::probes),
+    ("video memory authority", video_memory_authority_probes),
+    ("background pipelines", kjk_game::pipelines::background_probes),
     ("klm lightmap", klm_lightmap_probes),
+    ("fitted lights", game_render::fitted_lights::probes),
     ("light probes", kjk_game::light_probes::probes::probes),
     ("particle light", kjk_game::particle_light::probes),
     ("particle trim", kjk_game::model_fx::particle_trim_probes),
     ("ui material", kjk_game::ui_material::probes),
+    ("view stand-ins", kjk_game::gui_scene::probes),
     (
         "catalogue commands",
         kjk_game::catalogue_view::command_probes,
@@ -64,6 +72,12 @@ const GROUPS: &[Group] = &[
     ("pbr material", game_render::material::pbr_probes),
     ("phase5 visuals", game_render::material::phase5_probes),
     ("phase6 rt", phase6_rt_probes),
+    (
+        "ray tracing rooms",
+        game_render::ray_structures::room_probes,
+    ),
+    ("background shaders", game_render::stuck_probes),
+    ("worker thread", kjk_game::worker::probes),
     ("visual settings", kjk_game::visual_settings::probes),
     #[cfg(feature = "combat-action")]
     ("item_keys", game_action_hud::pick_view::probes),
@@ -128,6 +142,10 @@ const GROUPS: &[Group] = &[
     ("lobby", session::lobby::probes),
     ("lobby host", kjk_game::lobby_host::probes),
     ("save copies", saves::copies::probes),
+    ("world streaming m1", world_streaming_m1_probes),
+    ("world streaming m2", game_render::m2_stream_probes::probes),
+    ("world streaming m3", game_render::m3_stream_probes::probes),
+    ("world streaming m4", kjk_game::m4_stream_probes::probes),
     ("save refusals", saves::refusal_probes),
     ("save safety", saves::safety_probes),
     ("save story", saves::story_probes),
@@ -144,6 +162,11 @@ const GROUPS: &[Group] = &[
     ("area builders", kjk_game::area_builds::probes),
     ("render facts", kjk_game::render_facts::probes),
     ("report performance", kjk_game::report_perf::probes),
+    #[cfg(feature = "fsr")]
+    ("frame gen pacing", kjk_game::frame_gen::pacing::probes),
+    ("view cache", kjk_game::view_cache::probes),
+    ("first person layers", kjk_game::first_person::probes),
+    ("shadow cutouts", game_render::shadow_tiles::probes),
     ("room queries", kjk_game::room_query_probes),
     ("autosave", kjk_game::sim_host::autosave_probes),
     ("solo reload", kjk_game::solo_reload_probes),
@@ -216,6 +239,7 @@ const GROUPS: &[Group] = &[
     ("computer camera feeds", kjk_game::terminal::feed_probes),
     ("debug terminal menu", kjk_game::debug_terminal::probes),
     ("commands", commands::probes::probes),
+    ("script rolls", console::probes::probes),
     #[cfg(feature = "combat-action")]
     ("block reticle view", game_action_hud::block_reticle_view::probes),
     ("equip numbers", kjk_game::character::probes),
@@ -244,6 +268,9 @@ const GROUPS: &[Group] = &[
     ("action point sight", sim::uses::action_point_sight_probes),
     ("untrained skills", sim::stealth::untrained_probes),
     ("tsl force", sim::force_probes::probes),
+    ("classic force", sim::force_probes::classic::probes),
+    ("classic force scripts", crate::classic_force_probes::probes),
+    ("knocked down clips", kjk_game::gait_probes::fall_probes),
     ("force fixes", sim::force_probes::fixes::probes),
     ("power shapes", sim::force_probes::shapes::probes),
     ("force scream", sim::scream_probes::probes),
@@ -549,5 +576,26 @@ fn baton_probes() -> sim::probe::Checks {
     let mut checks = sim::strikes::baton_probes();
     let at = checks.len().min(3);
     checks.insert(at, combat_action::strikes::baton_cadence_probe());
+    checks
+}
+
+/// The video memory authority's probes, from the game crate and the
+/// renderer.
+fn video_memory_authority_probes() -> sim::probe::Checks {
+    let mut checks = kjk_game::video_memory::authority_probes();
+    checks.extend(game_render::vram_pressure::probes());
+    checks
+}
+
+fn world_streaming_m1_probes() -> sim::probe::Checks {
+    let mut checks = kjk_game::stream_probes::probes();
+    checks.push((
+        "spike 15: Bevy forget_scene_textures pruning, own_fx emitter retention & Studio opt-out (B3)",
+        game_render::spawn::verify_pruning_invariants(),
+    ));
+    checks.push((
+        "spike 16: post-strip standalone Spawner::sharing GPU reuse, cubemap/normal metadata & CellMember isolation",
+        game_render::spawn::verify_post_strip_sharing_invariants(),
+    ));
     checks
 }
