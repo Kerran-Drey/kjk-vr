@@ -694,14 +694,14 @@ const KEYS: [Key; 181] = [
     },
     Key {
         name: "belt",
-        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 6 to 10 hang on the belt of your character. You can use your right hand or your left hand. To take an item, put your empty hand on it, hold the grip of that hand and pull it away. To arm a grenade, hold the trigger of that hand until the controller vibrates strongly. The grenade stays armed. To throw it, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the grip for a moment and move your hand to the side. To put an item back, press the grip at the belt.",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 6 to 10 hang on the belt of your character. You can use your right hand or your left hand. To take an item, put your hand on it, hold the grip of that hand and pull it away. If that hand holds a weapon, the weapon comes back after the item. To arm a grenade, hold the trigger of that hand until the controller vibrates strongly. To throw it, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change the item, put your hand on it and press the trigger of that hand. To put an item back, press the grip at the belt.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.belt,
     },
     Key {
         name: "belt_take",
-        about: "How long (seconds) you must hold the grip to take an item from the belt. A shorter hold with a move to the side changes the item. Increase this value if you take an item when you want to change it.",
+        about: "How long (seconds) you must hold the grip before you can pull an item from the belt. Decrease this value to take items faster. Increase it if you take an item by accident.",
         default: 0.35,
         range: (0.0, 1.5),
         field: |s| &mut s.belt_take,
@@ -897,7 +897,7 @@ const KEYS: [Key; 181] = [
     },
     Key {
         name: "grip_any_hand",
-        about: "Draw with any hand (1 = on; 0 = off). Separate weapons must be on. When this setting is on, each hand can draw a one-handed weapon from each of the four zones: the two hips and the two shoulders. To holster, put your hand on one of the zones and push the grip. The weapon goes back to its own zone. Only the right hand can draw a two-handed weapon, a rifle or a double-bladed weapon. If each hand holds the weapon of the other hand, you cannot throw your lightsaber.",
+        about: "Draw with any hand (1 = on; 0 = off). Separate weapons must be on. When this setting is on, each hand can draw a one-handed weapon from each of the four zones: the two hips and the two shoulders. To holster, put your hand on one of the zones and push the grip. The weapon goes back to its own zone. Only the right hand can draw a two-handed weapon, a rifle or a double-bladed weapon. If each hand holds the weapon of the other hand, a lightsaber throw uses the lightsaber in your left hand.",
         default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.grip_any_hand,

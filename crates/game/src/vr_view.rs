@@ -252,6 +252,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<crate::hud_api::BeltStock>()
             .init_resource::<crate::hud_api::QuickStock>()
             .init_resource::<quick::Quick>()
+            .init_resource::<quick::Pictures>()
             .add_systems(
                 PreUpdate,
                 quick::quick
@@ -681,7 +682,7 @@ fn play_scheme(
         .into_iter()
         .enumerate()
     {
-        if shoulders.takes(hand) {
+        if shoulders.takes(hand) || belt.pulls(hand) {
             controls.leave_out(control);
         }
     }
@@ -1069,7 +1070,8 @@ fn gestures(
         Res<draw_each::Drawn>,
     ),
     time: Res<Time>,
-    (mut motion, mut threw, mut tips, mut whooshes): (
+    (mut motion, mut other_motion, mut threw, mut tips, mut whooshes): (
+        Local<gestures::Motion>,
         Local<gestures::Motion>,
         Local<usize>,
         Local<[gestures::Motion; 2]>,
@@ -1313,12 +1315,24 @@ fn gestures(
 
     // The throws: the hand's swing as its trigger is let go: the right one's,
     // or the left one's with a grenade in it.
-    let throws = if readied { side } else { 0 };
+    // A lightsaber flies from the hand that holds the sim's main weapon: the
+    // left one with that alone, or with the two crossed (`draw_each`). Then
+    // the other hand's swing throws it too: players throw with either.
+    let main = usize::from(each.left_alone() || each.both_crossed());
+    let throws = if readied { side } else { main };
     if std::mem::replace(&mut *threw, throws) != throws {
         *motion = gestures::Motion::default();
     }
     let right = places[throws].filter(|_| who.is_some() && !menu);
     let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
+    let other = places[1 - throws].filter(|_| {
+        !readied && who.is_some() && !menu && each.both_crossed()
+    });
+    let other = other_motion.step(other.map(|(local, _)| local.translation), dt);
+    let velocity = match (velocity, other) {
+        (Some(one), Some(other)) if other.length() > one.length() => Some(other),
+        _ => velocity,
+    };
     let swing = throw.step(trigger.0, velocity, dt);
     // A grenade is armed once the trigger was held `ARM_S`, and stays so
     // until it is thrown or put back; the hand feels both.
@@ -1341,8 +1355,7 @@ fn gestures(
             seconds,
         });
     }
-    // (With the two crossed the sim's thrown one would be the left hand's.)
-    let saber = !each.both_crossed() && in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
+    let saber = in_hands[main].is_some_and(|in_hand| in_hand.blade_spec.is_some());
     let send_left = &mut left.1;
     if let (Some(swing), Some((local, global))) = (swing, right) {
         // Into the world's axes: the play space's turn.

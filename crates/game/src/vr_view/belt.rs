@@ -3,13 +3,17 @@
 //! body's belt, in first person, one place for each slot from the left.
 //!
 //! - The grenade its slot uses now is its own model (`grenade_view::OnBelt`);
-//!   a medpac or a stim, which have none, its icon as a button of the
-//!   Commlink's looks. An empty hand over one feels it, and reads its name.
-//!   Either hand works here, one at a time (`Belt::side`).
-//! - That hand's grip held on it (`Reach`): pulled away once held `belt_take`
-//!   seconds, it is in the hand. Moved to the side before that, the slot
-//!   uses the next of its kind (to the left, the one before), as holding its
-//!   key and turning the wheel does.
+//!   a medpac or a stim, which have none, its own picture. A hand over one
+//!   feels it, and reads its name. Either hand works here, one at a time
+//!   (`Belt::side`).
+//! - That hand's trigger pressed there: the slot uses the next of its kind, as
+//!   holding its key and turning the wheel does. That pull is the belt's alone
+//!   until let go (`Belt::pulls`).
+//! - Its grip held on it (`Reach`): pulled away once held `belt_take` seconds,
+//!   it is in the hand.
+//! - A weapon in that hand gives way to the item (`Belt::lends`), and is in the
+//!   hand again as the item is used or put back. For a grenade the game does
+//!   that itself, and with both hands' weapons.
 //! - A grenade in the hand is a readied one: that hand's trigger held a moment
 //!   arms it (`gestures::Armed`), and it flies as the trigger is let go in a
 //!   swing, or the grip. A medpac
@@ -27,7 +31,7 @@ use bevy::prelude::*;
 use sim::action::{Action, GrenadeOrder};
 use sim::combat::items::{Readied, Shelf};
 
-use super::commlink::{Label, RED, Scheme, picture, plate_image, tinted};
+use super::commlink::{Label, RED, Scheme, picture, plate_image};
 use super::draw_zones::{self, level_forward, zone_at};
 use super::settings::VrSettings;
 use super::waist::{self, PLACES, Waist};
@@ -41,10 +45,6 @@ const BACK_M: f32 = 0.11;
 /// the right grip pose (its +X into the palm, its -Y to the fingers; the
 /// left one's mirrored).
 pub(super) const PALM: Vec3 = Vec3::new(-0.05, -0.03, 0.0);
-/// The hand moved this far (metres) has a way: to the side, or off.
-const WAY_M: f32 = 0.05;
-/// To the side: this many times as far across as any other way.
-const ACROSS: f32 = 1.5;
 /// How far off (metres) an item is pulled to be taken.
 const PULL_M: f32 = 0.08;
 
@@ -58,8 +58,9 @@ const STEADY_S: f32 = 0.025;
 const BODY_M: [f32; 2] = [0.25, 0.75];
 
 /// How large an icon is on the belt and in the hand (metres).
-const ICON_M: f32 = 0.05;
-const HAND_ICON_M: f32 = 0.055;
+/// (The game's pictures of items have empty room round them.)
+const ICON_M: f32 = 0.075;
+const HAND_ICON_M: f32 = 0.08;
 /// How far before the palm's middle it is, to the eyes (metres), so that the
 /// palm does not cut it.
 const IN_HAND_M: f32 = 0.015;
@@ -80,8 +81,7 @@ pub(super) const TRIGGERS: [vr::Control; 2] = [vr::Control::RightTrigger, vr::Co
 /// How long an item's button is held down for the sim to see it (seconds).
 const PRESS_S: f32 = 0.1;
 
-/// The pictures the belt and the shoulders show, by name, and the plate
-/// under them.
+/// The pictures the shoulders show, by name, and the plate under them.
 #[derive(Resource, Default)]
 pub(super) struct Pictures {
     game: Option<vfs::Game>,
@@ -111,30 +111,6 @@ impl Pictures {
         let made = images.add(made);
         self.icons.insert(icon.into(), made.clone());
         made
-    }
-
-    /// `icon`'s picture on a plate, `side` metres, at `at` facing the head,
-    /// `before` it (metres).
-    pub(super) fn button(
-        &mut self,
-        icon: &str,
-        at: vr::Near,
-        (side, before): (f32, f32),
-        color: LinearRgba,
-        (assets, images): (&mut ui::assets::GuiAssets, &mut Assets<Image>),
-    ) -> [vr::Holo; 2] {
-        let shown = self.icon(icon, (assets, images));
-        let quad = |image: Handle<Image>, side: f32, before: f32| vr::Holo {
-            image,
-            color,
-            at: vr::HoloAt::Near(at),
-            place: Transform::from_xyz(0.0, 0.0, before),
-            size: Vec2::splat(side),
-        };
-        [
-            quad(self.plate.clone(), side, before),
-            quad(shown, side * 1.1, before + 0.001),
-        ]
     }
 }
 
@@ -182,46 +158,30 @@ pub(super) fn press_items(
     }
 }
 
-/// What the grip does at the belt (`Reach::step`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Act {
-    /// The item is in the hand.
-    Take(usize),
-    /// The slot uses the next of its kind, or the one before.
-    Next(usize, bool),
-}
-
 /// The grip's work at the belt.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 enum Reach {
     #[default]
     Free,
-    /// Pressed on an item `held` seconds ago with the hand at `from`;
-    /// `off`: the hand goes away with it.
-    On {
-        slot: usize,
-        from: Vec3,
-        held: f32,
-        off: bool,
-    },
+    /// Pressed on an item `held` seconds ago with the hand at `from`.
+    On { slot: usize, from: Vec3, held: f32 },
     /// Done until the grip is let go.
     Done,
 }
 
-/// What `Reach::step` goes by: the item under the hand, the hand, the way
-/// to its right (level), the grip (pressed now, held), and how long a take
-/// needs (seconds).
+/// What `Reach::step` goes by: the item under the hand, the hand, the grip
+/// (pressed now, held), and how long a take needs (seconds).
 struct Feel {
     over: Option<usize>,
     hand: Vec3,
-    right: Vec3,
     grip: (bool, bool),
     take_s: f32,
     dt: f32,
 }
 
 impl Reach {
-    fn step(&mut self, feel: &Feel, kinds: impl Fn(usize) -> usize) -> Option<Act> {
+    /// The place whose item is in the hand now.
+    fn step(&mut self, feel: &Feel) -> Option<usize> {
         if !feel.grip.1 {
             *self = Reach::Free;
             return None;
@@ -232,39 +192,16 @@ impl Reach {
                     slot: feel.over?,
                     from: feel.hand,
                     held: 0.0,
-                    off: false,
                 };
                 None
             }
-            Reach::On {
-                slot,
-                from,
-                held,
-                off,
-            } => {
+            Reach::On { slot, from, held } => {
                 let held = held + feel.dt;
-                let moved = feel.hand - from;
-                let long = held >= feel.take_s;
-                let mut off = off || long;
-                if !off && moved.length() >= WAY_M {
-                    let across = moved.dot(feel.right);
-                    let rest = (moved - feel.right * across).length();
-                    if across.abs() > rest * ACROSS && kinds(slot) > 1 {
-                        *self = Reach::Done;
-                        return Some(Act::Next(slot, across > 0.0));
-                    }
-                    off = true;
-                }
-                if off && long && moved.length() >= PULL_M {
+                if held >= feel.take_s && feel.hand.distance(from) >= PULL_M {
                     *self = Reach::Done;
-                    return Some(Act::Take(slot));
+                    return Some(slot);
                 }
-                *self = Reach::On {
-                    slot,
-                    from,
-                    held,
-                    off,
-                };
+                *self = Reach::On { slot, from, held };
                 None
             }
             _ => None,
@@ -307,6 +244,10 @@ pub(super) struct Belt {
     /// or with one from here in it. The right one without any, which holds a
     /// grenade readied otherwise.
     pub side: usize,
+    /// That hand's weapon gives way to the medpac or stim in it.
+    lent: bool,
+    /// The hands' triggers that were pressed over an item, until let go.
+    pulled: [bool; 2],
     /// A grenade is in that hand (readied).
     pub grenade: bool,
     /// One was just taken and does not show as readied yet (seconds left).
@@ -338,6 +279,21 @@ impl Belt {
     /// Nothing else at `hand`'s place is taken by its grip.
     pub(super) fn has_hand(&self, hand: usize) -> bool {
         self.side == hand && (self.has_grip(hand) || self.over.is_some())
+    }
+
+    /// `hand`'s trigger is the belt's, not the weapon's or the scheme's.
+    pub(super) fn pulls(&self, hand: usize) -> bool {
+        self.pulled[hand]
+    }
+
+    /// `hand`'s weapon gives way to what it took from here.
+    pub(super) fn lends(&self, hand: usize) -> bool {
+        self.side == hand && self.lent && self.holds.is_some()
+    }
+
+    /// `hand` holds something from here, or just took it.
+    pub(super) fn fills(&self, hand: usize) -> bool {
+        self.side == hand && (self.grenade || self.comes > 0.0 || self.holds.is_some())
     }
 
     /// The left hand holds something from here, so its grip is not the
@@ -475,7 +431,7 @@ pub(super) fn belt(
         ResMut<Belt>,
         ResMut<crate::grenade_view::OnBelt>,
         ResMut<vr::VrHolograms>,
-        ResMut<Pictures>,
+        ResMut<super::quick::Pictures>,
     ),
     (mut using, mut outgoing): (ResMut<ItemUse>, Option<ResMut<crate::loot::Outgoing>>),
 ) {
@@ -500,6 +456,7 @@ pub(super) fn belt(
         }
         belt.reach = Reach::Free;
         belt.over = None;
+        belt.pulled = [false; 2];
         belt.let_go = false;
         belt.grenade &= stage.busy();
         if !stage.busy() {
@@ -562,17 +519,20 @@ pub(super) fn belt(
         }
     }
     let weapons = (stage.held.as_ref()).map_or([false; 2], |held| held.hands.map(|h| h.is_some()));
+    // A weapon gives way to a medpac or a stim only where each is drawn by
+    // itself (`draw_each`).
+    let each = weapons_near.hands.is_some();
     // The hand at work stays so until it is done; else the one nearer an
-    // item, if it is free for one: empty, not on the other's weapon, and no
-    // weapon of its own to draw hangs nearer.
+    // item, if it is free for one: not on the other's weapon, and no place
+    // nearer where it would draw a weapon or put its own away.
     let working = belt.reach != Reach::Free || belt.holds.is_some() || readied || belt.comes > 0.0;
     if !working {
         let near = |hand: usize| -> Option<f32> {
-            let (_, palm) = hands[hand].filter(|_| !weapons[hand] && !busy)?;
+            let (_, palm) = hands[hand].filter(|_| !busy)?;
             let other = weapons[1 - hand] && hands[1 - hand].is_some();
-            let on_other = hand == 1
-                && (stage.two_handed.0
-                    || (other && middles[0].distance(middles[1]) < super::draw_each::BOTH_HANDS_M));
+            let on_other = stage.two_handed.0
+                || (hand == 1
+                    && (other && middles[0].distance(middles[1]) < super::draw_each::BOTH_HANDS_M));
             let weapon = (draw_zones::Zone::EACH
                 .into_iter()
                 .zip(weapons_near.takes[hand]))
@@ -581,7 +541,10 @@ pub(super) fn belt(
             .map(|zone| zone.distance(middles[hand]))
             .fold(f32::MAX, f32::min);
             (0..PLACES)
-                .filter(|n| stock.0[*n].is_some())
+                .filter(|n| {
+                    let shelf = stock.0[*n].as_ref().map(|item| item.shelf);
+                    shelf.is_some_and(|shelf| !weapons[hand] || each || shelf == Shelf::Grenade)
+                })
                 .map(|n| places[n].1.distance(palm))
                 .filter(|away| *away <= REACH_M && *away < weapon && !on_other)
                 .min_by(f32::total_cmp)
@@ -606,19 +569,29 @@ pub(super) fn belt(
     let hand = grip.map(|(_, palm)| palm);
     let armed = weapons[side];
     let item_of = |shelf: Shelf| stock.0.iter().flatten().find(|item| item.shelf == shelf);
+    // (A weapon drawn into the hand puts it back.)
+    let lent = belt.lent;
     belt.holds = belt
         .holds
-        .filter(|(shelf, _)| !armed && item_of(*shelf).is_some());
+        .filter(|(shelf, _)| (!armed || lent) && item_of(*shelf).is_some());
+    belt.lent &= belt.holds.is_some();
     let away = |n: usize| hand.map_or(f32::MAX, |hand| hand.distance(places[n].1));
     let nearest = |among: &mut dyn Iterator<Item = usize>, within: f32| {
         among
             .filter(|n| away(*n) <= within)
             .min_by(|a, b| away(*a).total_cmp(&away(*b)))
     };
-    let full = armed || readied || belt.holds.is_some();
+    let full = readied || belt.comes > 0.0 || belt.holds.is_some();
     let was_over = belt.over;
-    belt.over = nearest(&mut (0..PLACES).filter(|n| stock.0[*n].is_some()), REACH_M)
-        .filter(|_| !full && !busy && belt.free);
+    let takes = |n: &usize| {
+        let shelf = stock.0[*n].as_ref().map(|item| item.shelf);
+        shelf.is_some_and(|shelf| !armed || each || shelf == Shelf::Grenade)
+    };
+    belt.over =
+        nearest(&mut (0..PLACES).filter(takes), REACH_M).filter(|_| !full && !busy && belt.free);
+    for (hand, trigger) in TRIGGERS.into_iter().enumerate() {
+        belt.pulled[hand] &= controls.held(trigger);
+    }
     let grip_now = (controls.pressed(GRIPS[side]), controls.held(GRIPS[side]));
     let mut send = |action: Action| {
         if let Some(outgoing) = outgoing.as_mut() {
@@ -652,41 +625,41 @@ pub(super) fn belt(
         let feel = Feel {
             over: belt.over,
             hand,
-            right: head.ahead.cross(Vec3::Y),
             grip: grip_now,
             take_s: settings.belt_take,
             dt,
         };
-        let kinds = |n: usize| stock.0[n].as_ref().map_or(0, |item| item.kinds.len());
-        let act = belt.reach.step(&feel, kinds);
-        let item = |n: usize| stock.0[n].as_ref();
-        match act {
-            Some(Act::Take(n)) => {
-                if let Some(item) = item(n) {
-                    info!(target: "vr", "vr: belt: {:?} {} taken by hand {side}", item.shelf, item.row);
-                    if item.shelf == Shelf::Grenade {
-                        send(Action::PickItem { row: item.row });
-                        belt.comes = COMES_S;
-                    } else {
-                        belt.holds = Some((item.shelf, 0.0));
-                        belt.jab = Jab::default();
-                    }
-                    stage.buzz(side, 0.8, 0.07);
-                }
+        if let Some(item) = belt.reach.step(&feel).and_then(|n| stock.0[n].as_ref()) {
+            info!(target: "vr", "vr: belt: {:?} {} taken by hand {side}, a weapon in it: {armed}", item.shelf, item.row);
+            if item.shelf == Shelf::Grenade {
+                send(Action::PickItem { row: item.row });
+                belt.comes = COMES_S;
+            } else {
+                belt.holds = Some((item.shelf, 0.0));
+                belt.lent = armed && each;
+                belt.jab = Jab::default();
             }
-            Some(Act::Next(n, on)) => {
-                if let Some(item) = item(n) {
-                    let row = next_of(&item.kinds, item.row, on);
-                    info!(target: "vr", "vr: belt: {:?} {} now {row}", item.shelf, item.row);
-                    send(Action::PickItem { row });
-                    // A grenade picked is readied: not from here.
-                    if item.shelf == Shelf::Grenade {
-                        send(Action::Grenade(GrenadeOrder::PutAway));
-                    }
-                    stage.buzz(side, 0.35, 0.03);
+            belt.over = None;
+            stage.buzz(side, 0.8, 0.07);
+        }
+        // The trigger over an item: the slot uses the next of its kind.
+        if let Some(item) = belt.over.and_then(|n| stock.0[n].as_ref())
+            && controls.pressed(TRIGGERS[side])
+        {
+            belt.pulled[side] = true;
+            let row = next_of(&item.kinds, item.row);
+            info!(target: "vr", "vr: belt: {:?} {} now {row}, of {:?}", item.shelf, item.row, item.kinds);
+            if row == item.row {
+                // It is the only one of its kind.
+                stage.buzz(side, 0.2, 0.02);
+            } else {
+                send(Action::PickItem { row });
+                // A grenade picked is readied: not from here.
+                if item.shelf == Shelf::Grenade {
+                    send(Action::Grenade(GrenadeOrder::PutAway));
                 }
+                stage.buzz(side, 0.6, 0.04);
             }
-            None => {}
         }
         // The hand's fast move to the body with a medpac or a stim in it.
         let jabs = belt.jab.step(hand - head.at, settings.belt_jab, dt);
@@ -765,16 +738,9 @@ pub(super) fn belt(
                 grenade = on.map(|on| (item.row, on, place));
                 continue;
             }
-            let color = if lit { scheme.lit } else { scheme.base };
-            let color = tinted(color, settings.commlink_solid);
             let side = ICON_M * if lit { 1.2 } else { 1.0 };
-            quads.extend(pictures.button(
-                &item.icon,
-                near(n),
-                (side, 0.0),
-                color,
-                (assets, images),
-            ));
+            let icon = pictures.icon(&item.icon, assets, images);
+            quads.extend(icon.map(|icon| shown(icon, near(n), (side, 0.0), Vec3::ONE)));
         }
         let mut words_at = marked.map(|n| (near(n), ICON_M));
         if let (Some((shelf, _)), Some((entity, _))) = (belt.holds, grip)
@@ -790,14 +756,9 @@ pub(super) fn belt(
                 at,
             };
             let red = (belt.refused / REFUSED_S).min(1.0);
-            let color = tinted(scheme.lit.lerp(RED, red), 1.0);
-            quads.extend(pictures.button(
-                &item.icon,
-                at,
-                (HAND_ICON_M, IN_HAND_M),
-                color,
-                (assets, images),
-            ));
+            let color = Vec3::ONE.lerp(RED, red);
+            let icon = pictures.icon(&item.icon, assets, images);
+            quads.extend(icon.map(|icon| shown(icon, at, (HAND_ICON_M, IN_HAND_M), color)));
             words_at = Some((at, HAND_ICON_M));
         }
         // Its name over it.
@@ -822,13 +783,23 @@ pub(super) fn belt(
     }
 }
 
-/// The row after `now` in `kinds` (`on`), or the one before, round.
-fn next_of(kinds: &[u16], now: u16, on: bool) -> u16 {
-    let count = kinds.len();
-    let Some(at) = kinds.iter().position(|row| *row == now) else {
-        return kinds.first().copied().unwrap_or(now);
-    };
-    kinds[(at + if on { 1 } else { count - 1 }) % count]
+/// The game's picture `image`, `side` metres, at `at` facing the head,
+/// `before` it (metres), its colours times `color`.
+fn shown(image: Handle<Image>, at: vr::Near, (side, before): (f32, f32), color: Vec3) -> vr::Holo {
+    vr::Holo {
+        image,
+        color: LinearRgba::new(color.x, color.y, color.z, 1.0),
+        at: vr::HoloAt::Near(at),
+        place: Transform::from_xyz(0.0, 0.0, before),
+        size: Vec2::splat(side),
+    }
+}
+
+/// The row after `now` in `kinds`, round.
+fn next_of(kinds: &[u16], now: u16) -> u16 {
+    let at = kinds.iter().position(|row| *row == now);
+    let next = at.map_or(0, |at| (at + 1) % kinds.len());
+    kinds.get(next).copied().unwrap_or(now)
 }
 
 #[cfg(test)]
@@ -840,49 +811,40 @@ mod tests {
 
     /// The grip pressed on item 2 at the origin, then the hand along `way`
     /// (metres a second) for `seconds`, held; what came of it.
-    fn pulled(way: Vec3, seconds: f32, kinds: usize) -> Vec<Act> {
+    fn pulled(way: Vec3, seconds: f32) -> Vec<usize> {
         let mut reach = Reach::default();
-        let mut acts = Vec::new();
+        let mut taken = Vec::new();
         for n in 0..=(seconds / DT) as usize {
             let feel = Feel {
                 over: Some(2),
                 hand: way * n as f32 * DT,
-                right: Vec3::X,
                 grip: (n == 0, true),
                 take_s: TAKE_S,
                 dt: DT,
             };
-            acts.extend(reach.step(&feel, |_| kinds));
+            taken.extend(reach.step(&feel));
         }
-        acts
+        taken
     }
 
     #[test]
-    fn an_item_pulled_off_is_taken_once_the_grip_was_held() {
+    fn an_item_pulled_off_any_way_is_taken_once_the_grip_was_held() {
         let off = Vec3::new(0.1, 0.5, -0.4);
-        assert_eq!(pulled(off, 0.2, 3), [], "too short");
-        assert_eq!(pulled(off, 1.0, 3), [Act::Take(2)]);
-        assert_eq!(pulled(off * 4.0, 0.5, 3), [Act::Take(2)], "fast");
-        assert_eq!(pulled(Vec3::ZERO, 2.0, 3), [], "held still");
+        assert!(pulled(off, 0.2).is_empty(), "too short");
+        assert_eq!(pulled(off, 1.0), [2]);
+        assert_eq!(pulled(off * 4.0, 0.5), [2], "fast");
+        assert_eq!(pulled(Vec3::X * 0.6, 1.0), [2], "to the side");
+        assert!(pulled(Vec3::ZERO, 2.0).is_empty(), "held still");
     }
 
     #[test]
-    fn a_short_move_to_the_side_changes_the_item() {
-        assert_eq!(pulled(Vec3::X * 0.6, 0.3, 3), [Act::Next(2, true)]);
-        assert_eq!(pulled(Vec3::NEG_X * 0.6, 1.0, 3), [Act::Next(2, false)]);
-        // With nothing to change to, or slowly: taken, as any other way.
-        assert_eq!(pulled(Vec3::X * 0.6, 1.0, 1), [Act::Take(2)]);
-        assert_eq!(pulled(Vec3::X * 0.12, 1.5, 3), [Act::Take(2)]);
-    }
-
-    #[test]
-    fn the_kinds_go_round_both_ways() {
+    fn the_kinds_go_round() {
         let kinds = [7, 9, 12];
-        assert_eq!(next_of(&kinds, 12, true), 7);
-        assert_eq!(next_of(&kinds, 7, false), 12);
-        assert_eq!(next_of(&kinds, 9, true), 12);
-        assert_eq!(next_of(&[], 5, true), 5);
-        assert_eq!(next_of(&kinds, 5, true), 7);
+        assert_eq!(next_of(&kinds, 12), 7);
+        assert_eq!(next_of(&kinds, 9), 12);
+        assert_eq!(next_of(&[7], 7), 7, "the only one");
+        assert_eq!(next_of(&[], 5), 5);
+        assert_eq!(next_of(&kinds, 5), 7);
     }
 
     #[test]

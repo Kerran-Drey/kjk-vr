@@ -307,6 +307,30 @@ fn trigger_lights_from_low(kind: &str) -> Result<String, String> {
     )
 }
 
+/// A `kind` saber lit, or held low and unlit (`low`), its hand empty a while
+/// for an item from the belt, then with it again: whether it is as it was.
+fn saber_back_as_it_was(kind: &str, low: bool) -> Result<String, String> {
+    let (hold, press) = if low { ("+low", "") } else { ("", " b0=attack") };
+    let script = format!(
+        "scenario probe\nrules advanced\nseed 7\n\
+         fighter 0 {kind} x=0 defence=2 tiers=2 fp=100 hp=400\n\
+         fighter 1 medium x=400 yaw=180 defence=2 tiers=2 fp=100 hp=400\n\
+         begin\ntick 3 h0=own{hold}{press} x0=0\ntick 90 h0=own{hold} x0=0\n\
+         tick 90 h0=empty{hold}\ntick 90 h0=own{hold} x0=0\n"
+    );
+    let ticks = play(&script)?;
+    let lit: Vec<bool> = (ticks.iter())
+        .filter_map(|tick| tick.own(Seat(0))?.fighter)
+        .map(|f| f.saber.on)
+        .collect();
+    let at = |tick: usize| lit.get(tick).copied();
+    let now = [at(90), at(180), lit.last().copied()];
+    check(
+        now == [Some(!low), Some(false), Some(!low)],
+        format!("{kind}, low {low}: lit before, meanwhile and after: {now:?}"),
+    )
+}
+
 /// Seat 0 with bare hands that fight as they really move, a foe before it:
 /// the attack button held through three swings of the right hand that reach
 /// it. The hits, the foe's loss, and the animations of the body.
@@ -445,6 +469,9 @@ pub fn probes() -> Checks {
             "tracked_trigger_lights_a_low_staff",
             trigger_lights_from_low("staff"),
         ),
+        ("tracked_saber_back_lit", saber_back_as_it_was("medium", false)),
+        ("tracked_saber_back_low", saber_back_as_it_was("medium", true)),
+        ("tracked_staff_back_lit", saber_back_as_it_was("staff", false)),
         ("tracked_fists_hit_where_they_swing", real_fists_hit()),
         ("tracked_blade_turns_bolts", bolts_turned_where_held()),
         ("tracked_bolt_levels", levels_widen_and_send_back()),

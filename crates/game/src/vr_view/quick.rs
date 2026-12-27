@@ -2,9 +2,10 @@
 //! the left hand while its grip and trigger are held
 //! (`scheme::Does::QuickWheel`), in first person and in the chase camera.
 //!
-//! - It opens where the hand is then and stays there: the hand moves onto one
-//!   of them. They stand clockwise from the top, as on the HUD, across the
-//!   line from the hand to the eyes.
+//! - It opens as the second of the two is pressed, a little over where the
+//!   hand is then (`RAISED_M`), and stays there: the hand moves onto one of
+//!   them. They stand clockwise from the top, as on the HUD, turned to the
+//!   eyes but more upright (`TIPS`).
 //! - The one under the hand grows and says its name, and the hand feels it.
 //!   Let go there, it is the active slot (`scheme::Scheme::slot`), which the
 //!   left trigger uses; let go anywhere else, nothing changes.
@@ -32,6 +33,12 @@ use crate::hud_api::{QUICK_SLOTS, QuickLook, QuickStock};
 /// (metres). Towards the eyes and away counts half.
 const AROUND_M: f32 = 0.16;
 const ON_IT_M: f32 = 0.08;
+/// How far its middle is over the hand (metres).
+const RAISED_M: f32 = 0.08;
+/// More upright than square to the eyes: this much of their way up counts,
+/// and for a hand under them so much of the way back to the player.
+const TIPS: f32 = 0.7;
+const BACK: f32 = 0.3;
 /// How large a power's or a feat's picture is (metres), any other's (whose picture has
 /// more empty room round it), the cloud round a power, an empty slot's ring;
 /// and how much larger the hand's one.
@@ -201,17 +208,18 @@ fn cloud(
     })
 }
 
-/// The wheel's pictures: the game's own of what stands on it, by name (none:
-/// the game has none), two clouds, a ring and a point.
-#[derive(Default)]
-struct Pictures {
+/// The game's own pictures of what stands on the wheel and hangs on the belt
+/// (`belt`), by name (none: the game has none); the wheel's two clouds, a ring
+/// and a point.
+#[derive(Resource, Default)]
+pub(super) struct Pictures {
     game: Option<vfs::Game>,
     icons: HashMap<String, Option<Handle<Image>>>,
     drawn: Option<([Handle<Image>; 2], [Handle<Image>; 2])>,
 }
 
 impl Pictures {
-    fn icon(
+    pub(super) fn icon(
         &mut self,
         name: &str,
         assets: &mut ui::assets::GuiAssets,
@@ -282,13 +290,17 @@ impl Place {
     /// `ahead`.
     fn round(hand: Vec3, head: Vec3, ahead: Vec3) -> Place {
         let to_head = (head - hand).normalize_or(-ahead);
+        let rise = to_head.y;
+        let face = to_head * Vec3::new(1.0, TIPS, 1.0) - ahead * BACK * rise.abs();
+        let face = face.normalize_or(-ahead);
         // Its top: up, or ahead for a hand looked down at.
-        let top = Vec3::Y * (1.0 - to_head.y.abs()) + ahead * to_head.y;
-        let right = top.cross(to_head).normalize_or(ahead.cross(Vec3::Y));
+        let top = Vec3::Y * (1.0 - rise.abs()) + ahead * rise;
+        let right = top.cross(face).normalize_or(ahead.cross(Vec3::Y));
+        let up = face.cross(right);
         Place {
-            middle: hand,
+            middle: hand + up * RAISED_M,
             right,
-            up: to_head.cross(right),
+            up,
         }
     }
 
@@ -326,7 +338,6 @@ pub(super) struct Quick {
     grown: [f32; QUICK_SLOTS],
     /// The words shown, and their picture.
     words: Option<(Vec<u8>, Label)>,
-    pictures: Pictures,
 }
 
 impl Quick {
@@ -347,7 +358,7 @@ pub(super) fn quick(
     mut stage: Stage,
     grips: Query<(&Transform, &vr::Tracked), With<vr::LeftGrip>>,
     (mut quick, mut stock): (ResMut<Quick>, ResMut<QuickStock>),
-    mut holograms: ResMut<vr::VrHolograms>,
+    (mut holograms, mut pictures): (ResMut<vr::VrHolograms>, ResMut<Pictures>),
 ) {
     let quick = &mut *quick;
     let dt = stage.time.delta_secs();
@@ -413,7 +424,7 @@ pub(super) fn quick(
         return;
     };
     let images = &mut *stage.images;
-    let (clouds, [rim, point]) = quick.pictures.drawn(images);
+    let (clouds, [rim, point]) = pictures.drawn(images);
     let flat = |image: &Handle<Image>, at: vr::Near, place: Vec3, side: f32, color| vr::Holo {
         image: image.clone(),
         color,
@@ -446,7 +457,7 @@ pub(super) fn quick(
             QuickLook::Feat => POWER_M,
             QuickLook::Plain => ICON_M,
         };
-        if let Some(icon) = quick.pictures.icon(&item.icon, assets, images) {
+        if let Some(icon) = pictures.icon(&item.icon, assets, images) {
             let color = LinearRgba::new(1.0, 1.0, 1.0, solid);
             quads.push(flat(&icon, at, Vec3::Z * 0.002, side * size, color));
         }
@@ -489,12 +500,16 @@ mod tests {
             assert!(place.up.y > 0.3 || place.up.z < -0.6, "{place:?}");
             for slot in 0..QUICK_SLOTS {
                 let at = place.of(slot, 1.0);
-                assert!((at.distance(hand) - AROUND_M).abs() < 1e-4);
-                assert!((at - hand).dot(to_head).abs() < 1e-4);
+                assert!((at.distance(place.middle) - AROUND_M).abs() < 1e-4);
                 assert_eq!(place.under(at), Some(slot));
             }
             assert_eq!(place.under(hand), None, "where it opened, none");
-            let up = (place.of(0, 1.0) - hand).normalize();
+            // Over the hand, and more upright than square to the eyes.
+            assert!((place.middle - hand).dot(place.up) > 0.05);
+            let face = place.right.cross(place.up);
+            assert!(face.dot(to_head) > 0.85 || to_head.y > 0.95, "{face}");
+            assert!(face.y < to_head.y, "{face} {to_head}");
+            let up = (place.of(0, 1.0) - place.middle).normalize();
             assert!(up.dot(place.up) > 0.999, "the first on top");
             assert!((place.of(1, 1.0) - hand).dot(place.right) > 0.1);
             assert!((place.of(4, 1.0) - hand).dot(place.right) < -0.1);
@@ -505,6 +520,7 @@ mod tests {
     fn a_hand_reaches_one_a_little_nearer_or_farther_too() {
         let hand = Vec3::new(0.0, 1.4, -0.4);
         let place = Place::round(hand, HEAD, Vec3::NEG_Z);
+        let hand = place.middle;
         let out = place.right.cross(place.up);
         let right = place.of(1, 1.0);
         assert_eq!(place.under(right + out * 0.1), Some(1));

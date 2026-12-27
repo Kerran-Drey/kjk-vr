@@ -60,7 +60,7 @@ pub(super) struct Drawn {
     /// The sim's right hand weapon is in the left hand, or its left hand one
     /// in the right.
     pub crossed: bool,
-    /// Which zones (`Zone::EACH`) each hand could draw from now.
+    /// Which zones (`Zone::EACH`) do anything for each hand now.
     pub takes: [[bool; 4]; 2],
 }
 
@@ -423,7 +423,9 @@ pub(super) fn draw_each(
     let rests = busy || tied || head.2 <= 0.0 || !fighter.alive();
     for (n, hand) in hands.into_iter().enumerate() {
         // A hand at the belt takes nothing from here (`belt`).
-        let at_belt = each.grips[n] == Grip::Free && belt.has_hand(n);
+        // Nor does one whose weapon gave way to an item put that away.
+        let at_belt = each.grips[n] == Grip::Free
+            && (belt.has_hand(n) || (belt.fills(n) && each.hold.holds(n)));
         let Some(hand) = hand.filter(|_| !rests && !at_belt) else {
             each.grips[n] = Grip::Free;
             each.moving[n] = None;
@@ -527,24 +529,30 @@ pub(super) fn draw_each(
     if was == [false; 2] && out != was {
         by_hand.asked = Some(HandAsk::Low);
     }
+    // A weapon gives way a while to an item from the belt: the sim has it put
+    // away, and the hand draws it again (`by_hand` keeps it lit or not).
+    let holds = [0, 1].map(|hand| each.hold.holds(hand) && !belt.lends(hand));
     let gun = |hand: usize| {
         let held = held.as_ref().and_then(|held| held.hands[hand]);
-        each.hold.holds(hand) && held.is_some_and(|in_hand| in_hand.gun.is_some())
+        holds[hand] && held.is_some_and(|in_hand| in_hand.gun.is_some())
     };
     drawn.set_if_neq(Drawn {
-        hands: Some([0, 1].map(|hand| each.hold.holds(hand))),
+        hands: Some(holds),
         left_gun: gun(1),
         guns: [gun(0), gun(1)],
         crossed: each.hold.crossed,
         takes: [0, 1].map(|hand| {
-            Zone::EACH.map(|zone| each.hold.draws(zone, hand, any_of(zone), &each.sets))
+            Zone::EACH.map(|zone| {
+                let any = any_of(zone) || (all && each.hold.holds(hand));
+                each.hold.usable(zone, hand, any, &each.sets)
+            })
         }),
     });
     if let Some(mut crossed) = crossed {
         crossed.set_if_neq(crate::play_view::HandsCrossed(each.hold.crossed));
     }
     if let Some(mut aim) = aim {
-        let bits = own_bits(out);
+        let bits = own_bits([0, 1].map(|slot| holds[each.hold.weapon_of(slot)]));
         if aim.1 & sim::holds::OWN != bits {
             aim.1 = (aim.1 & !sim::holds::OWN) | bits;
         }

@@ -562,6 +562,11 @@ fn hold_names(word: &str) -> Result<u16, String> {
                 use crate::input::holds::{EYES, KEEP_OUT, OWN_HANDS, OWN_MAIN};
                 KEEP_OUT | EYES | OWN_HANDS | OWN_MAIN
             }
+            // Neither hand's.
+            "empty" => {
+                use crate::input::holds::{EYES, KEEP_OUT, OWN_HANDS};
+                KEEP_OUT | EYES | OWN_HANDS
+            }
             other => return Err(format!("no hold {other}")),
         };
     }

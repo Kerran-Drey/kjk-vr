@@ -58,9 +58,9 @@ const ARM_BAND_M: f32 = 0.03;
 const OVER_ARM_M: f32 = 0.006;
 const ARM_THICK_M: [f32; 2] = [0.04, 0.11];
 /// Its way out from the arm as the model stands, its arms hanging: ahead,
-/// where the biceps is, and a little out. (The arm raised ahead, that is its
-/// upper side.)
-const ARM_WAY: Vec3 = Vec3::new(0.3, 1.0, 0.0);
+/// where the biceps is, and a little in, to the torso. (The arm raised ahead,
+/// that is its upper side.)
+const ARM_WAY: Vec3 = Vec3::new(-0.25, 1.0, 0.0);
 
 /// The way out of upper arm `side` (0 right, 1 left), as the model stands.
 fn way_out(side: usize) -> Vec3 {
@@ -290,7 +290,7 @@ mod tests {
         let place = on_the_arm(joint, elbow, way_out(0), &points);
         let (at, out) = (place.translation, place.rotation * Vec3::Z);
         assert!(at.y > 0.055 && (at.z - 1.236).abs() < 0.01, "{at}");
-        assert!(out.y > 0.9 && out.x > 0.0, "{out}");
+        assert!(out.y > 0.9 && out.x < -0.1, "{out}");
         assert!(
             (place.rotation * Vec3::Y).z > 0.99,
             "its top to the shoulder"
