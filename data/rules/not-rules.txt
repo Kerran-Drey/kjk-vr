@@ -4,6 +4,10 @@
 # The approved test `rulebook` fails on a literal constant neither a rule's alias nor listed
 # here, and on a line that names none: a number the game plays by belongs in the book
 # (data/rules/README.md).
+crates/combat_action/src/strikes.rs FIST_AWAY  # geometry of a tracked hand (VR): which way a real fist must go to meet a body
+crates/combat_action/src/strikes.rs FIST_LEAST_MS  # a guard: two blows of real fists (VR) in one swing do not count twice
+crates/combat_action/src/strikes.rs FIST_REACH  # geometry of a tracked hand (VR): a fist's size and the drawn bodies' width
+crates/combat_action/src/strikes.rs OVER_CHEST  # geometry of a tracked hand (VR): how high a body can be met
 crates/mod_abi/src/lib.rs ABSORB  # a bit flag: Force Absorb runs on a character an enemy tactic hook sees
 crates/mod_abi/src/lib.rs CALLER_PAUSED  # a bit flag in ActionCtx::flags
 crates/mod_abi/src/lib.rs CALLER_SEAT_MASK  # a bit mask in ActionCtx::flags
@@ -422,6 +426,7 @@ crates/sim_world/src/input.rs LAY_MINE  # bit flag: a command button
 crates/sim_world/src/input.rs LOWERED  # bit flag: a held command state (the player lowered the weapon)
 crates/sim_world/src/input.rs MEDPAC  # bit flag: a command button
 crates/sim_world/src/input.rs OFF_FIRE  # bit flag: a held command state (the trigger of the off-hand gun, drawn by itself)
+crates/sim_world/src/input.rs OWN_FISTS  # bit flag: a held command state (the player's bare hands fight as they really move)
 crates/sim_world/src/input.rs OWN_HANDS  # bit flag: a held command state (the player draws each weapon by itself)
 crates/sim_world/src/input.rs OWN_MAIN  # bit flag: a held command state (the main weapon is drawn)
 crates/sim_world/src/input.rs OWN_OFF  # bit flag: a held command state (the off-hand weapon is drawn)

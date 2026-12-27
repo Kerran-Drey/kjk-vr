@@ -288,6 +288,7 @@ fn draft(missing: &[&str], studio: &str) -> Draft {
 /// listed there. A package that is missing, or whose sim test failed, does not
 /// stop the others, and the draft names it.
 #[cfg(unix)]
+#[ignore = "the VR fork's releases hold only kjk VR for Windows, no Studio"]
 #[test]
 fn the_draft_lists_the_studio_packages_with_their_checksums() {
     const PLAYERS: [&str; 3] = [

@@ -2273,7 +2273,8 @@ pub fn probes() -> sim::probe::Checks {
                 taken.insert(layer);
             }
             sim::probe::check(
-                !taken.contains(&MASK_LAYER) && taken.len() == END_LAYER - FIRST_LAYER - 1,
+                !taken.contains(&MASK_LAYER)
+                    && taken.len() == END_LAYER - FIRST_LAYER - 1 - RESERVED_LAYERS.len(),
                 format!("{} layers for the views: {taken:?}", taken.len()),
             )
         }),
