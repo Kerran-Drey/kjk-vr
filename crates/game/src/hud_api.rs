@@ -265,6 +265,25 @@ pub struct BeltItem {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BeltStock(pub [Option<BeltItem>; BELT_SLOTS]);
 
+/// One of the action bar's slots on the VR fork's quick wheel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuickItem {
+    pub icon: String,
+    /// Its name, with how many are left.
+    pub name: Vec<u8>,
+    /// The character can use it now.
+    pub ready: bool,
+}
+
+/// The slots on the VR fork's quick wheel (`vr_view::quick`, which puts this
+/// in), the first `PAD_BAR` of the bar, written by
+/// `game_action_hud::bar_hud` while `wanted`.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct QuickStock {
+    pub wanted: bool,
+    pub items: [Option<QuickItem>; PAD_BAR],
+}
+
 /// What the real-time action bar asks of this frame's commands.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BarUse {

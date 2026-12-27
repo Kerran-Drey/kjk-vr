@@ -241,12 +241,13 @@ pub(super) struct Logged(f32);
 pub(super) fn hold(
     held: Option<Res<OwnHeld>>,
     settings: Res<VrSettings>,
-    (claim, open, controls, presented, own): (
+    (claim, open, controls, presented, own, quick): (
         Res<vr::PointerClaim>,
         Option<Res<crate::ui_view::UiOpen>>,
         Res<vr::VrControls>,
         Option<Res<crate::sim_host::PresentedSnapshot>>,
         Option<Res<crate::sim_host::OwnSeat>>,
+        Res<super::quick::Quick>,
     ),
     (aim, drawn, mut two_handed, arms): (
         Option<Res<crate::play_view::Aim>>,
@@ -526,7 +527,8 @@ pub(super) fn hold(
             let left: Option<Vec3> = hands[1].grip.map(|grip| grip.translation.into());
             let free = held_hands[1].is_none() && !menu && settings.two_hands >= 0.5;
             let was = two_handed.0;
-            if !free || !controls.held(vr::Control::LeftGrip) {
+            // The quick wheel takes the left hand off the weapon.
+            if !free || quick.open() || !controls.held(vr::Control::LeftGrip) {
                 two_handed.0 = false;
             } else if controls.pressed(vr::Control::LeftGrip)
                 && let Some(left) = left.filter(|left| {

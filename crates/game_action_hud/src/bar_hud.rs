@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 use kjk_game::hud_api::{
     ActiveRules, BAR, BELT_FIRST, BarUse, BeltItem, BeltStock, HudShown, OwnSeat, PAD_BAR,
-    PresentedSnapshot, Prompts, SceneSwap, Ui, UiStepped, body_sheet, described_row, hud_installed,
+    PresentedSnapshot, Prompts, QuickItem, QuickStock, SceneSwap, Ui, UiStepped, body_sheet, described_row, hud_installed,
     item_icon,
 };
 use sim::combat::{force, items};
@@ -33,6 +33,14 @@ impl Plugin for BarHudPlugin {
             Update,
             show_belt
                 .run_if(resource_exists::<BeltStock>)
+                .run_if(resource_exists::<PresentedSnapshot>)
+                .after(HudShown)
+                .before(UiStepped),
+        )
+        .add_systems(
+            Update,
+            show_quick
+                .run_if(|quick: Option<Res<QuickStock>>| quick.is_some_and(|quick| quick.wanted))
                 .run_if(resource_exists::<PresentedSnapshot>)
                 .after(HudShown)
                 .before(UiStepped),
@@ -88,6 +96,50 @@ fn show_belt(
         })
     });
     belt.set_if_neq(BeltStock(found.unwrap_or_default()));
+}
+
+/// The VR fork's quick wheel: the bar's first slots, as the power wheel shows
+/// what it has (`QuickStock`).
+fn show_quick(
+    presented: Res<PresentedSnapshot>,
+    (own, swap): (Option<Res<OwnSeat>>, Option<Res<SceneSwap>>),
+    (picking, active_rules): (Option<Res<Picking>>, Option<Res<ActiveRules>>),
+    mut ui: Option<ResMut<Ui>>,
+    mut quick: ResMut<QuickStock>,
+) {
+    let snapshot = presented.0.current();
+    let found = own.zip(swap).zip(ui.as_deref_mut());
+    let found = found.and_then(|((own, swap), ui)| {
+        with_bar(snapshot, own.0, &swap.level, |means, _| {
+            let (sheet, fighter) = (&means.sheet, means.fighter);
+            let identity = (means.me, sheet, fighter);
+            let library = swap.level.scripts();
+            let (chosen, _) = chosen_items(snapshot, identity, library, picking.as_deref());
+            let rules = active_rules.as_deref();
+            let mine = laid_kit(snapshot, &swap.level, (sheet, fighter), rules);
+            let stock = Stock {
+                chosen: &chosen,
+                mine: mine.as_ref(),
+                devices: &means.devices,
+            };
+            std::array::from_fn(|slot| {
+                let entry = bar_entry(ui, (*sheet.bar.slots().get(slot)?)?, means, stock);
+                let mut name = entry.name;
+                if let Some(count) = entry.count {
+                    name.extend(format!("  x{count}").into_bytes());
+                }
+                Some(QuickItem {
+                    icon: entry.icon,
+                    name,
+                    ready: !entry.dim,
+                })
+            })
+        })
+    });
+    quick.set_if_neq(QuickStock {
+        wanted: true,
+        items: found.unwrap_or_default(),
+    });
 }
 
 /// What the label says (`pick_view::Picking::label`).

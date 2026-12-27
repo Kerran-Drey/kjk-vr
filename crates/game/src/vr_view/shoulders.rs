@@ -158,7 +158,7 @@ impl Shoulders {
 
 /// The circle's picture (-1 to 1, right and up): a bright rim, a thinner one
 /// inside it, a faint pane.
-fn circle(x: f32, y: f32) -> f32 {
+pub(super) fn circle(x: f32, y: f32) -> f32 {
     let from = x.hypot(y);
     let line = |at: f32, wide: f32| edge(wide - (from - at).abs());
     let pane = edge(0.9 - from) * (0.05 + 0.16 * from * from);

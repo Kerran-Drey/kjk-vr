@@ -95,6 +95,11 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - The map floats above your forearm, in the light of its button, and always points to your head. To close it, push the button again or lower your left arm to your hip.
   - The bright points on the map are the notes of the menu's map. Push a point with your right index finger to see its name. Push it again, or push an empty part of the map, to hide the name.
   - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
+- **Quick wheel** (JA rules or Advanced Combat rules): select one of the four elements of the action bar with your left hand.
+  - Hold the left grip and pull the left trigger. The four elements float round your left hand, in the same places as on the HUD.
+  - Move your hand onto an element. It grows, its name shows and the controller vibrates. Release the trigger or the grip to select it. If you release them at a different place, the selection does not change.
+  - The left trigger then uses the selected element: a Force power, a feat, a medpac, a mine or anything else. The selected element has a bright ring. A faint element cannot be used now.
+  - The left hand releases a two-handed weapon when the wheel opens. Press the left grip on the weapon to hold it again.
 - **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 5 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
   - Put your empty right hand on an item (the controller vibrates, and its name shows). Hold the right grip and pull the item away. A click tells you that it is in your hand.
   - The items hang from the front of the belt to your right side.
@@ -143,15 +148,15 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Grenade throw | grenade ready: right trigger held, throw, let go |
 | Saber lock | press the right trigger fast |
 | Two-handed grip | left grip on the right hand's weapon |
-| Force power | left trigger: the action bar's left slot (not while the left hand holds a gun) |
+| Use the selected element of the action bar (Force power, item, feat…) | left trigger (not while the left hand holds a gun: the trigger fires it) |
+| Select an element (quick wheel) | hold left grip + left trigger, move the left hand onto it, release |
 | Fire the left hand's gun | left trigger |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | X |
 | Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); X uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
-| Action bar's right slot | A (tap) |
-| Cycle an action bar slot | left grip + X; right grip + A |
+| Select the next element | left grip + X |
 | Switch party leader | A (double tap) |
 | Weapon set | Y (tap), or right grip + Y |
 | Solo mode | Y (double tap), or the Commlink |
@@ -160,7 +165,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Draw / holster | right hand: right grip on the left hip (set 1) or right shoulder (set 2). Left hand: left grip on the right hip (set 1) or left shoulder (set 2). Pull away to draw, press to holster |
 | Lightsaber on / off | right stick click (tap); right trigger turns it on. With Grip draw Off, the tap holsters and draws |
 | Saber style (staff single/double) | right stick click (long press) |
-| Power wheel | grip + trigger of the same hand |
+| Power wheel | right grip + right trigger |
 | Skip a movie or cutscene line | A |
 | Menu | menu button (tap) |
 | First / third person | menu button (long press) |

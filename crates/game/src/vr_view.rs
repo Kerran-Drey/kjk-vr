@@ -78,6 +78,7 @@ mod hands;
 mod helmet;
 mod own_hand;
 mod powers;
+mod quick;
 mod remap;
 mod scheme;
 mod settings;
@@ -248,6 +249,15 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<belt::Pictures>()
             .init_resource::<shoulders::Shoulders>()
             .init_resource::<crate::hud_api::BeltStock>()
+            .init_resource::<crate::hud_api::QuickStock>()
+            .init_resource::<quick::Quick>()
+            .add_systems(
+                PreUpdate,
+                quick::quick
+                    .in_set(crate::pad::Sampled)
+                    .after(play_scheme)
+                    .run_if(resource_exists::<vr::VirtualPad>),
+            )
             .init_resource::<crate::grenade_view::OnBelt>()
             .add_systems(
                 PreUpdate,
@@ -574,7 +584,7 @@ fn no_reticle(classic: Res<classic::ClassicVr>, ui: Option<ResMut<crate::ui_view
 
 /// The controllers as the game's actions: the agreed scheme (`scheme`)
 /// and, with a blade in the right hand in first person, its swings
-/// (`swings`). The HUD's bar shows the two active slots by their buttons.
+/// (`swings`). The HUD's bar shows the active slot by its button.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play_scheme(
     file: Res<remap::SchemeFile>,
@@ -614,13 +624,14 @@ fn play_scheme(
         Option<Res<crate::pad::PadMap>>,
         ResMut<classic::ConfirmPulse>,
     ),
-    (grip_taken, belt, mut grenade, shoulders, drawn, aim): (
+    (grip_taken, belt, mut grenade, shoulders, drawn, aim, mut quick): (
         Res<draw_zones::GripTaken>,
         Res<belt::Belt>,
         ResMut<gestures::Armed>,
         Res<shoulders::Shoulders>,
         Res<draw_each::Drawn>,
         Option<ResMut<crate::sim_host::CameraAim>>,
+        ResMut<quick::Quick>,
     ),
 ) {
     let dt = time.delta_secs();
@@ -662,6 +673,7 @@ fn play_scheme(
         classic: classic.on,
         grip_taken: [grip_taken.0[0] || belt.has_grip(), grip_taken.0[1]],
         left_gun: drawn.left_gun,
+        picked: quick.picked.take(),
     };
     // A trigger pulled at a shoulder's button is that button's.
     let mut controls = *controls;
@@ -674,9 +686,12 @@ fn play_scheme(
         }
     }
     let mut out = scheme.step(&controls, &context, dt);
+    quick.asked = out.quick;
+    quick.slot = scheme.slot;
     // A gun in the left hand is fired by the left trigger (`draw_each`),
-    // but with the grip held, which has the power wheel.
+    // but with the grip held, which has the quick wheel.
     let left_pulled = !context.pointing
+        && !out.left_spent
         && !classic.on
         && controls.held(vr::Control::LeftTrigger)
         && !controls.held(vr::Control::LeftGrip);
@@ -784,7 +799,7 @@ fn play_scheme(
     if pad_held.0 != wanted {
         pad_held.0 = wanted;
     }
-    let labels = scheme::slot_labels(scheme.slots, &scheme.map);
+    let labels = scheme::slot_labels(scheme.slot, &scheme.map);
     if shown.0 != labels.0 {
         *shown = labels;
     }

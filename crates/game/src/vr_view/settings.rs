@@ -566,7 +566,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "wrist_hud",
-        about: "In play the portraits show only a while when you take another character, the action bar and the minimap while you hold a grip (and a while when an active slot changes), the quick menu buttons never, and your vitality and Force bars also on your left forearm (1 = on, 0 = off: all of the HUD on the panel as before).",
+        about: "In play the portraits show only a while when you take another character, the action bar and the minimap while you hold a grip (and a while when the selected element changes), the quick menu buttons never, and your vitality and Force bars also on your left forearm (1 = on, 0 = off: all of the HUD on the panel as before).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.wrist_hud,
@@ -783,7 +783,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "bar_shown",
-        about: "How long the action bar shows after you change an active slot or the feat attack (seconds; 0 = always shown). It shows too while you hold a grip.",
+        about: "How long the action bar shows after you change the selected element or the feat attack (seconds; 0 = always shown). It shows too while you hold a grip.",
         default: 3.0,
         range: (0.0, 60.0),
         field: |s| &mut s.bar_shown,
