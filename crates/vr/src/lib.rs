@@ -44,7 +44,7 @@ pub use controls::{
     RightAim, RightGrip, SnapHold, SticksTaken, Tracked, VirtualPad, VrBindings, VrControls,
     VrHaptics, VrSticks, VrTriggers,
 };
-pub use hologram::{ArmPlace, Beam, Holo, HoloAt, HologramOver, HologramsPlaced, Near, VrHolograms, on_bone};
+pub use hologram::{ArmPlace, Beam, Holo, HoloAt, HologramOver, HologramsPlaced, Near, On, VrHolograms, on_bone};
 pub use laser::VrLaser;
 pub use mirror::{Mirroring, WindowMirror};
 pub use panel::{

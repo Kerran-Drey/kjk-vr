@@ -251,11 +251,11 @@ impl Forearm {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A forearm along +X, its top +Z, thicker at the elbow.
-    fn tapered() -> Forearm {
+    pub(in super::super) fn tapered() -> Forearm {
         let mut points = Vec::new();
         for step in 0..=25 {
             let along = step as f32 * 0.01;

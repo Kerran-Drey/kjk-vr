@@ -169,6 +169,7 @@ PAGES = [
    m("swing_sound_distance","Sound travel",0.1,1.5,0.05),
    s("saber_sound_gap","Saber gap",0.0,1.5,0.05),
    s("melee_sound_gap","Melee gap",0.0,1.5,0.05),
+   s("fist_sound_gap","Punch gap",0.0,1.5,0.05),
  ]),
  ("options_vr_gestures","VR_GESTURES","VR: Force gestures",[
    ("#","Casting"),
@@ -223,7 +224,7 @@ PAGES = [
    tog("wrist_hud","Forearm HUD"),
    m("vitals_length","Size",0.04,0.3,0.01),
    m("wrist_back","Along arm",-0.1,0.4,0.01),
-   m("wrist_up","Up",-0.1,0.1,0.01),
+   m("vitals_lift","Above sleeve",-0.03,0.1,0.002,3),
    deg("wrist_tilt","Tilt",-90,180,5),
    deg("vitals_roll","Around arm",-180,180,5),
    deg("vitals_turn","Turn",-180,180,5),

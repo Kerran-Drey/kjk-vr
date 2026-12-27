@@ -28,6 +28,18 @@ pub enum HoloAt {
     Above,
     /// Anywhere else, always facing the head.
     Near(Near),
+    /// Flat on a part of the drawn body, going with it.
+    On(On),
+}
+
+/// A place on a bone `node`: `place` in its space (its scale left out but for
+/// the place), the face out (+Z). What lies there tips from it towards the
+/// head by no more than `tips` (radians), its top to the head's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct On {
+    pub node: Entity,
+    pub place: Transform,
+    pub tips: f32,
 }
 
 /// A place that goes with something, for what hangs there facing the head:
@@ -238,7 +250,7 @@ fn beam_mesh(from: Vec3, over: &Transform, width: f32, at: f32) -> Mesh {
 
 /// `entity`'s place in the world as its parents' transforms have it now,
 /// before they propagate.
-fn world_of(
+pub(crate) fn world_of(
     entity: Entity,
     transforms: &Query<&Transform>,
     parents: &Query<&ChildOf>,
@@ -293,6 +305,24 @@ pub fn facing_head(from: Vec3, eyes: Vec3, head: Quat) -> Quat {
     Transform::from_translation(from)
         .looking_at(from - to, up)
         .rotation
+}
+
+/// How what lies `flat` (its face +Z) on the body stands for a head at `eyes`
+/// turned `head`: tipped towards it by no more than `tips` (radians).
+pub fn tipped(flat: &Transform, tips: f32, eyes: Vec3, head: Quat) -> Transform {
+    let out = flat.rotation * Vec3::Z;
+    let to = (eyes - flat.translation).normalize_or(out);
+    let far = out.angle_between(to);
+    let axis = out.cross(to).try_normalize();
+    let out = match axis.filter(|_| far > 1e-4) {
+        Some(axis) => Quat::from_axis_angle(axis, far.min(tips)) * out,
+        None => out,
+    };
+    Transform::from_translation(flat.translation).with_rotation(facing_head(
+        flat.translation,
+        flat.translation + out,
+        head,
+    ))
 }
 
 fn material(holo: &Holo, n: usize, tested: bool) -> PanelMaterial {
@@ -389,6 +419,11 @@ fn show(
         at.is_finite()
             .then(|| Transform::from_translation(at).with_rotation(facing_head(at, head, turn)))
     };
+    let on = |on: On| -> Option<Transform> {
+        let node = world_of(on.node, &transforms, &parents)?;
+        let flat = on_bone(&play?, &node, &on.place)?;
+        Some(tipped(&flat, on.tips, head, turn))
+    };
     if count > 0 {
         let middle = arm.translation + Vec3::Y * wanted.above;
         let any = wanted.quads.iter().any(|holo| holo.at == HoloAt::Above);
@@ -480,12 +515,15 @@ fn show(
     let anchor = |at: HoloAt| match at {
         HoloAt::Arm => anchors[0],
         HoloAt::Above => anchors[1],
-        HoloAt::Near(_) => root,
+        HoloAt::Near(_) | HoloAt::On(_) => root,
     };
     // Gone for a frame with what it hangs from: nowhere to be seen.
     let placed = |holo: &Holo| match holo.at {
         HoloAt::Near(at) => {
             near(at).map_or(Transform::from_scale(Vec3::ZERO), |at| at * placed(holo))
+        }
+        HoloAt::On(at) => {
+            on(at).map_or(Transform::from_scale(Vec3::ZERO), |at| at * placed(holo))
         }
         _ => placed(holo),
     };
@@ -511,7 +549,7 @@ fn show(
             continue;
         };
         if quad.holo == *holo {
-            if matches!(holo.at, HoloAt::Near(_)) {
+            if matches!(holo.at, HoloAt::Near(_) | HoloAt::On(_)) {
                 commands.entity(quad.entity).insert(placed(holo));
             }
             continue;
@@ -552,6 +590,23 @@ mod tests {
         }
         // Straight under the eyes, still a turn.
         assert!(facing(Vec3::ZERO, Vec3::Y).is_finite());
+    }
+
+    #[test]
+    fn what_lies_on_the_body_tips_to_the_head_a_little() {
+        // On the front of an arm that hangs, facing ahead (-Z).
+        let flat = Transform::from_xyz(0.2, 1.3, -0.1).looking_to(Vec3::Z, Vec3::Y);
+        let eyes = Vec3::new(0.0, 1.65, -0.1);
+        let to = (eyes - flat.translation).normalize();
+        let tips = 0.6;
+        let out = tipped(&flat, tips, eyes, Quat::IDENTITY).rotation * Vec3::Z;
+        assert!((out.angle_between(Vec3::NEG_Z) - tips).abs() < 1e-3, "{out}");
+        assert!(out.dot(to) > 0.4);
+        // Already to the head: as it is.
+        let flat = Transform::from_xyz(0.0, 1.3, -0.1).with_rotation(facing(Vec3::ZERO, Vec3::Y));
+        let eyes = Vec3::new(0.0, 1.65, -0.1);
+        let out = tipped(&flat, tips, eyes, Quat::IDENTITY).rotation * Vec3::Z;
+        assert!(out.y > 0.999, "{out}");
     }
 
     #[test]

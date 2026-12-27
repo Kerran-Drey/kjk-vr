@@ -88,7 +88,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 
 ### Interface
 - **Menu panel:** menus, the HUD and the map float in front of you.
-- **Forearm HUD:** health and Force bars on your left forearm.
+- **Forearm HUD:** health and Force bars on your character's left forearm. They lie on the sleeve and move with the arm.
 - **Commlink** (first person, JA rules or Advanced Combat rules; on by default): three hologram buttons on the upper side of your character's left forearm.
   - Lift your left arm and look at it, as you look at a watch. The buttons become clear. Push a button from above with your right index finger. Your hands must be empty: the buttons go away while you hold a weapon or a grenade.
   - From the elbow to the hand: area map, stealth mode, solo mode. A button that is on is brighter. A red flash and two vibrations tell you that the button cannot be used now (for example, no stealth unit, or an area without a map).
@@ -104,7 +104,8 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - **Put it back:** press the right grip at the belt.
   - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
 - **Arm shields** (on by default): start an energy shield at the arm that wears it.
-  - Move your right hand to the front of your left upper arm, below the shoulder (or your left hand to your right upper arm). The icon of the shield shows in a hologram circle. An arm without an energy shield shows nothing.
+  - The icon of the shield is in a hologram circle on the biceps of the arm that wears it. Look at your upper arm with your hands empty, or move your other hand near it, to see the icon. An arm without an energy shield shows nothing.
+  - Use your right hand for the shield on your left arm, and your left hand for the shield on your right arm.
   - Pull the trigger of that hand and move the hand to the circle or through it. One strong vibration: the shield starts.
   - A red circle and two vibrations tell you that it cannot start now (for example, a shield is already active).
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.

@@ -83,6 +83,7 @@ mod scheme;
 mod settings;
 mod shoulders;
 mod swings;
+mod vitals;
 mod waist;
 
 use settings::VrSettings;
@@ -143,6 +144,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
                     upscale_eyes.after(mirror_eye_effects),
                     theatre.before(feed_panel),
                     feed_panel,
+                    vitals::vitals_on_arm.after(feed_panel),
                 ),
             )
             .init_resource::<classic::ClassicVr>()
@@ -1183,12 +1185,14 @@ fn gestures(
         } else {
             (settings.swing_sound, settings.swing_sound_distance)
         };
+        let swinging = whooshes[n].swinging();
         let mut swung = whooshes[n].step(velocity, start, distance, dt);
         if fists {
-            swung = swung.filter(|_| trigger.0 && settings.swing_sound > 0.0);
-            if swung.is_some() {
+            // Each swing's, heard or not.
+            if trigger.0 && !swinging && whooshes[n].swinging() {
                 last_fist.0 = n;
             }
+            swung = swung.filter(|_| trigger.0 && settings.swing_sound > 0.0);
             // Into the world's axes: the play space's turn.
             punches[n] = (places[n].zip(velocity))
                 .filter(|_| trigger.0 && whooshes[n].swinging())
@@ -1235,10 +1239,13 @@ fn gestures(
             // Played whole: nothing else in its slot cuts it, and no swing
             // sounds over it (`Whoosh::busy`).
             // A melee weapon's sounds are short: a rest after each
-            // (`melee_sound_gap`) keeps it from sounding every flick. Each
-            // swing of a fist is heard.
+            // (`melee_sound_gap`) keeps it from sounding every flick, and a
+            // fist (`fist_sound_gap`), over whose sound the other hand's is
+            // not heard either.
             let gap = if fists {
-                gestures::FIST_REST_S - seconds[at_pool]
+                let other = &mut whooshes[1 - n].busy;
+                *other = other.max(seconds[at_pool]);
+                settings.fist_sound_gap
             } else if sound.is_some() {
                 settings.melee_sound_gap
             } else {
@@ -2490,8 +2497,9 @@ fn panel_part(
 }
 
 /// Where the mounts hang under the aim poses (`vr::Mount::HUNG`): the
-/// vitality and Force bars (`vitals_*`) on the left forearm, `wrist_back`
-/// behind the controller and `wrist_up` out from it, facing out and tipped
+/// vitality and Force bars (`vitals_*`) on the left forearm (its drawn one:
+/// `vitals`; else as follows), `wrist_back` behind the controller and
+/// `vitals_lift` out from where a sleeve would be, facing out and tipped
 /// `wrist_tilt` towards the player (their top towards the hand), turned
 /// `vitals_turn` on their face and rolled `vitals_roll` round the forearm;
 /// nothing on the forearms' other places; the crosshair
@@ -2500,7 +2508,8 @@ fn mounts(settings: &VrSettings) -> [Transform; 4] {
     // Rolled round the forearm (the aim's Z, clockwise looking down it
     // from behind), turned on its face (to the left).
     let wrist = |roll: f32, turn: f32| {
-        let top = Transform::from_xyz(0.0, settings.wrist_up, settings.wrist_back).with_rotation(
+        let up = NO_ARM_UP_M + settings.vitals_lift;
+        let top = Transform::from_xyz(0.0, up, settings.wrist_back).with_rotation(
             Quat::from_rotation_x(-(90.0 - settings.wrist_tilt).to_radians())
                 * Quat::from_rotation_z(turn.to_radians()),
         );
@@ -2514,6 +2523,9 @@ fn mounts(settings: &VrSettings) -> [Transform; 4] {
     ]
 }
 
+/// How far out from the controller's middle the bars are without a drawn
+/// forearm (metres).
+const NO_ARM_UP_M: f32 = 0.006;
 /// The gap between the vitality and the Force bar on the forearm (metres).
 const VITALS_GAP: f32 = 0.006;
 /// A lit toggle on the forearm (stealth, solo mode): its side, as a share of

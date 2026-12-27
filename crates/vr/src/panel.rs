@@ -36,6 +36,7 @@ use bevy::render::render_resource::{
 };
 use bevy_mod_xr::session::XrTrackingRoot;
 
+use crate::hologram::{HologramsPlaced, on_bone, world_of};
 use crate::{LeftAim, RightAim, XrCamera, wrapped, yaw_of};
 
 /// Where a piece hangs: on the panel, or from a controller's aim pose
@@ -271,6 +272,9 @@ pub struct VrPanel {
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
     pub mounts: [Transform; 4],
+    /// A mount hung from a bone of the drawn body instead: its place
+    /// (`mounts`) is in that bone's space, but for the bone's scale.
+    pub bones: [Option<Entity>; 4],
     /// The point in the world (Bevy's space) the `Mount::Far` pieces stand
     /// as far as; none, on the panel.
     pub far: Option<Vec3>,
@@ -443,6 +447,14 @@ impl Plugin for PanelPlugin {
                     .before(TransformSystems::Propagate)
                     .before(crate::FollowAnchor),
             )
+            .add_systems(
+                PostUpdate,
+                mounts_on_bones
+                    .in_set(HologramsPlaced)
+                    .after(place_mounts)
+                    .after(crate::FollowAnchor)
+                    .before(TransformSystems::Propagate),
+            )
             .init_resource::<Steady>()
             .add_systems(Update, steady)
             .add_systems(
@@ -492,7 +504,8 @@ fn place_mounts(
 ) {
     for (anchor, mut place, mut visibility) in &mut anchors {
         let at = wanted.mounts[anchor.0];
-        if *place != at {
+        // One on a bone waits for the body's pose (`mounts_on_bones`).
+        if wanted.bones[anchor.0].is_none() && *place != at {
             *place = at;
         }
         let shown = if wanted.shown {
@@ -502,6 +515,28 @@ fn place_mounts(
         };
         if *visibility != shown {
             *visibility = shown;
+        }
+    }
+}
+
+/// The mounts on the drawn body's bones, once those are posed: still under
+/// their controller's aim, put where the bone has them.
+fn mounts_on_bones(
+    mut commands: Commands,
+    wanted: Res<VrPanel>,
+    anchors: Query<(Entity, &MountAnchor, &ChildOf)>,
+    (transforms, parents): (Query<&Transform>, Query<&ChildOf>),
+) {
+    for (entity, anchor, aim) in &anchors {
+        let Some(bone) = wanted.bones[anchor.0] else {
+            continue;
+        };
+        let world = |entity| world_of(entity, &transforms, &parents);
+        let at = world(aim.parent())
+            .zip(world(bone))
+            .and_then(|(aim, bone)| on_bone(&aim, &bone, &wanted.mounts[anchor.0]));
+        if let Some(at) = at {
+            commands.entity(entity).insert(at);
         }
     }
 }

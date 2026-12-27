@@ -48,7 +48,7 @@ pub struct VrSettings {
     pub swing_speed: f32,
     pub wrist_hud: f32,
     pub wrist_back: f32,
-    pub wrist_up: f32,
+    pub vitals_lift: f32,
     pub wrist_tilt: f32,
     pub crosshair: f32,
     pub wrist_hidden: f32,
@@ -80,6 +80,7 @@ pub struct VrSettings {
     pub swing_sound_distance: f32,
     pub saber_sound_gap: f32,
     pub melee_sound_gap: f32,
+    pub fist_sound_gap: f32,
     pub eye_offset: f32,
     pub suit_bob: f32,
     pub suit_helmet: f32,
@@ -253,7 +254,7 @@ impl Default for VrSettings {
             swing_speed: 0.0,
             wrist_hud: 0.0,
             wrist_back: 0.0,
-            wrist_up: 0.0,
+            vitals_lift: 0.0,
             wrist_tilt: 0.0,
             crosshair: 0.0,
             wrist_hidden: 0.0,
@@ -284,6 +285,7 @@ impl Default for VrSettings {
             swing_sound_distance: 0.0,
             saber_sound_gap: 0.0,
             melee_sound_gap: 0.0,
+            fist_sound_gap: 0.0,
             eye_offset: 0.0,
             suit_bob: 0.0,
             suit_helmet: 0.0,
@@ -428,7 +430,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 179] = [
+const KEYS: [Key; 180] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -571,28 +573,28 @@ const KEYS: [Key; 179] = [
     },
     Key {
         name: "wrist_back",
-        about: "How far back from the controller, towards your elbow, the forearm HUD sits (metres).",
+        about: "The distance from your left controller back to the bars, along your forearm (metres). The bars lie on the forearm of your character and move with it.",
         default: 0.2,
         range: (-0.3, 0.5),
         field: |s| &mut s.wrist_back,
     },
     Key {
-        name: "wrist_up",
-        about: "How far above the controller's middle the forearm HUD sits (metres; negative is below).",
-        default: 0.01,
-        range: (-0.3, 0.3),
-        field: |s| &mut s.wrist_up,
+        name: "vitals_lift",
+        about: "The distance between your forearm and the bars on it (metres; 0 = directly on the sleeve). Increase this value if your sleeve hides the bars.",
+        default: 0.004,
+        range: (-0.03, 0.1),
+        field: |s| &mut s.vitals_lift,
     },
     Key {
         name: "wrist_tilt",
-        about: "How far the forearm HUD tips its face from straight up towards you (degrees: 0 = facing up, 90 = facing back along your arm).",
+        about: "How far the bars tip towards your elbow (degrees: 0 = flat on the sleeve; 90 = facing back along your arm).",
         default: 10.0,
         range: (-90.0, 180.0),
         field: |s| &mut s.wrist_tilt,
     },
     Key {
         name: "wrist_hidden",
-        about: "1: the bars and toggles on your forearm hide behind the body's arms (and anything else nearer) like things in the world; 0: they are drawn over everything. If the forearm hides them where it should not, raise wrist_up a little.",
+        about: "1: the bars and toggles on your forearm hide behind the body's arms (and anything else nearer) like things in the world; 0: they are drawn over everything. If the forearm hides them where it should not, raise vitals_lift a little.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.wrist_hidden,
@@ -725,7 +727,7 @@ const KEYS: [Key; 179] = [
     },
     Key {
         name: "shield_buttons",
-        about: "Energy shields on your upper arms (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Move your right hand to the front of your left upper arm, below the shoulder, for the shield on your left arm. Use your left hand for the shield on your right arm. The icon of the shield shows when your hand is near. Pull the trigger of that hand and move the hand to the icon. One strong vibration: the shield starts. Red and two vibrations: it cannot start now. An arm without an energy shield shows nothing.",
+        about: "Energy shields on your upper arms (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. The icon of the shield is on the biceps of the arm that wears it. Look at your upper arm, or move your other hand near it, to see the icon. For the shield on your left arm, move your right hand to the icon, pull the right trigger and push the icon. Use your left hand for the shield on your right arm. One strong vibration: the shield starts. Red and two vibrations: it cannot start now. An arm without an energy shield shows nothing.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.shield_buttons,
@@ -1655,6 +1657,13 @@ const KEYS: [Key; 179] = [
         field: |s| &mut s.melee_sound_gap,
     },
     Key {
+        name: "fist_sound_gap",
+        about: "The pause after the sound of a punch, before you can hear the next punch of the same hand (seconds). This does not change the hits.",
+        default: 0.4,
+        range: (0.0, 3.0),
+        field: |s| &mut s.fist_sound_gap,
+    },
+    Key {
         name: "saber_throw_speed",
         about: "With a lightsaber, hold the right trigger, swing sideways at least this fast (m/s) and let go of the trigger to throw it (0 = off).",
         default: 2.0,
@@ -1688,8 +1697,10 @@ const KEYS: [Key; 179] = [
 /// degrees now fixed), `terminal_scale` (now `terminal_width`),
 /// `wrist_steady` and `wrist_parallel` (tried and dropped), `commlink_up`
 /// (now `commlink_lift`, from the sleeve), `elbow_in` (0023 and 0024: now
-/// `forearm_length`), `arm_stretch` (now `arm_length` 0 or below).
-const RETIRED: [&str; 10] = [
+/// `forearm_length`), `arm_stretch` (now `arm_length` 0 or below),
+/// `wrist_up` (now `vitals_lift`, from the sleeve).
+const RETIRED: [&str; 11] = [
+    "wrist_up",
     "arm_stretch",
     "elbow_in",
     "commlink_up",
@@ -1785,7 +1796,7 @@ const CHAPTERS: [(&str, &[&str]); 23] = [
         &[
             "wrist_hud",
             "wrist_back",
-            "wrist_up",
+            "vitals_lift",
             "wrist_tilt",
             "wrist_hidden",
             "vitals_roll",
@@ -1973,6 +1984,7 @@ const CHAPTERS: [(&str, &[&str]); 23] = [
             "swing_sound_distance",
             "saber_sound_gap",
             "melee_sound_gap",
+            "fist_sound_gap",
         ],
     ),
     (

@@ -1,11 +1,11 @@
 //! The shields on the upper arms (`shield_buttons` in `vr.ini`): the other
-//! hand at the front of an upper arm of the drawn body, right under the
-//! shoulder, pushes a button there that activates the energy shield worn on
-//! that arm, in first person.
+//! hand on the biceps of the drawn body's arm pushes a button there that
+//! activates the energy shield worn on that arm, in first person.
 //!
-//! - The button is a hologram's circle round the shield's own icon, shown
-//!   only as that hand comes near, and none for an arm without an energy
-//!   shield. It moves with the arm.
+//! - The button is a hologram's circle round the shield's own icon, lying on
+//!   the arm model's biceps and going with it (`vr::HoloAt::On`), tipped a
+//!   little to the eyes. It shows as the player looks at it or that hand comes
+//!   near; none for an arm without an energy shield.
 //! - Its push (`Press`): that hand's trigger pulled there, and the hand then
 //!   moved on to the circle or through it. The motion counts, not a place
 //!   reached: the player's own arm may be a little elsewhere than the drawn
@@ -38,8 +38,16 @@ const AT_IT_M: f32 = 0.04;
 const RISES: f32 = 12.0;
 /// The circle shows from the first of these on (metres), all from the
 /// second; and so with a weapon in the hand.
-const SHOWS_M: [f32; 2] = [0.22, 0.15];
+const SHOWS_M: [f32; 2] = [0.34, 0.22];
 const SHOWS_ARMED_M: [f32; 2] = [0.15, 0.12];
+/// It shows too as the head looks at it and it is turned to the head, each as
+/// a cosine (none below the first, all from the second), this much of it; not
+/// with a weapon or an item in the hand.
+const LOOKED: [f32; 2] = [0.84, 0.94];
+const TURNED: [f32; 2] = [0.0, 0.25];
+const LOOKED_SHOWS: f32 = 0.8;
+/// How far the button tips from the arm to the eyes (radians).
+const TIPS: f32 = 0.6;
 /// The fingers from the grip pose (the right hand's, as `PALM`).
 const FINGERS: Vec3 = Vec3::new(-0.03, -0.1, -0.02);
 /// The torso stays with the hand this near (metres), and how fast it is
@@ -179,6 +187,14 @@ fn worn(goods: &sim::inventory::Goods, level: &sim::Level, body: u32) -> [Option
     })
 }
 
+/// How far the button at `at`, facing `out`, shows for being looked at.
+fn looked_at(at: Vec3, out: Vec3, head: &super::belt::Head) -> f32 {
+    let Some(to_head) = (head.at - at).try_normalize() else {
+        return 0.0;
+    };
+    LOOKED_SHOWS * between(LOOKED, head.look.dot(-to_head)) * between(TURNED, out.dot(to_head))
+}
+
 /// The shoulders' buttons each frame, before the weapons' zones and the
 /// control scheme read the triggers.
 #[allow(clippy::type_complexity)]
@@ -218,30 +234,25 @@ pub(super) fn shoulders(
     };
     // Where each button is now, the way it faces, and what it hangs from.
     let drawn = stage.waist().and_then(|(waist, nodes)| {
-        let bone = |node: usize| {
-            let node = *nodes.get(node)?;
-            Some((node, stage.on_bone(node, &Transform::IDENTITY)?))
-        };
-        let (_, torso) = bone(waist.upper)?;
         let of = |side: usize| {
             let arm = waist.arms[side];
-            let (node, joint) = bone(arm.nodes[0])?;
-            let (_, elbow) = bone(arm.nodes[1])?;
-            let way = torso.rotation * waist.side_way(side);
-            let (at, out) =
-                waist::on_the_arm(joint.translation, elbow.translation, way, arm.thick)?;
-            let near = vr::Near {
-                node: Some(node),
-                at: stage.into_bone(node, at)?,
+            let node = *nodes.get(arm.node)?;
+            let now = stage.on_bone(node, &arm.place)?;
+            let on = vr::On {
+                node,
+                place: arm.place,
+                tips: TIPS,
             };
-            Some((near, at, out))
+            let out = now.rotation * Vec3::Z;
+            Some((vr::HoloAt::On(on), now.translation, out))
         };
         Some([of(0)?, of(1)?])
     });
     let places = drawn.unwrap_or_else(|| {
         [0, 1].map(|side| {
             let at = zone_at(waist::arm_from_head(side), head.at, head.ahead);
-            (vr::Near { node: None, at }, at, head.ahead)
+            let near = vr::Near { node: None, at };
+            (vr::HoloAt::Near(near), at, head.ahead)
         })
     });
     // Each hand, and its points: the controller's middle, palm, fingers.
@@ -266,7 +277,7 @@ pub(super) fn shoulders(
     for side in 0..2 {
         state.flash[side] = (state.flash[side] - dt).max(0.0);
         state.refused[side] = (state.refused[side] - dt).max(0.0);
-        let (near, at, out) = places[side];
+        let (hangs, at, out) = places[side];
         // The other hand's.
         let hand = 1 - side;
         let points = hands[hand].map(|points| points.map(|point| point - at));
@@ -329,7 +340,13 @@ pub(super) fn shoulders(
         }
         // The circle.
         let from = if armed { SHOWS_ARMED_M } else { SHOWS_M };
+        let looked = if armed {
+            0.0
+        } else {
+            looked_at(at, out, &head)
+        };
         let shown = between(from, away)
+            .max(looked)
             .max(state.flash[side] / FLASH_S)
             .max(state.refused[side] / REFUSED_S);
         let Some(scheme) = scheme.filter(|_| shown > 0.01) else {
@@ -353,7 +370,7 @@ pub(super) fn shoulders(
         let quad = |image: &Handle<Image>, side: f32, before: f32| vr::Holo {
             image: image.clone(),
             color: tinted(color, shown),
-            at: vr::HoloAt::Near(near),
+            at: hangs,
             place: Transform::from_xyz(0.0, 0.0, before - SINKS_M * sunk),
             size: Vec2::splat(side * size),
         };
@@ -439,6 +456,21 @@ mod tests {
             press.step(&touch(0.1, (false, false)), DT);
         }
         assert!(press.sunk < 0.01 && !press.done && !press.pulled);
+    }
+
+    #[test]
+    fn a_button_shows_as_it_is_looked_at() {
+        let at = Vec3::new(-0.2, 1.35, 0.02);
+        let eyes = Vec3::new(0.0, 1.65, -0.08);
+        let head = |look: Vec3| super::super::belt::Head {
+            at: eyes,
+            ahead: Vec3::NEG_Z,
+            look: look.normalize(),
+        };
+        // Raised ahead, its upper side up.
+        assert!(looked_at(at, Vec3::Y, &head(at - eyes)) > 0.7);
+        assert!(looked_at(at, Vec3::Y, &head(Vec3::NEG_Z)) < 0.01, "ahead");
+        assert!(looked_at(at, Vec3::NEG_Y, &head(at - eyes)) < 0.01, "away");
     }
 
     /// Each system's parameters go together (none asks for one thing twice).

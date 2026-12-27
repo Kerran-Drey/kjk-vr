@@ -197,11 +197,9 @@ pub(super) struct Armed {
 }
 
 /// Bare hands that fight as they really move (`sim::holds::OWN_FISTS`): a
-/// hand this fast (m/s) for this far (metres) swings, and rests its sound so
-/// long after each (seconds).
+/// hand this fast (m/s) for this far (metres) swings.
 pub(super) const FIST_SPEED: f32 = 1.8;
 pub(super) const FIST_SWING_M: f32 = 0.1;
-pub(super) const FIST_REST_S: f32 = 0.12;
 
 /// The hand (0 right, 1 left) whose bare fist swung last, for the rumble of
 /// its hit (`hands::feedback`).

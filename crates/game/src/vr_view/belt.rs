@@ -352,11 +352,13 @@ pub(super) struct Stage<'w, 's> {
     pub time: Res<'w, Time>,
 }
 
-/// The player's head (the play space): its place, and its level way ahead.
+/// The player's head (the play space): its place, its level way ahead, and
+/// where it looks.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Head {
     pub at: Vec3,
     pub ahead: Vec3,
+    pub look: Vec3,
 }
 
 impl Stage<'_, '_> {
@@ -389,6 +391,7 @@ impl Stage<'_, '_> {
             Head {
                 at: sum(&|eye| eye.translation) / count as f32,
                 ahead: sum(&|eye| level_forward(eye.rotation)).normalize_or(Vec3::NEG_Z),
+                look: sum(&|eye| eye.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
             }
         })
     }
@@ -409,14 +412,6 @@ impl Stage<'_, '_> {
     pub(super) fn on_bone(&self, node: Entity, place: &Transform) -> Option<Transform> {
         let root = self.places.get(self.roots.single().ok()?).ok()?;
         vr::on_bone(&root.affine(), &self.places.get(node).ok()?.affine(), place)
-    }
-
-    /// `at` (the play space) in the space of the bone `node`, as last drawn.
-    pub(super) fn into_bone(&self, node: Entity, at: Vec3) -> Option<Vec3> {
-        let root = self.places.get(self.roots.single().ok()?).ok()?;
-        let bone = root.affine().inverse() * self.places.get(node).ok()?.affine();
-        let at = bone.inverse().transform_point3(at);
-        at.is_finite().then_some(at)
     }
 
     pub(super) fn buzz(&mut self, hand: usize, amplitude: f32, seconds: f32) {

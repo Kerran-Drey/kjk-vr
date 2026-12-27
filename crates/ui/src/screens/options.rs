@@ -2634,6 +2634,13 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         | "vr.commlink_map_up"
         | "vr.commlink_map_solid"
         | "vr.commlink_drop" => number("vr.commlink") == Some(0),
+        "vr.vitals_length" | "vr.wrist_back" | "vr.vitals_lift" | "vr.wrist_tilt"
+        | "vr.vitals_roll" | "vr.vitals_turn" | "vr.wrist_hidden" => {
+            number("vr.wrist_hud") == Some(0)
+        }
+        "vr.fist_sound_gap" => (vm.settings.get("vr.swing_sound"))
+            .and_then(|value| value.parse::<f32>().ok())
+            .is_some_and(|from| from <= 0.0),
         "vr.belt_take" | "vr.belt_jab" | "vr.belt_out" | "vr.belt_up" => {
             number("vr.belt") == Some(0)
         }
