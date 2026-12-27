@@ -1,9 +1,9 @@
 //! Where things hang on the drawn body's waist and shoulders: read once from
 //! a body's model, in the space of the bones they go with.
-//! - Six places round the belt, from its front to its right side
+//! - Five places round the belt, from its front to its right side
 //!   (`Waist::place`), just out from the clothes, those at the front as far
 //!   out as the chest over them leaves them seen from the player's eyes.
-//! - A place on each biceps (`Waist::arms`), in the upper arm's own bone: it
+//! - A place on each biceps, at its lower end (`Waist::arms`), in the upper arm's own bone: it
 //!   goes with the arm however that is held or turned.
 
 use asset_odyssey::model::ModelIr;
@@ -14,12 +14,12 @@ use super::forearm::points_of;
 use crate::scene::to_mat4;
 
 /// How many places the belt has.
-pub(super) const PLACES: usize = 6;
-/// The belt from a little left of the front to behind the right hip, where
-/// the right hand comes without turning the body: ways round it, from the
+pub(super) const PLACES: usize = 5;
+/// The belt from a little left of the front to the right hip, where either
+/// hand comes without turning the body: ways round it, from the
 /// front to the right (degrees), read at so many of them.
 const FROM_DEG: f32 = -18.0;
-const TO_DEG: f32 = 107.0;
+const TO_DEG: f32 = 88.0;
 const READS: usize = 26;
 
 /// The way round the body from its front, to the right, a `share` along.
@@ -50,10 +50,10 @@ const EYES_OVER: f32 = 0.15;
 const PAST_CHEST_M: f32 = 0.12;
 const CLEAR_M: f32 = 0.02;
 
-/// The place on the biceps: this share of the way from the shoulder's joint
-/// to the elbow, and how far over the surface (metres). The arm's half
+/// The place on the biceps, a little before the elbow: this share of the way
+/// there from the shoulder's joint, and how far over the surface (metres). The arm's half
 /// thickness is read round there, or taken as it mostly is.
-const DOWN_THE_ARM: f32 = 0.5;
+const DOWN_THE_ARM: f32 = 0.8;
 const ARM_BAND_M: f32 = 0.03;
 const OVER_ARM_M: f32 = 0.006;
 const ARM_THICK_M: [f32; 2] = [0.04, 0.11];
@@ -239,7 +239,7 @@ pub(super) fn from_head(n: usize, [out, up]: [f32; 2]) -> Vec3 {
 /// An upper arm's place so (0 right, 1 left).
 pub(super) fn arm_from_head(side: usize) -> Vec3 {
     let out = if side == 0 { 0.2 } else { -0.2 };
-    Vec3::new(out, -0.32, -0.06)
+    Vec3::new(out, -0.4, -0.06)
 }
 
 #[cfg(test)]
@@ -271,7 +271,7 @@ mod tests {
             .collect();
         // Wider apart than a grenade there is wide (`belt::GRENADE_SIZE`).
         assert!(apart.iter().all(|apart| *apart > 0.08), "{apart:?}");
-        assert!(places[0].translation.x < 0.0 && places[5].translation.x > 0.15);
+        assert!(places[0].translation.x < 0.0 && places[4].translation.x > 0.15);
         for (n, place) in places.iter().enumerate() {
             let ahead = (place.rotation * Vec3::Y).truncate();
             let out = place.translation.truncate().normalize();
@@ -280,16 +280,16 @@ mod tests {
     }
 
     #[test]
-    fn a_biceps_place_is_on_the_arms_front_half_way_down() {
+    fn a_biceps_place_is_on_the_arms_front_before_the_elbow() {
         let joint = Vec3::new(0.17, 0.0, 1.46);
         let elbow = joint - Vec3::Z * 0.28;
         let points: Vec<Vec3> = (0..36)
             .map(|n| (n as f32 * 10.0).to_radians().sin_cos())
-            .map(|(sin, cos)| joint - Vec3::Z * 0.14 + Vec3::new(sin, cos, 0.0) * 0.06)
+            .map(|(sin, cos)| joint - Vec3::Z * 0.224 + Vec3::new(sin, cos, 0.0) * 0.06)
             .collect();
         let place = on_the_arm(joint, elbow, way_out(0), &points);
         let (at, out) = (place.translation, place.rotation * Vec3::Z);
-        assert!(at.y > 0.055 && (at.z - 1.32).abs() < 0.01, "{at}");
+        assert!(at.y > 0.055 && (at.z - 1.236).abs() < 0.01, "{at}");
         assert!(out.y > 0.9 && out.x > 0.0, "{out}");
         assert!(
             (place.rotation * Vec3::Y).z > 0.99,

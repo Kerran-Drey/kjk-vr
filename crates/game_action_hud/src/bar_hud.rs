@@ -6,8 +6,8 @@
 use bevy::prelude::*;
 use kjk_game::hud_api::{
     ActiveRules, BAR, BELT_FIRST, BarUse, BeltItem, BeltStock, HudShown, OwnSeat, PAD_BAR,
-    PresentedSnapshot, Prompts, QuickItem, QuickStock, SceneSwap, Ui, UiStepped, body_sheet, described_row, hud_installed,
-    item_icon,
+    PresentedSnapshot, Prompts, QUICK_SLOTS, QuickItem, QuickLook, QuickStock, SceneSwap, Ui,
+    UiStepped, body_sheet, described_row, hud_installed, item_icon,
 };
 use sim::combat::{force, items};
 use sim::traps::LaidKit;
@@ -123,7 +123,8 @@ fn show_quick(
                 devices: &means.devices,
             };
             std::array::from_fn(|slot| {
-                let entry = bar_entry(ui, (*sheet.bar.slots().get(slot)?)?, means, stock);
+                let content = (*sheet.bar.slots().get(slot)?)?;
+                let entry = bar_entry(ui, content, means, stock);
                 let mut name = entry.name;
                 if let Some(count) = entry.count {
                     name.extend(format!("  x{count}").into_bytes());
@@ -132,12 +133,23 @@ fn show_quick(
                     icon: entry.icon,
                     name,
                     ready: !entry.dim,
+                    look: match content {
+                        sim::combat::bar::Content::Power(row) => {
+                            let row = usize::from(force::data_row(row));
+                            let side = (swap.level.module())
+                                .and_then(|module| module.force.sides.get(row).copied());
+                            QuickLook::Power(side.unwrap_or(sim::combat::sheet::Side::Neutral))
+                        }
+                        sim::combat::bar::Content::Feat(_) => QuickLook::Feat,
+                        _ => QuickLook::Plain,
+                    },
                 })
             })
         })
     });
     quick.set_if_neq(QuickStock {
         wanted: true,
+        on: quick.on,
         items: found.unwrap_or_default(),
     });
 }
@@ -485,6 +497,7 @@ fn show_bar(
     real: Res<Time<Real>>,
     mut ui: Option<ResMut<Ui>>,
     mut facts: ResMut<console::DumpFacts>,
+    quick: Option<Res<QuickStock>>,
 ) {
     let want_bar = ui
         .as_deref()
@@ -526,7 +539,9 @@ fn show_bar(
             mine: mine.as_ref(),
             devices: &devices,
         };
-        let shown = if prompts.pad() {
+        let shown = if quick.is_some_and(|quick| quick.on) {
+            QUICK_SLOTS
+        } else if prompts.pad() {
             PAD_BAR
         } else {
             sheet.bar.shown()

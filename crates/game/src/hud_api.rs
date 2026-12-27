@@ -239,9 +239,13 @@ pub struct WheelReleased;
 pub struct ActionDuelBar(pub Option<ui::vm::DuelBars>);
 
 /// The first of the action bar's slots that the VR fork's utility belt
-/// shows (from 0: slot 5), and how many.
-pub const BELT_FIRST: usize = 4;
-pub const BELT_SLOTS: usize = 6;
+/// shows (from 0: slot 6), and how many. The slots before it are the quick
+/// wheel's.
+pub const BELT_FIRST: usize = QUICK_SLOTS;
+pub const BELT_SLOTS: usize = 5;
+/// How many of the bar's slots, from the first, stand on the VR fork's quick
+/// wheel.
+pub const QUICK_SLOTS: usize = 5;
 
 /// An item kind on the utility belt: what its slot of the action bar uses.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +269,16 @@ pub struct BeltItem {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BeltStock(pub [Option<BeltItem>; BELT_SLOTS]);
 
+/// What a slot of the quick wheel holds, for how it is drawn: a Force power
+/// by its side (`goodevil`), a feat attack, or anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickLook {
+    #[default]
+    Plain,
+    Feat,
+    Power(sim::combat::sheet::Side),
+}
+
 /// One of the action bar's slots on the VR fork's quick wheel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuickItem {
@@ -273,15 +287,19 @@ pub struct QuickItem {
     pub name: Vec<u8>,
     /// The character can use it now.
     pub ready: bool,
+    pub look: QuickLook,
 }
 
 /// The slots on the VR fork's quick wheel (`vr_view::quick`, which puts this
-/// in), the first `PAD_BAR` of the bar, written by
+/// in), the first `QUICK_SLOTS` of the bar, written by
 /// `game_action_hud::bar_hud` while `wanted`.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct QuickStock {
+    /// The headset plays with the quick wheel (not in Classic combat): the
+    /// HUD shows its slots, in a ring.
+    pub on: bool,
     pub wanted: bool,
-    pub items: [Option<QuickItem>; PAD_BAR],
+    pub items: [Option<QuickItem>; QUICK_SLOTS],
 }
 
 /// What the real-time action bar asks of this frame's commands.

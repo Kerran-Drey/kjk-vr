@@ -185,7 +185,7 @@ pub(super) struct Swing {
     pub grenade: Vec3,
 }
 
-/// The grenade in the right hand (`gestures`, `play_scheme`).
+/// The grenade in the hand (`gestures`, `play_scheme`).
 #[derive(Resource, Debug, Default)]
 pub(super) struct Armed {
     /// Armed: thrown when it is let go, until then live in the hand.
@@ -194,6 +194,8 @@ pub(super) struct Armed {
     pub swings: bool,
     /// The trigger was held the frame before.
     pub pulled: bool,
+    /// The hand it is in (0 right, 1 left; `belt::Belt::side`).
+    pub side: usize,
 }
 
 /// Bare hands that fight as they really move (`sim::holds::OWN_FISTS`): a

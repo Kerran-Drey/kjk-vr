@@ -11,15 +11,14 @@
 //! `DOUBLE_S`). A grip held over a control plays the control's bindings
 //! with that grip and not its others (`Scheme::step`). By default:
 //!
-//! - **Both grips are layers.** A grip held shows the action bar and the
-//!   minimap (`Out::layer`). The right grip with its trigger holds the power
+//! - **Both grips are layers** for other buttons. The right grip with its trigger holds the power
 //!   wheel open, the left one the quick wheel: the action bar's first four
 //!   slots round the left hand (`quick`). Left grip + left stick left and
 //!   right choose the target's
 //!   action (the stick does not walk across then); X uses it. Right grip +
 //!   Y switches the weapon sets.
-//! - **One active action-bar slot** (`Scheme::slot`), of the four a
-//!   controller has (`PAD_BAR`), whatever is in it: the quick wheel chooses
+//! - **One active action-bar slot** (`Scheme::slot`), of the quick
+//!   wheel's (`QUICK_SLOTS`), whatever is in it: the quick wheel chooses
 //!   it, left grip + X steps to the next. The left trigger uses it: a Force
 //!   power (from the left hand: `hands`, `sim::Command::left_hand`) or a feat
 //!   as long as the trigger is held, anything else once for each pull. The
@@ -50,7 +49,8 @@ use bevy::prelude::*;
 use sim::combat::bar::{Content, SLOTS};
 use vr::{Control, VrControls};
 
-use crate::settings::{Action, BAR, PAD_BAR};
+use crate::hud_api::QUICK_SLOTS;
+use crate::settings::{Action, BAR};
 
 /// How long a press lasts before it is a long press (seconds).
 pub(super) const LONG_S: f32 = 0.5;
@@ -571,8 +571,6 @@ pub(super) struct Out {
     pub left_spent: bool,
     /// The active slot or the feat attack changed (the bar shows a while).
     pub stepped: bool,
-    /// A grip is held (the bar and the minimap show).
-    pub layer: bool,
     /// The sticks' ways a binding plays on now (with the grips as they
     /// are): the left stick does not walk that way, the right stick does
     /// not turn (`vr::SticksTaken`).
@@ -703,7 +701,6 @@ impl Scheme {
         let on: [bool; Control::COUNT] = std::array::from_fn(|n| down[n] && !self.blocked[n]);
         let is_on = |control: Control| on[control.index()];
         let (left_grip, right_grip) = (is_on(Control::LeftGrip), is_on(Control::RightGrip));
-        out.layer = left_grip || right_grip;
         // Each control's grip now: one held that it has bindings for.
         let map = &self.map.0;
         // Choosing the target's action plays only when it has a choice.
@@ -934,11 +931,11 @@ impl Scheme {
 }
 
 /// The next slot after `from` (the first, without one) with something in it,
-/// round the four a controller has; none if they are empty.
+/// round the quick wheel's; none if they are empty.
 fn next_slot(kinds: &[Option<SlotKind>; SLOTS], from: Option<usize>) -> Option<usize> {
     let start = from.map_or(0, |at| at + 1);
-    (0..PAD_BAR)
-        .map(|n| (start + n) % PAD_BAR)
+    (0..QUICK_SLOTS)
+        .map(|n| (start + n) % QUICK_SLOTS)
         .find(|&at| kinds[at].is_some())
 }
 
@@ -995,11 +992,11 @@ mod tests {
 
     fn context() -> Context {
         let mut kinds = [None; SLOTS];
-        // Slot 1 empty; the belt's (5 on) are no controller's.
+        // Slot 1 empty; the belt's (6 on) are not on the quick wheel.
         kinds[1] = Some(SlotKind::Held);
         kinds[2] = Some(SlotKind::Once);
         kinds[3] = Some(SlotKind::Held);
-        kinds[5] = Some(SlotKind::Held);
+        kinds[6] = Some(SlotKind::Held);
         Context {
             pointing: false,
             kinds,
@@ -1054,11 +1051,11 @@ mod tests {
                 &[Control::RightGrip, Control::RightTrigger],
             ],
         );
-        assert!(held.iter().all(|out| !out.layer), "{held:?}");
         assert!(!held.iter().any(|out| out.held.contains(&Action::Wheel)));
         // Let go, it is a layer again.
-        let free = outs(&mut scheme, &context(), &[&[], &[Control::RightGrip]]);
-        assert!(free[1].layer);
+        let wheel: &[Control] = &[Control::RightGrip, Control::RightTrigger];
+        let free = outs(&mut scheme, &context(), &[&[], wheel]);
+        assert!(free[1].held.contains(&Action::Wheel));
     }
 
     fn pressed_any(frames: &[(Vec<Action>, Vec<Action>)], action: Action) -> bool {
@@ -1087,14 +1084,14 @@ mod tests {
         // Left grip + X: the next slot, no cast, no use; the bar shows.
         let step: &[&[Control]] = &[&[Control::LeftGrip], &[Control::LeftGrip, Control::X], &[]];
         let stepped = outs(&mut scheme, &context(), step);
-        assert!(stepped[0].layer && stepped[1].stepped);
+        assert!(stepped[1].stepped);
         assert!(stepped.iter().all(|out| out.pressed.is_empty()));
         assert_eq!(scheme.slot, Some(2));
         // An item: once for the pull, not held on.
         let frames = run(&mut scheme, &context(), &[lt; 8]);
         assert!(pressed_any(&frames[..1], BAR[2]));
         assert!(!pressed_any(&frames[1..], BAR[2]) && !held_at(&frames, 7, BAR[2]));
-        // On past the last of the four, round to the first.
+        // On past the last of them, round to the first.
         outs(&mut scheme, &context(), step);
         assert_eq!(scheme.slot, Some(3));
         outs(&mut scheme, &context(), step);
@@ -1495,11 +1492,14 @@ mod tests {
     }
 
     #[test]
-    fn the_active_slot_goes_round_the_four_a_controller_has() {
+    fn the_active_slot_goes_round_the_quick_wheels() {
         let kinds = context().kinds;
         assert_eq!(next_slot(&kinds, None), Some(1));
         assert_eq!(next_slot(&kinds, Some(3)), Some(1));
         assert_eq!(next_slot(&[None; SLOTS], None), None);
+        let mut fifth = kinds;
+        fifth[4] = Some(SlotKind::Once);
+        assert_eq!(next_slot(&fifth, Some(3)), Some(4));
         let labels = slot_labels(Some(3), &Map::default());
         assert_eq!(labels.0[&BAR[3]].as_ref().unwrap().words, b"LT");
         assert_eq!(labels.0[&BAR[1]], None);

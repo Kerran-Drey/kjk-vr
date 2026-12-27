@@ -2843,6 +2843,25 @@ pub(crate) fn cross([wide, tall]: [i32; 2], gap: i32) -> ([[i32; 2]; CROSS_SLOTS
     (places, [2 * across + wide, down + tall])
 }
 
+/// How many action slots stand on the VR fork's quick wheel. They stand in a
+/// ring on the HUD and on the action bar setup page too.
+pub(crate) const RING_SLOTS: usize = 5;
+
+/// Where the slots of the VR fork's quick wheel stand: in a ring, clockwise
+/// from the top, as on the wheel. Each is `wide` by `tall`, and none is
+/// nearer than `gap` to another. Returns what `cross` does.
+pub(crate) fn slot_ring([wide, tall]: [i32; 2], gap: i32) -> ([[i32; 2]; RING_SLOTS], [i32; 2]) {
+    let (across, down) = (wide + gap, tall + gap);
+    let places = [
+        [across, 0],
+        [2 * across, down / 2],
+        [across + across / 2, down * 3 / 2],
+        [across / 2, down * 3 / 2],
+        [0, down / 2],
+    ];
+    (places, [2 * across + wide, down * 3 / 2 + tall])
+}
+
 /// How many action slots the HUD's layout has. KOTOR 2's layout has six.
 const LAYOUT_SLOTS: usize = 6;
 
@@ -2935,8 +2954,9 @@ const BAR_FRAME: &str = "LBL_MOULDING3";
 /// row's left edge and its bottom edge, so it stays in the window's bottom
 /// left corner. Two slots of the cross are as far apart as two slots of the
 /// row are. The frame round the row is drawn only round a row
-/// (`state` hides it while a controller plays).
-pub fn bar_cross(gui: &mut Gui) {
+/// (`state` hides it while a controller plays). `ringed`: the VR fork's five
+/// slots in a ring instead (`slot_ring`).
+pub fn bar_cross(gui: &mut Gui, ringed: bool) {
     let extent = |nth: usize| {
         gui.find(&format!("BTN_ACTION{nth}"))
             .map(|slot| slot.extent)
@@ -2945,7 +2965,14 @@ pub fn bar_cross(gui: &mut Gui) {
         return;
     };
     let gap = (second.left - first.left - first.width).max(0);
-    let (places, [wide, tall]) = cross([first.width, first.height], gap);
+    let size = [first.width, first.height];
+    let (places, [wide, tall]) = if ringed {
+        let (places, whole) = slot_ring(size, gap);
+        (places.to_vec(), whole)
+    } else {
+        let (places, whole) = cross(size, gap);
+        (places.to_vec(), whole)
+    };
     let top = first.top + first.height - tall;
     // The Form slot stands right of the cross, level with its middle row.
     // The feat slot moves with it, so it keeps its place beside the Form slot.
@@ -2957,7 +2984,7 @@ pub fn bar_cross(gui: &mut Gui) {
                 top + places[1][1] - from.top,
             )
         });
-    let moves: Vec<(i32, i32)> = (0..CROSS_SLOTS)
+    let moves: Vec<(i32, i32)> = (0..places.len())
         .map(|nth| {
             let from = extent(nth).unwrap_or(first);
             let [across, down] = places[nth];

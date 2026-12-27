@@ -518,6 +518,11 @@ pub struct OwnHeld {
     pub third_gun: bool,
 }
 
+/// The VR fork's: the player holds the weapons of the sim's hands in the
+/// other hands (`vr_view::draw_each`), so `OwnHeld::hands` has them swapped.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandsCrossed(pub bool);
+
 /// The VR fork's co-op (`crate::coop`): the bodies of the other players
 /// whose tracked poses came, as drawn, by their sim id: each one's model
 /// (the scene's index) and node entities, a KOTOR body's, where `vr_view`
@@ -565,6 +570,7 @@ fn own_held(
         Option<Res<crate::sim_host::OwnSeat>>,
     ),
     mut held: ResMut<OwnHeld>,
+    crossed: Option<Res<HandsCrossed>>,
 ) {
     // A minigame (a swoop race, the Hawk's turret) takes the view: the
     // party parked, no body or weapons for a headset's hands.
@@ -632,6 +638,10 @@ fn own_held(
             .and_then(|wielded| wielded.blade(hand))
             .is_some_and(|blade| blade.double)
     });
+    if crossed.is_some_and(|crossed| crossed.0) {
+        held.hands.swap(0, 1);
+        held.doubles.swap(0, 1);
+    }
 }
 
 /// The frame as the view drew it, for photo mode (`photo_mode`): the shot

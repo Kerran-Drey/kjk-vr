@@ -134,6 +134,7 @@ PAGES = [
    ("#","Drawing by hand"),
    tog("grip_draw","Grip draw"),
    tog("grip_each","Separate weapons"),
+   tog("grip_any_hand","Any hand draws"),
    m("grip_zone","Zone size",0.05,0.4,0.01),
    share("grip_rumble","Zone rumble",0.0,1.0,0.1,1),
    ("press","grip_zones_reset","Reset zones","Put all weapon zones back to their start positions. To move a zone, hold the grip of the hand that uses it in the zone for 3 seconds. Then move your hand and release the grip."),

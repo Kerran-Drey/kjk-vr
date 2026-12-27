@@ -194,6 +194,7 @@ pub struct VrSettings {
     pub grip_shoulder_up: f32,
     pub grip_shoulder_back: f32,
     pub grip_each: f32,
+    pub grip_any_hand: f32,
     pub grip_hip2_right: f32,
     pub grip_hip2_up: f32,
     pub grip_hip2_back: f32,
@@ -399,6 +400,7 @@ impl Default for VrSettings {
             grip_shoulder_up: 0.0,
             grip_shoulder_back: 0.0,
             grip_each: 0.0,
+            grip_any_hand: 0.0,
             grip_hip2_right: 0.0,
             grip_hip2_up: 0.0,
             grip_hip2_back: 0.0,
@@ -430,7 +432,7 @@ struct Key {
     field: fn(&mut VrSettings) -> &mut f32,
 }
 
-const KEYS: [Key; 180] = [
+const KEYS: [Key; 181] = [
     Key {
         name: "panel_distance",
         about: "How far before your head the menu panel hangs (metres).",
@@ -566,7 +568,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "wrist_hud",
-        about: "In play the portraits show only a while when you take another character, the action bar and the minimap while you hold a grip (and a while when the selected element changes), the quick menu buttons never, and your vitality and Force bars also on your left forearm (1 = on, 0 = off: all of the HUD on the panel as before).",
+        about: "In play the portraits show only a while when you take another character, the action bar a while when the selected element or the feat attack changes, the minimap only on the power wheel (use the map of the Commlink), the quick menu buttons never, and your vitality and Force bars also on your left forearm (1 = on, 0 = off: all of the HUD on the panel as before).",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.wrist_hud,
@@ -692,14 +694,14 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "belt",
-        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 5 to 10 hang on the belt of your character. To take one, put your empty right hand on it, hold the right grip and pull it away. To arm a grenade, hold the right trigger until the controller vibrates strongly. The grenade stays armed. To throw it, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the right grip for a moment and move your hand to the side. To put an item back, press the right grip at the belt.",
+        about: "Utility belt (1 = on; 0 = off). Use this in first person with JA rules or Advanced Combat rules. Grenades, medpacs and stims in action bar slots 6 to 10 hang on the belt of your character. You can use your right hand or your left hand. To take an item, put your empty hand on it, hold the grip of that hand and pull it away. To arm a grenade, hold the trigger of that hand until the controller vibrates strongly. The grenade stays armed. To throw it, swing your arm and release the trigger or the grip. To use a medpac or a stim, move your hand very fast to your body. To change to a different item of the same kind, hold the grip for a moment and move your hand to the side. To put an item back, press the grip at the belt.",
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.belt,
     },
     Key {
         name: "belt_take",
-        about: "How long (seconds) you must hold the right grip to take an item from the belt. A shorter hold with a move to the side changes the item. Increase this value if you take an item when you want to change it.",
+        about: "How long (seconds) you must hold the grip to take an item from the belt. A shorter hold with a move to the side changes the item. Increase this value if you take an item when you want to change it.",
         default: 0.35,
         range: (0.0, 1.5),
         field: |s| &mut s.belt_take,
@@ -783,7 +785,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "bar_shown",
-        about: "How long the action bar shows after you change the selected element or the feat attack (seconds; 0 = always shown). It shows too while you hold a grip.",
+        about: "How long the action bar shows after you change the selected element or the feat attack (seconds; 0 = always shown).",
         default: 3.0,
         range: (0.0, 60.0),
         field: |s| &mut s.bar_shown,
@@ -804,7 +806,7 @@ const KEYS: [Key; 180] = [
     },
     Key {
         name: "map_scale",
-        about: "How large the minimap is while you hold a grip and on the power wheel, about where the HUD draws it (1 = as the rest of the HUD).",
+        about: "How large the minimap is on the power wheel, about where the HUD draws it (1 = as the rest of the HUD).",
         default: 1.5,
         range: (0.2, 4.0),
         field: |s| &mut s.map_scale,
@@ -892,6 +894,13 @@ const KEYS: [Key; 180] = [
         default: 1.0,
         range: (0.0, 1.0),
         field: |s| &mut s.grip_each,
+    },
+    Key {
+        name: "grip_any_hand",
+        about: "Draw with any hand (1 = on; 0 = off). Separate weapons must be on. When this setting is on, each hand can draw a one-handed weapon from each of the four zones: the two hips and the two shoulders. To holster, put your hand on one of the zones and push the grip. The weapon goes back to its own zone. Only the right hand can draw a two-handed weapon, a rifle or a double-bladed weapon. If each hand holds the weapon of the other hand, you cannot throw your lightsaber.",
+        default: 0.0,
+        range: (0.0, 1.0),
+        field: |s| &mut s.grip_any_hand,
     },
     Key {
         name: "grip_hip2_right",
@@ -1945,6 +1954,7 @@ const CHAPTERS: [(&str, &[&str]); 23] = [
             "grip_shoulder_up",
             "grip_shoulder_back",
             "grip_each",
+            "grip_any_hand",
             "grip_hip2_right",
             "grip_hip2_up",
             "grip_hip2_back",

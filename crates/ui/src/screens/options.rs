@@ -2644,6 +2644,9 @@ fn vr_greyed(vm: &ViewModel, key: &str) -> bool {
         "vr.belt_take" | "vr.belt_jab" | "vr.belt_out" | "vr.belt_up" => {
             number("vr.belt") == Some(0)
         }
+        "vr.grip_any_hand" => {
+            number("vr.grip_draw") == Some(0) || number("vr.grip_each") == Some(0)
+        }
         "vr.grip_each" | "vr.grip_zone" | "vr.grip_rumble" | "vr.grip_zones_reset" => {
             number("vr.grip_draw") == Some(0)
         }

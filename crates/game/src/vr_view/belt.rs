@@ -1,21 +1,21 @@
 //! The utility belt (`belt` in `vr.ini`): the grenades, medpacs and stims in
-//! the action bar's slots 5 to 10 (`hud_api::BeltStock`) hang on the drawn
+//! the action bar's slots 6 to 10 (`hud_api::BeltStock`) hang on the drawn
 //! body's belt, in first person, one place for each slot from the left.
 //!
 //! - The grenade its slot uses now is its own model (`grenade_view::OnBelt`);
 //!   a medpac or a stim, which have none, its icon as a button of the
-//!   Commlink's looks. The empty right hand over one feels it, and reads its
-//!   name.
-//! - The right grip held on it (`Reach`): pulled away once held `belt_take`
+//!   Commlink's looks. An empty hand over one feels it, and reads its name.
+//!   Either hand works here, one at a time (`Belt::side`).
+//! - That hand's grip held on it (`Reach`): pulled away once held `belt_take`
 //!   seconds, it is in the hand. Moved to the side before that, the slot
 //!   uses the next of its kind (to the left, the one before), as holding its
 //!   key and turning the wheel does.
-//! - A grenade in the hand is a readied one: the right trigger held a moment
+//! - A grenade in the hand is a readied one: that hand's trigger held a moment
 //!   arms it (`gestures::Armed`), and it flies as the trigger is let go in a
 //!   swing, or the grip. A medpac
 //!   or a stim is used by a fast move of the hand to the body (`Jab`,
 //!   `belt_jab`).
-//! - The right grip at the belt with one of them in the hand puts it back,
+//! - The grip at the belt with one of them in the hand puts it back,
 //!   and so does a weapon drawn into that hand.
 //!
 //! The grip on the belt is the belt's (`Belt::has_grip`): it draws no weapon
@@ -72,6 +72,11 @@ const NAMED_S: f32 = 2.0;
 /// first.
 pub(super) const REFUSED_S: f32 = 0.5;
 pub(super) const AGAIN_S: f32 = 0.14;
+/// How long a grenade just taken may need to show as readied (seconds).
+const COMES_S: f32 = 1.0;
+/// Each hand's grip and trigger (right, left).
+pub(super) const GRIPS: [vr::Control; 2] = [vr::Control::RightGrip, vr::Control::LeftGrip];
+pub(super) const TRIGGERS: [vr::Control; 2] = [vr::Control::RightTrigger, vr::Control::LeftTrigger];
 /// How long an item's button is held down for the sim to see it (seconds).
 const PRESS_S: f32 = 0.1;
 
@@ -177,7 +182,7 @@ pub(super) fn press_items(
     }
 }
 
-/// What the right grip does at the belt (`Reach::step`).
+/// What the grip does at the belt (`Reach::step`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Act {
     /// The item is in the hand.
@@ -186,7 +191,7 @@ enum Act {
     Next(usize, bool),
 }
 
-/// The right grip's work at the belt.
+/// The grip's work at the belt.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 enum Reach {
     #[default]
@@ -296,32 +301,49 @@ pub(super) struct Belt {
     who: Option<sim::SimId>,
     reach: Reach,
     over: Option<usize>,
-    /// The medpac or stim in the right hand, and for how long (seconds).
+    /// The hand at work may take an item now.
+    free: bool,
+    /// The hand at work here (0 right, 1 left): the one over an item, at it
+    /// or with one from here in it. The right one without any, which holds a
+    /// grenade readied otherwise.
+    pub side: usize,
+    /// A grenade is in that hand (readied).
+    pub grenade: bool,
+    /// One was just taken and does not show as readied yet (seconds left).
+    comes: f32,
+    /// The medpac or stim in the hand, and for how long (seconds).
     pub holds: Option<(Shelf, f32)>,
     jab: Jab,
     refused: f32,
     again: Option<f32>,
     rumble_in: f32,
-    /// A grenade is held out, the right trigger held or the grenade armed,
-    /// and the right grip was let go: the throw, whatever the trigger does
+    /// A grenade is held out, its trigger held or the grenade armed,
+    /// and its grip was let go: the throw, whatever the trigger does
     /// (`play_scheme`).
     pub let_go: bool,
     /// The readied grenade goes back on the belt, unarmed.
     pub stows: bool,
-    gripped: bool,
+    gripped: [bool; 2],
     /// The grenade just taken is named for this long (seconds).
     words: Option<(Vec<u8>, Label)>,
 }
 
 impl Belt {
-    /// The right grip is the belt's now: on an item, or until let go.
-    pub(super) fn has_grip(&self) -> bool {
-        self.reach != Reach::Free
+    /// `hand`'s grip (0 right, 1 left) is the belt's now: on an item, or
+    /// until let go.
+    pub(super) fn has_grip(&self, hand: usize) -> bool {
+        self.side == hand && self.reach != Reach::Free
     }
 
-    /// Nothing else at the hand's place is taken by the right grip.
-    pub(super) fn has_hand(&self) -> bool {
-        self.has_grip() || self.over.is_some()
+    /// Nothing else at `hand`'s place is taken by its grip.
+    pub(super) fn has_hand(&self, hand: usize) -> bool {
+        self.side == hand && (self.has_grip(hand) || self.over.is_some())
+    }
+
+    /// The left hand holds something from here, so its grip is not the
+    /// control scheme's, and with a grenade neither is its trigger.
+    pub(super) fn left_full(&self) -> bool {
+        self.side == 1 && (self.grenade || self.holds.is_some())
     }
 }
 
@@ -344,7 +366,7 @@ pub(super) struct Stage<'w, 's> {
     places: Query<'w, 's, &'static GlobalTransform>,
     roots: Query<'w, 's, Entity, With<vr::XrTrackingRoot>>,
     waists: Local<'s, super::body::ByBody<Option<Waist>>>,
-    /// Where a grenade is held in the drawn right hand.
+    /// Where a grenade is held in the drawn hand.
     palm: Option<Res<'w, crate::grenade_view::HeldInHand>>,
     pub ui: Option<ResMut<'w, crate::ui_view::Ui>>,
     pub images: ResMut<'w, Assets<Image>>,
@@ -368,6 +390,11 @@ impl Stage<'_, '_> {
             || self.ui.as_ref().is_some_and(|ui| ui.stack.is_open())
             || self.replies.as_ref().is_some_and(|replies| replies.active)
             || self.movie.as_ref().is_some_and(|movie| movie.0)
+    }
+
+    /// Classic KOTOR combat plays.
+    pub(super) fn classic(&self) -> bool {
+        self.classic.on
     }
 
     /// Whether the player looks through the character's eyes, in a fight
@@ -430,13 +457,20 @@ impl Stage<'_, '_> {
 }
 
 /// The belt each frame, before the weapons' zones and the control scheme
-/// read the right grip.
+/// read the grips.
 #[allow(clippy::type_complexity)]
 pub(super) fn belt(
     mut stage: Stage,
     controls: Res<vr::VrControls>,
-    (stock, grenade): (Res<BeltStock>, Res<super::gestures::Armed>),
-    grips: Query<(Entity, &Transform, &vr::Tracked), With<vr::RightGrip>>,
+    (stock, mut grenade, weapons_near): (
+        Res<BeltStock>,
+        ResMut<super::gestures::Armed>,
+        Res<super::draw_each::Drawn>,
+    ),
+    grips: Query<
+        (Entity, &Transform, &vr::Tracked, Has<vr::RightGrip>),
+        Or<(With<vr::RightGrip>, With<vr::LeftGrip>)>,
+    >,
     (mut belt, mut on_belt, mut holograms, mut pictures): (
         ResMut<Belt>,
         ResMut<crate::grenade_view::OnBelt>,
@@ -467,6 +501,11 @@ pub(super) fn belt(
         belt.reach = Reach::Free;
         belt.over = None;
         belt.let_go = false;
+        belt.grenade &= stage.busy();
+        if !stage.busy() {
+            belt.side = 0;
+            grenade.side = 0;
+        }
         on_belt.set_if_neq(default());
         return;
     };
@@ -477,11 +516,18 @@ pub(super) fn belt(
         };
     }
     let busy = stage.busy();
+    belt.grenade = readied;
+    belt.comes = if readied {
+        0.0
+    } else {
+        (belt.comes - dt).max(0.0)
+    };
     // Taken with the grip, a grenade is thrown by opening the hand too.
-    let grips_now = controls.held(vr::Control::RightGrip);
-    let opened = std::mem::replace(&mut belt.gripped, grips_now) && !grips_now;
+    let grips_now = GRIPS.map(|grip| controls.held(grip));
+    let gripped = std::mem::replace(&mut belt.gripped, grips_now);
+    let opened = gripped[belt.side] && !grips_now[belt.side];
     belt.stows &= readied;
-    let live = controls.held(vr::Control::RightTrigger) || (grenade.on && readied);
+    let live = controls.held(TRIGGERS[belt.side]) || (grenade.on && readied);
     belt.let_go = live && (belt.let_go || (readied && opened && !busy));
 
     // Each place: what it hangs from, and where that is now.
@@ -504,13 +550,61 @@ pub(super) fn belt(
         (None, (0..PLACES).map(place).collect())
     });
 
-    // The right hand.
-    let grip = grips.iter().find(|(_, _, tracked)| tracked.0);
-    let hand = grip.map(|(_, place, _)| place.transform_point(PALM));
-    let armed = stage
-        .held
-        .as_ref()
-        .is_some_and(|held| held.hands[0].is_some());
+    // The hands: each one's grip pose and palm, and whether a weapon is in it.
+    let mut hands: [Option<(Entity, Vec3)>; 2] = [None; 2];
+    let mut middles = [Vec3::ZERO; 2];
+    for (entity, place, tracked, right) in &grips {
+        if tracked.0 {
+            let mirror = Vec3::new(if right { 1.0 } else { -1.0 }, 1.0, 1.0);
+            let hand = usize::from(!right);
+            hands[hand] = Some((entity, place.transform_point(PALM * mirror)));
+            middles[hand] = place.translation;
+        }
+    }
+    let weapons = (stage.held.as_ref()).map_or([false; 2], |held| held.hands.map(|h| h.is_some()));
+    // The hand at work stays so until it is done; else the one nearer an
+    // item, if it is free for one: empty, not on the other's weapon, and no
+    // weapon of its own to draw hangs nearer.
+    let working = belt.reach != Reach::Free || belt.holds.is_some() || readied || belt.comes > 0.0;
+    if !working {
+        let near = |hand: usize| -> Option<f32> {
+            let (_, palm) = hands[hand].filter(|_| !weapons[hand] && !busy)?;
+            let other = weapons[1 - hand] && hands[1 - hand].is_some();
+            let on_other = hand == 1
+                && (stage.two_handed.0
+                    || (other && middles[0].distance(middles[1]) < super::draw_each::BOTH_HANDS_M));
+            let weapon = (draw_zones::Zone::EACH
+                .into_iter()
+                .zip(weapons_near.takes[hand]))
+            .filter(|(_, takes)| *takes)
+            .map(|(zone, _)| zone_at(zone.spot(&settings), head.at, head.ahead))
+            .map(|zone| zone.distance(middles[hand]))
+            .fold(f32::MAX, f32::min);
+            (0..PLACES)
+                .filter(|n| stock.0[*n].is_some())
+                .map(|n| places[n].1.distance(palm))
+                .filter(|away| *away <= REACH_M && *away < weapon && !on_other)
+                .min_by(f32::total_cmp)
+        };
+        let side = match [near(0), near(1)] {
+            [Some(right), Some(left)] => usize::from(left < right),
+            [None, Some(_)] => 1,
+            _ => 0,
+        };
+        if belt.side != side {
+            belt.side = side;
+            belt.over = None;
+            belt.rumble_in = 0.0;
+        }
+        belt.free = [near(0), near(1)][side].is_some();
+    }
+    let side = belt.side;
+    if grenade.side != side {
+        grenade.side = side;
+    }
+    let grip = hands[side];
+    let hand = grip.map(|(_, palm)| palm);
+    let armed = weapons[side];
     let item_of = |shelf: Shelf| stock.0.iter().flatten().find(|item| item.shelf == shelf);
     belt.holds = belt
         .holds
@@ -524,11 +618,8 @@ pub(super) fn belt(
     let full = armed || readied || belt.holds.is_some();
     let was_over = belt.over;
     belt.over = nearest(&mut (0..PLACES).filter(|n| stock.0[*n].is_some()), REACH_M)
-        .filter(|_| !full && !busy);
-    let grip_now = (
-        controls.pressed(vr::Control::RightGrip),
-        controls.held(vr::Control::RightGrip),
-    );
+        .filter(|_| !full && !busy && belt.free);
+    let grip_now = (controls.pressed(GRIPS[side]), controls.held(GRIPS[side]));
     let mut send = |action: Action| {
         if let Some(outgoing) = outgoing.as_mut() {
             outgoing.0.push(action);
@@ -537,7 +628,7 @@ pub(super) fn belt(
     if let Some(left) = belt.again {
         belt.again = (left > dt).then_some(left - dt);
         if belt.again.is_none() {
-            stage.buzz(0, 0.6, 0.06);
+            stage.buzz(side, 0.6, 0.06);
         }
     }
     belt.refused = (belt.refused - dt).max(0.0);
@@ -556,7 +647,7 @@ pub(super) fn belt(
             belt.stows = true;
         }
         belt.reach = Reach::Done;
-        stage.buzz(0, 0.5, 0.05);
+        stage.buzz(side, 0.5, 0.05);
     } else if let Some(hand) = hand {
         let feel = Feel {
             over: belt.over,
@@ -572,14 +663,15 @@ pub(super) fn belt(
         match act {
             Some(Act::Take(n)) => {
                 if let Some(item) = item(n) {
-                    info!(target: "vr", "vr: belt: {:?} {} taken", item.shelf, item.row);
+                    info!(target: "vr", "vr: belt: {:?} {} taken by hand {side}", item.shelf, item.row);
                     if item.shelf == Shelf::Grenade {
                         send(Action::PickItem { row: item.row });
+                        belt.comes = COMES_S;
                     } else {
                         belt.holds = Some((item.shelf, 0.0));
                         belt.jab = Jab::default();
                     }
-                    stage.buzz(0, 0.8, 0.07);
+                    stage.buzz(side, 0.8, 0.07);
                 }
             }
             Some(Act::Next(n, on)) => {
@@ -591,7 +683,7 @@ pub(super) fn belt(
                     if item.shelf == Shelf::Grenade {
                         send(Action::Grenade(GrenadeOrder::PutAway));
                     }
-                    stage.buzz(0, 0.35, 0.03);
+                    stage.buzz(side, 0.35, 0.03);
                 }
             }
             None => {}
@@ -609,11 +701,11 @@ pub(super) fn belt(
                 if ready {
                     using.press(shelf, 0.0);
                     belt.holds = None;
-                    stage.buzz(0, 1.0, 0.12);
+                    stage.buzz(side, 1.0, 0.12);
                 } else {
                     belt.refused = REFUSED_S;
                     belt.again = Some(AGAIN_S);
-                    stage.buzz(0, 0.6, 0.06);
+                    stage.buzz(side, 0.6, 0.06);
                 }
             }
         }
@@ -625,7 +717,7 @@ pub(super) fn belt(
         if comes || belt.rumble_in <= 0.0 {
             belt.rumble_in = draw_zones::RUMBLE_EVERY_S;
             let strong = settings.grip_rumble * if comes { 2.0 } else { 1.0 };
-            let pulse = draw_zones::hover(0, strong.min(1.0));
+            let pulse = draw_zones::hover(side, strong.min(1.0));
             stage.haptics.0.push(pulse);
         }
     }
@@ -685,7 +777,7 @@ pub(super) fn belt(
             ));
         }
         let mut words_at = marked.map(|n| (near(n), ICON_M));
-        if let (Some((shelf, _)), Some((entity, ..))) = (belt.holds, grip)
+        if let (Some((shelf, _)), Some((entity, _))) = (belt.holds, grip)
             && let Some(item) = item_of(shelf)
         {
             // In the drawn palm, where a grenade is held; else in the fist

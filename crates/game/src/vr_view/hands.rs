@@ -707,7 +707,10 @@ pub(super) fn hold(
             (Vec3::from(place.translation), way)
         });
         placed.hooks[n] = Some(Holding {
-            hook: in_hand.hand,
+            // (A weapon of the other hand's hangs from that one's.)
+            hook: (arms.arms.filter(|_| each.crossed))
+                .and_then(|arms| arms[n].hook)
+                .unwrap_or(in_hand.hand),
             root: in_hand.root,
             grip,
             place,
@@ -900,13 +903,17 @@ pub(super) fn hold(
             hand_aim(at, turn * Vec3::NEG_Z, crosshair)
         });
     if let Some(mut camera_aim) = camera_aim {
-        let mut sent = aimed.map(|aimed| {
+        let aims_sent = aimed.map(|aimed| {
             aimed.map(|((muzzle, barrel), crosshair)| hand_aim(muzzle, barrel, crosshair))
         });
-        // The left hand's weapon drawn alone is the sim's main one
-        // (`draw_each`): its gun's shots, its blades.
-        let left_alone = each.left_alone();
-        if left_alone {
+        // Which hand holds the sim's main weapon: the left one's drawn alone
+        // is that, and so is one there while both are crossed (`draw_each`):
+        // its gun's shots, its blades.
+        let left_main = each.left_alone() || each.both_crossed();
+        let mut sent = aims_sent;
+        if each.both_crossed() {
+            sent.swap(0, 1);
+        } else if left_main {
             sent[0] = sent[1];
         }
         sent[1] = sent[1].or(casting);
@@ -926,8 +933,8 @@ pub(super) fn hold(
         // blade, then a staff's other end or the left hand's blade.
         let one_to_one = settings.one_to_one >= 0.5 && !menu && taken.body.is_some();
         let [right, left] = held_blades;
-        let slots = if left_alone {
-            left
+        let slots = if left_main {
+            [left[0], left[1].or(right[0])]
         } else {
             [right[0], right[1].or(left[0])]
         };
@@ -1679,7 +1686,7 @@ mod tests {
 }
 
 /// What the own blade's contacts feel and show (the 1:1 blades): a rumble
-/// in the right hand for each blow of its that lands (`hit_rumble`) and a
+/// in the hand that holds it for each blow of its that lands (`hit_rumble`) and a
 /// lighter one for each of its parries; and, with `blade_marks` on, sparks
 /// where its blade passes through someone not fighting (`BodySparks`).
 pub(super) fn feedback(
@@ -1689,6 +1696,7 @@ pub(super) fn feedback(
     mut haptics: ResMut<vr::VrHaptics>,
     mut sparks: ResMut<crate::blade_fx::BodySparks>,
     fist: Res<super::gestures::LastFist>,
+    each: Res<super::draw_each::Drawn>,
 ) {
     use sim::combat::Outcome;
     let who = held.as_ref().and_then(|held| held.who);
@@ -1731,7 +1739,11 @@ pub(super) fn feedback(
                     continue;
                 };
                 haptics.0.push(vr::Pulse {
-                    hand: if punch && by_own { fist.0 } else { 0 },
+                    hand: if punch && by_own {
+                        fist.0
+                    } else {
+                        usize::from(each.left_alone())
+                    },
                     amplitude,
                     seconds: RUMBLE_S,
                 });

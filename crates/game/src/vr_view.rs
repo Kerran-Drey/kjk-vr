@@ -244,6 +244,7 @@ impl<M: VrMaterial> Plugin for VrViewPlugin<M> {
             .init_resource::<draw_zones::GripTaken>()
             .init_resource::<belt::Belt>()
             .init_resource::<gestures::Armed>()
+            .init_resource::<crate::play_view::HandsCrossed>()
             .init_resource::<gestures::LastFist>()
             .init_resource::<belt::ItemUse>()
             .init_resource::<belt::Pictures>()
@@ -613,11 +614,7 @@ fn play_scheme(
         ResMut<vr::SticksTaken>,
     ),
     (mut pad_held, mut start_left, mut skip_left): (ResMut<vr::PadHeld>, Local<f32>, Local<f32>),
-    (mut flash, mut trigger, two_handed): (
-        ResMut<HudFlash>,
-        ResMut<TriggerHeld>,
-        Res<hands::TwoHanded>,
-    ),
+    (mut flash, mut trigger): (ResMut<HudFlash>, ResMut<TriggerHeld>),
     (classic, open, pad_map, mut confirm): (
         Res<classic::ClassicVr>,
         Option<Res<crate::ui_view::UiOpen>>,
@@ -671,7 +668,10 @@ fn play_scheme(
         kinds,
         choices,
         classic: classic.on,
-        grip_taken: [grip_taken.0[0] || belt.has_grip(), grip_taken.0[1]],
+        grip_taken: [
+            grip_taken.0[0] || belt.has_grip(0),
+            grip_taken.0[1] || belt.has_grip(1) || belt.left_full(),
+        ],
         left_gun: drawn.left_gun,
         picked: quick.picked.take(),
     };
@@ -684,6 +684,13 @@ fn play_scheme(
         if shoulders.takes(hand) {
             controls.leave_out(control);
         }
+    }
+    // A grenade in the left hand: the left trigger arms and throws it, and
+    // the right one does not.
+    let left_grenade = belt.side == 1 && belt.grenade;
+    let left_throws = left_grenade && controls.held(vr::Control::LeftTrigger);
+    if left_grenade {
+        controls.leave_out(vr::Control::LeftTrigger);
     }
     let mut out = scheme.step(&controls, &context, dt);
     quick.asked = out.quick;
@@ -698,7 +705,7 @@ fn play_scheme(
     let attack = crate::settings::Action::Attack;
     // A medpac or a stim in the hand: no fist.
     // A grenade let go with the grip: the trigger counts as let go.
-    if belt.let_go || (belt.holds.is_some() && !drawn.left_gun) {
+    if belt.let_go || left_grenade || (belt.holds.is_some() && belt.side == 0 && !drawn.left_gun) {
         out.held.retain(|action| *action != attack);
         out.pressed.retain(|action| *action != attack);
     }
@@ -709,6 +716,9 @@ fn play_scheme(
         if fires {
             out.held.push(attack);
         }
+    }
+    if left_throws && !belt.let_go && !context.pointing && !menu {
+        out.held.push(attack);
     }
     if let Some(mut aim) = aim {
         let bit = if off_fires { sim::holds::OFF_FIRE } else { 0 };
@@ -745,8 +755,6 @@ fn play_scheme(
     if out.stepped {
         flash.bar = settings.bar_shown;
     }
-    // Both hands on a weapon: its grip shows nothing.
-    flash.layer = out.layer && !two_handed.0;
     // A menu tap: the pad's Start held a moment, so the game sees it.
     if out.menu {
         *start_left = scheme::PULSE_S;
@@ -1043,7 +1051,10 @@ fn gestures(
         ),
         Or<(With<vr::RightAim>, With<vr::LeftAim>)>,
     >,
-    grips: Query<(Entity, &GlobalTransform, &vr::Tracked), With<vr::RightGrip>>,
+    grips: Query<
+        (Entity, &GlobalTransform, &vr::Tracked, Has<vr::RightGrip>),
+        Or<(With<vr::RightGrip>, With<vr::LeftGrip>)>,
+    >,
     (mut camera_aim, cues, grenade_hand, mut haptics, lengths): (
         Option<ResMut<crate::sim_host::CameraAim>>,
         Option<ResMut<crate::sound::Cues>>,
@@ -1051,14 +1062,16 @@ fn gestures(
         ResMut<vr::VrHaptics>,
         Option<ResMut<crate::sound::ClipLengths>>,
     ),
-    (body_arms, bones, mut last_fist): (
+    (body_arms, bones, mut last_fist, each): (
         Res<body::BodyArms>,
         Query<&GlobalTransform>,
         ResMut<gestures::LastFist>,
+        Res<draw_each::Drawn>,
     ),
     time: Res<Time>,
-    (mut motion, mut tips, mut whooshes): (
+    (mut motion, mut threw, mut tips, mut whooshes): (
         Local<gestures::Motion>,
+        Local<usize>,
         Local<[gestures::Motion; 2]>,
         Local<[gestures::Whoosh; 2]>,
     ),
@@ -1103,31 +1116,34 @@ fn gestures(
         });
     }
 
-    // A readied grenade in the right hand (`grenade_view` draws it there,
-    // and launches a throw from there).
+    // A readied grenade in the hand (`grenade_view` draws it there, and
+    // launches a throw from there): the right one, or the left one that took
+    // it from the belt.
+    let side = grenade.side;
     if let Some(mut grenade_hand) = grenade_hand {
         let to_game = crate::scene::game_to_bevy().inverse();
-        // With the body shown, in its right hand where weapons hang (its
+        // With the body shown, in its hand where weapons hang (its
         // `rhand` hook, as the arm reached last frame; else its hand bone);
         // else at the controller.
         // Hung from the hook itself (`grenade_view`), so it moves with the
         // hand as the arm is posed this frame.
         let body_hand = body_arms.arms.filter(|_| body_arms.shown).and_then(|both| {
-            let bone = both[0].hook.unwrap_or(both[0].hand);
+            let bone = both[side].hook.unwrap_or(both[side].hand);
             let (size, turn, at) = bones.get(bone).ok()?.to_scale_rotation_translation();
             // `grenade_out` out of the palm: on from the hand bone
             // through its hook, in the hook's own frame.
-            let hook = both[0].hook.map(|hook| {
+            let hook = both[side].hook.map(|hook| {
                 let out = bones
-                        .get(both[0].hand)
+                        .get(both[side].hand)
                         .ok()
                         .and_then(|hand| (at - hand.translation()).try_normalize())
                         .map_or(Vec3::ZERO, |way| {
                             turn.inverse() * way * settings.grenade_out / size.x.max(1e-3)
                         })
                         // And `grenade_side` along the hook's own X (off the
-                        // palm's face).
-                        + Vec3::X * settings.grenade_side / size.x.max(1e-3);
+                        // palm's face; the left hook's X runs into it).
+                        + Vec3::X * if side == 0 { 1.0 } else { -1.0 } * settings.grenade_side
+                            / size.x.max(1e-3);
                 (hook, out)
             });
             Some((at, turn, hook))
@@ -1136,7 +1152,8 @@ fn gestures(
             if let Some((at, turn, hook)) = body_hand {
                 return Some((who, to_game * at, to_game * turn, hook));
             }
-            let (entity, grip, tracked) = grips.iter().next()?;
+            let (entity, grip, tracked, _) =
+                grips.iter().find(|(.., right)| *right == (side == 0))?;
             tracked.0.then(|| {
                 let (size, turn, at) = grip.to_scale_rotation_translation();
                 // Held in the fist, a little out of the palm; hung from the
@@ -1294,8 +1311,13 @@ fn gestures(
         }
     }
 
-    // The throws: the right hand's swing as the right trigger is let go.
-    let right = places[0].filter(|_| who.is_some() && !menu);
+    // The throws: the hand's swing as its trigger is let go: the right one's,
+    // or the left one's with a grenade in it.
+    let throws = if readied { side } else { 0 };
+    if std::mem::replace(&mut *threw, throws) != throws {
+        *motion = gestures::Motion::default();
+    }
+    let right = places[throws].filter(|_| who.is_some() && !menu);
     let velocity = motion.step(right.map(|(local, _)| local.translation), dt);
     let swing = throw.step(trigger.0, velocity, dt);
     // A grenade is armed once the trigger was held `ARM_S`, and stays so
@@ -1314,12 +1336,13 @@ fn gestures(
     };
     if let Some((amplitude, seconds)) = cue {
         haptics.0.push(vr::Pulse {
-            hand: 0,
+            hand: throws,
             amplitude,
             seconds,
         });
     }
-    let saber = in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
+    // (With the two crossed the sim's thrown one would be the left hand's.)
+    let saber = !each.both_crossed() && in_hands[0].is_some_and(|in_hand| in_hand.blade_spec.is_some());
     let send_left = &mut left.1;
     if let (Some(swing), Some((local, global))) = (swing, right) {
         // Into the world's axes: the play space's turn.
@@ -2439,12 +2462,10 @@ const FADE_S: f32 = 0.3;
 
 /// When the HUD's parts shown a while were last asked for: the action bar's
 /// time left (`bar_shown`, set when an active slot or the feat attack
-/// changes: `scheme::Out::stepped`), and whether a grip is held (the bar
-/// and the minimap show: `scheme::Out::layer`).
+/// changes: `scheme::Out::stepped`).
 #[derive(Resource, Default)]
 struct HudFlash {
     bar: f32,
-    layer: bool,
 }
 
 /// How much is kept whole round the lit status icons (share of the view).
@@ -2769,12 +2790,11 @@ fn feed_panel(
         Res<hands::TwoHanded>,
         Res<hands::GunLine>,
     ),
-    (held, time, mut portraits, mut flash, mut layer_alpha, mut status_seen): (
+    (held, time, mut portraits, mut flash, mut status_seen): (
         Option<Res<crate::play_view::OwnHeld>>,
         Res<Time>,
         Local<(Option<sim::SimId>, f32)>,
         ResMut<HudFlash>,
-        Local<f32>,
         Local<Option<Rect>>,
     ),
 ) {
@@ -2806,11 +2826,6 @@ fn feed_panel(
     };
     let portraits_alpha = shown_for(portraits.1, settings.portraits_shown);
     let bar_alpha = shown_for(flash.bar, settings.bar_shown);
-    // The bar and the minimap show while a grip is held, fading in and out.
-    let toward = if flash.layer { 1.0 } else { 0.0 };
-    *layer_alpha += (toward - *layer_alpha).clamp(-dt / FADE_S, dt / FADE_S);
-    let bar_alpha = bar_alpha.max(*layer_alpha);
-    let map_alpha = *layer_alpha;
     let Ok((composite, projection, place, layers)) = ui.single() else {
         panel.shown = false;
         return;
@@ -3036,8 +3051,8 @@ fn feed_panel(
     } else {
         // The crosshair along the right hand; the quick menu's buttons
         // nowhere (the menu button opens them all); the portraits, the
-        // action bar and the minimap where they were, only a while; the
-        // own bars also copied on the left forearm.
+        // action bar where they were, only a while; the minimap nowhere;
+        // the own bars also copied on the left forearm.
         // Off (`crosshair` 0): the middle cut out all the same, shown nowhere.
         // Classic KOTOR combat: no crosshair (the pointer aims), the
         // portraits, the bar and the minimap always shown (`classic`).
@@ -3048,7 +3063,8 @@ fn feed_panel(
         let (portraits_alpha, bar_alpha, map_alpha) = if classic.on {
             (1.0, 1.0, 1.0)
         } else {
-            (portraits_alpha, bar_alpha, map_alpha)
+            // The minimap: the Commlink's map, and the power wheel's.
+            (portraits_alpha, bar_alpha, 0.0)
         };
         let holes: Vec<Rect> = [map, bar, portraits, quick]
             .into_iter()

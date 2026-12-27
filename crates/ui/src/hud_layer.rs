@@ -146,6 +146,8 @@ struct Placed {
     /// The player plays with a controller, so the action slots stand in a
     /// cross (`hud::bar_cross`).
     cross: bool,
+    /// The VR fork's quick wheel plays: its slots stand in a ring.
+    ring: bool,
     /// How many action slots the HUD shows. The frame round the row is as
     /// wide as they are (`hud::bar_extra`).
     slots: usize,
@@ -551,6 +553,9 @@ impl Hud {
             pictures: self.pictures(vm),
             target_top: target_top(vm),
             cross: vm.pad_playing,
+            ring: vm.vr
+                && !hud::classic(vm)
+                && (vm.hud.as_ref()).is_some_and(|hud| hud.bar.len() == hud::RING_SLOTS),
             slots: vm.hud.as_ref().map_or(0, |hud| hud.bar.len()),
             extras: (vm.hud.as_ref())
                 .map_or([false; 2], |hud| hud.extra().map(|slot| slot.is_some())),
@@ -575,7 +580,7 @@ impl Hud {
             hud::solo_beside_portrait(&mut gui);
         }
         if from.cross {
-            hud::bar_cross(&mut gui);
+            hud::bar_cross(&mut gui, from.ring);
         }
         let (width, height) = gui.frame();
         let placed = PlacedHud {

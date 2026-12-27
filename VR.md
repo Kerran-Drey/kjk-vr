@@ -95,21 +95,23 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - The map floats above your forearm, in the light of its button, and always points to your head. To close it, push the button again or lower your left arm to your hip.
   - The bright points on the map are the notes of the menu's map. Push a point with your right index finger to see its name. Push it again, or push an empty part of the map, to hide the name.
   - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
-- **Quick wheel** (JA rules or Advanced Combat rules): select one of the four elements of the action bar with your left hand.
-  - Hold the left grip and pull the left trigger. The four elements float round your left hand, in the same places as on the HUD.
+- **Quick wheel** (JA rules or Advanced Combat rules, first person and third person): select one of the first five elements of the action bar with your left hand.
+  - Hold the left grip and pull the left trigger. The five elements float in a circle round your left hand, clockwise from the top.
+  - Items and feats show their own picture. A Force power also has a cloud: red for the dark side, blue for the light side, grey for neutral powers.
   - Move your hand onto an element. It grows, its name shows and the controller vibrates. Release the trigger or the grip to select it. If you release them at a different place, the selection does not change.
-  - The left trigger then uses the selected element: a Force power, a feat, a medpac, a mine or anything else. The selected element has a bright ring. A faint element cannot be used now.
+  - The left trigger then uses the selected element: a Force power, a feat, a medpac, a mine or anything else. The selected element has a small bright point below it. A faint element cannot be used now.
   - The left hand releases a two-handed weapon when the wheel opens. Press the left grip on the weapon to hold it again.
-- **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 5 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
-  - Put your empty right hand on an item (the controller vibrates, and its name shows). Hold the right grip and pull the item away. A click tells you that it is in your hand.
+- **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 6 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
+  - You can use your right hand or your left hand, one hand at a time. Put your empty hand on an item (the controller vibrates, and its name shows). Hold the grip of that hand and pull the item away. A click tells you that it is in your hand.
   - The items hang from the front of the belt to your right side.
-  - **Grenades:** hold the right trigger until the controller vibrates strongly (a third of a second). The grenade is now armed and stays armed, also when you release the trigger. To throw it, swing your arm and release the trigger during the swing, or release the grip. The speed and the direction of your swing set the throw. If you release the grip without a swing, the armed grenade falls to the floor. Put the grenade back on the belt to disarm it.
+  - **Grenades:** hold the trigger of the same hand until the controller vibrates strongly (a third of a second). The grenade is now armed and stays armed, also when you release the trigger. To throw it, swing your arm and release the trigger during the swing, or release the grip. The speed and the direction of your swing set the throw. If you release the grip without a swing, the armed grenade falls to the floor. Put the grenade back on the belt to disarm it.
   - **Medpacs and stims** are hologram icons. With one in your hand, move your hand very fast to your body to use it. A red flash and two vibrations tell you that you cannot use it now (for example, a stim is already active).
-  - **Change the item:** put your hand on it, hold the right grip for a moment and move your hand to the side (right: next, left: previous).
-  - **Put it back:** press the right grip at the belt.
+  - **Change the item:** put your hand on it, hold the grip for a moment and move your hand to the side (right: next, left: previous).
+  - **Put it back:** press the grip at the belt.
+  - Your left hand draws a weapon on the right hip, near these items. The nearer of the two counts.
   - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
 - **Arm shields** (on by default): start an energy shield at the arm that wears it.
-  - The icon of the shield is in a hologram circle on the biceps of the arm that wears it. Look at your upper arm with your hands empty, or move your other hand near it, to see the icon. An arm without an energy shield shows nothing.
+  - The icon of the shield is in a hologram circle on the arm that wears it, at the lower end of the biceps, just before the elbow. Look at your upper arm with your hands empty, or move your other hand near it, to see the icon. An arm without an energy shield shows nothing.
   - Use your right hand for the shield on your left arm, and your left hand for the shield on your right arm.
   - Pull the trigger of that hand and move the hand to the circle or through it. One strong vibration: the shield starts.
   - A red circle and two vibrations tell you that it cannot start now (for example, a shield is already active).
@@ -145,7 +147,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Jump / crouch | right stick up / down |
 | Attack | right trigger; with 1:1 blades, swing the saber (an unlit one lights) |
 | Saber throw | right trigger held, swing sideways, let go |
-| Grenade throw | grenade ready: right trigger held, throw, let go |
+| Grenade throw | grenade ready: trigger of that hand held, throw, let go |
 | Saber lock | press the right trigger fast |
 | Two-handed grip | left grip on the right hand's weapon |
 | Use the selected element of the action bar (Force power, item, feat…) | left trigger (not while the left hand holds a gun: the trigger fires it) |
@@ -162,7 +164,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Solo mode | Y (double tap), or the Commlink |
 | Stealth | Y (long press), or the Commlink |
 | Area map | the Commlink (or the menu) |
-| Draw / holster | right hand: right grip on the left hip (set 1) or right shoulder (set 2). Left hand: left grip on the right hip (set 1) or left shoulder (set 2). Pull away to draw, press to holster |
+| Draw / holster | right hand: right grip on the left hip (set 1) or right shoulder (set 2). Left hand: left grip on the right hip (set 1) or left shoulder (set 2). Pull away to draw, press to holster. With **Any hand draws** (VR: Weapons), each hand draws one-handed weapons from all four |
 | Lightsaber on / off | right stick click (tap); right trigger turns it on. With Grip draw Off, the tap holsters and draws |
 | Saber style (staff single/double) | right stick click (long press) |
 | Power wheel | right grip + right trigger |

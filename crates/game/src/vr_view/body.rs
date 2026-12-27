@@ -633,7 +633,12 @@ pub(super) fn reach(
         Res<super::ConsoleHold>,
         Res<super::helmet::Suit>,
     ),
-    (pointing, stills): (Res<Pointing>, Res<super::shoulders::Shoulders>),
+    (pointing, stills, armed, each): (
+        Res<Pointing>,
+        Res<super::shoulders::Shoulders>,
+        Res<super::gestures::Armed>,
+        Res<super::draw_each::Drawn>,
+    ),
 ) {
     changed.put_back(&mut transforms);
     let who = held.as_deref().and_then(|held| held.who);
@@ -643,7 +648,8 @@ pub(super) fn reach(
         nudge.0 = Vec3::ZERO;
         return;
     };
-    // A grenade readied in the own character's hand (`sim`'s pack).
+    // A grenade readied in the own character's hand (`sim`'s pack), and which.
+    let held_by = armed.side;
     let grenade = presented
         .as_deref()
         .zip(who)
@@ -1097,6 +1103,11 @@ pub(super) fn reach(
             // On a blade, the flat view's (`g4r1`'s on a one-ended blade,
             // `g3r1`'s on a staff).
             (false, true) => Some(&arms.gripping[usize::from(places.left_staff)]),
+            // The other hand's weapon in it (`draw_each`): the game's pose
+            // closes that hand, not this one.
+            (true, _) if each.crossed => {
+                Some(&arms.gripping[0]).filter(|fingers| !fingers.is_empty())
+            }
             _ => None,
         };
         // A rigid hand (HK-47's), its parts not skin fingers: round a weapon
@@ -1124,10 +1135,15 @@ pub(super) fn reach(
             }
         }
         // A readied grenade (from when it is chosen, before the trigger arms
-        // it): the right hand open, the grenade in its palm (not the game's
+        // it): that hand open, the grenade in its palm (not the game's
         // fist round it).
+        let open = if left {
+            &arms.fingers
+        } else {
+            &arms.right_fingers
+        };
         let fingers = match fingers {
-            _ if !left && grenade && !arms.right_fingers.is_empty() => Some(&arms.right_fingers),
+            _ if side == held_by && grenade && !open.is_empty() => Some(open),
             fingers => fingers.filter(|_| left),
         };
         if let Some(fingers) = fingers {
@@ -1139,7 +1155,7 @@ pub(super) fn reach(
             }
         }
         // Pointing at the Commlink: the index finger straight.
-        if !left && holding.is_none() && !grenade && pointing.1 > 0.0 {
+        if !left && holding.is_none() && !(grenade && held_by == 0) && pointing.1 > 0.0 {
             for (finger, turn) in &pointing.0 {
                 changed.note(*finger, &transforms);
                 if let Ok(mut local) = transforms.get_mut(*finger) {

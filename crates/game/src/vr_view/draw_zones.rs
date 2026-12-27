@@ -339,7 +339,12 @@ impl Sets {
 
     /// Whether `zone`'s own slot holds a weapon (`Zone::hand`).
     pub(super) fn armed(&self, zone: Zone) -> bool {
-        self.last[self.slots_of(zone)][zone.hand()].is_some()
+        self.item(zone).is_some()
+    }
+
+    /// The item in `zone`'s own slot.
+    pub(super) fn item(&self, zone: Zone) -> Option<u32> {
+        self.last[self.slots_of(zone)][zone.hand()]
     }
 
     /// Whether `zone`'s set holds any weapon.
@@ -450,7 +455,7 @@ pub(super) fn draw_zones(
             )
         });
     // The right hand at the belt takes nothing from here (`belt`).
-    let at_belt = zones.grip == Grip::Free && belt.has_hand();
+    let at_belt = zones.grip == Grip::Free && belt.has_hand(0);
     let hand = grips
         .iter()
         .find(|(_, tracked)| tracked.0 && !at_belt)
