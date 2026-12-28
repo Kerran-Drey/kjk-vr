@@ -87,6 +87,10 @@ pub(super) struct Dispatch {
 pub(super) enum Request {
     Context(ContextKey),
     Dispatch(Box<Dispatch>),
+    /// The player has left FSR: the context of this view
+    /// (`ContextKey::slot`) and its textures are destroyed, so that their
+    /// video memory is freed.
+    Release(u8),
 }
 
 /// The answer to a context request: the key, and the error if the context
@@ -255,6 +259,15 @@ fn run(
                 };
                 if dispatches.send(reply).is_err() {
                     break;
+                }
+            }
+            Request::Release(slot) => {
+                if let Some(mut old) = take(&mut live, slot) {
+                    old.context.destroy();
+                    info!(
+                        "fsr: the context for {}x{} is destroyed, as the player left FSR",
+                        old.key.max_upscale.x, old.key.max_upscale.y
+                    );
                 }
             }
         }

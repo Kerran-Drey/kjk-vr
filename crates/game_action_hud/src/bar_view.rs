@@ -371,7 +371,7 @@ pub fn mod_cast_step(
     pressed: bool,
     held: bool,
     waiting: bool,
-) -> Option<Result<BarUse, crate::wheel_view::Due>> {
+) -> Option<Result<BarUse, Box<crate::wheel_view::Due>>> {
     let row = power_row_by_label(level, power_label)?;
     let content = Content::Power(row);
     with_bar(snapshot, seat, level, |means, rules| {
@@ -380,7 +380,8 @@ pub fn mod_cast_step(
         let busy = !crate::wheel_view::ready(content, means.fighter, means.now_ms);
         let shapes = sim::combat::force::Shapes::of(rules.library);
         if pressed && usable && queues(content, shapes) && (waiting || busy) {
-            return Err(crate::wheel_view::Due::new(content, means, target, None));
+            let due = crate::wheel_view::Due::new(content, means, target, None);
+            return Err(Box::new(due));
         }
         let hand = means.fighter.hand;
         Ok(slot_use(
@@ -609,7 +610,7 @@ pub(crate) fn use_bar(
                 }
                 Some(Err(due)) => {
                     if let Some(wheel) = wheel.as_mut() {
-                        wheel.queue(due);
+                        wheel.queue(*due);
                         *queued_mod = Some(idx);
                     }
                 }

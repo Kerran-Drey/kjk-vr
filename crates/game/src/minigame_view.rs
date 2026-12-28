@@ -53,7 +53,7 @@ use crate::heat_haze::HeatHazeMaterial;
 use crate::lifecycle::Installer;
 use crate::lifecycle_view::SceneCamera;
 use crate::model_spawn::{Batch, SpawnModels};
-use crate::scene::{PrimaryScene, SceneRoot, game_to_bevy};
+use crate::scene::{PrimaryScene, RenderOrigin, SceneRoot, game_to_bevy, to_bevy_world};
 use crate::sim_host::{OwnSeat, PresentedSnapshot, SceneSwap};
 use crate::sound::{Added, Cue, Cues, Forget, Hold, Loops};
 use crate::viewer;
@@ -872,12 +872,12 @@ pub(crate) fn draw(
     mut transforms: Query<&mut Transform>,
     mut visibility: Query<&mut Visibility>,
     mut cameras: Query<(Entity, &mut Projection), SceneCamera>,
-    (mut facts, dump_due, own, spread): (
+    (mut facts, dump_due, spread): (
         ResMut<console::DumpFacts>,
         Res<console::DumpDue>,
-        Option<Res<OwnSeat>>,
         Option<Res<HudSpread>>,
     ),
+    (own, origin): (Option<Res<OwnSeat>>, Option<Res<RenderOrigin>>),
     (seat_asked, seat_at): (Option<Res<SwoopSeat>>, Option<ResMut<SeatAt>>),
 ) {
     let view = &mut *view;
@@ -1178,7 +1178,10 @@ pub(crate) fn draw(
             continue;
         };
         if let Ok(mut transform) = transforms.get_mut(entity) {
-            *transform = Transform::from_matrix(Mat4::from_quat(game_to_bevy()) * hook);
+            *transform = Transform {
+                translation: to_bevy_world(hook.w_axis.truncate(), origin.as_deref()),
+                ..Transform::from_matrix(Mat4::from_quat(game_to_bevy()) * hook)
+            };
         }
         if rules.view_angle > 0.0 {
             perspective.fov = rules.view_angle.to_radians();

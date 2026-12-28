@@ -24,7 +24,7 @@ use sp_fidelity::fsr3upscaler::{
 };
 
 use super::worker::{self, ContextKey, ContextReply, Dispatch, DispatchReply, Request};
-use super::{Fsr, FsrStarting, FsrStatus};
+use super::{Contexts, Fsr, FsrStarting, FsrStatus};
 
 /// Timestamp pairs FSR's passes can write in a frame (`KJK_PASS_TIMES=1`).
 const TIMED_PASSES: u32 = 24;
@@ -89,8 +89,7 @@ impl Plugin for FsrPlugin {
             state: Mutex::new(WorkerState {
                 contexts,
                 dispatches,
-                asked: Default::default(),
-                ready: Default::default(),
+                known: Default::default(),
                 attempt: 0,
                 said_waiting: false,
                 errors: 0,
@@ -135,10 +134,9 @@ struct FsrWorker {
 struct WorkerState {
     contexts: Receiver<ContextReply>,
     dispatches: Receiver<DispatchReply>,
-    /// The context last asked for, for each view (`ContextKey::slot`).
-    asked: std::collections::HashMap<u8, ContextKey>,
-    /// The context the thread has made, for each view.
-    ready: std::collections::HashMap<u8, ContextKey>,
+    /// The contexts asked for and made, for each view (`ContextKey::slot`:
+    /// the window's, and a headset's eyes).
+    known: [Contexts<ContextKey>; SLOTS],
     /// The attempt at FSR the requests are for (`FsrStatus::retry`).
     attempt: u32,
     said_waiting: bool,
@@ -155,11 +153,11 @@ impl WorkerState {
     fn take_contexts(&mut self, status: &FsrStatus) -> bool {
         let mut built = false;
         while let Ok((key, made)) = self.contexts.try_recv() {
+            if !self.known[usize::from(key.slot)].answered(key, made.is_ok()) {
+                continue;
+            }
             match made {
-                Ok(()) => {
-                    self.ready.insert(key.slot, key);
-                    built = true;
-                }
+                Ok(()) => built = true,
                 Err(error) => status.fail(true, error),
             }
         }
@@ -169,26 +167,42 @@ impl WorkerState {
     /// Asks the thread for the context `key` names, unless it was asked
     /// for last for that view.
     fn ask(&mut self, requests: &Sender<Request>, status: &FsrStatus, key: ContextKey) {
-        if self.asked.get(&key.slot) == Some(&key) {
+        if !self.known[usize::from(key.slot)].ask(key) {
             return;
         }
-        self.asked.insert(key.slot, key);
         self.said_waiting = false;
         if requests.send(Request::Context(key)).is_err() {
             status.fail(true, STOPPED.into());
         }
     }
+
+    /// Tells the thread to destroy the context of the view `slot` when the player has not
+    /// chosen FSR and no camera draws with FSR or waits for it.
+    fn let_go(&mut self, requests: &Sender<Request>, slot: usize, chosen: bool, in_use: bool) {
+        if self.known[slot].let_go(chosen, in_use) {
+            // A thread that has stopped keeps no context.
+            let _ = requests.send(Request::Release(slot as u8));
+        }
+    }
 }
+
+/// The views FSR can draw for (`ContextKey::slot`): the window's camera and
+/// a headset's two eyes.
+const SLOTS: usize = 3;
 
 /// The failure of a thread that is gone.
 const STOPPED: &str = "the FSR thread has stopped";
 
-/// Window size and FSR scale extracted during splash/menu so the FSR worker
-/// thread can build its context before the first module scene camera spawns.
-#[derive(Resource, Clone, Copy)]
-struct FsrPrewarm {
-    window: UVec2,
-    scale: crate::temporal::Scale,
+/// Whether the player has chosen FSR. While FSR is chosen, outside a
+/// headless run, it also has the window size and FSR scale, so that the FSR
+/// thread can make its context during the splash or a menu, before the
+/// first scene camera spawns.
+#[derive(Resource, Clone, Copy, Default)]
+struct FsrChoice {
+    chosen: bool,
+    /// A headset's eye has FSR.
+    eyes: bool,
+    prewarm: Option<(UVec2, crate::temporal::Scale)>,
 }
 
 #[allow(clippy::type_complexity)]
@@ -207,22 +221,29 @@ fn extract(
     let mirrored = mirroring.as_deref().is_some_and(|m| m.0);
     #[cfg(not(feature = "vr"))]
     let mirrored = false;
-    if !mirrored
-        && !headless.as_deref().is_some_and(|h| h.0)
-        && let Some(display) = display.as_deref()
-        && let crate::temporal::Antialias::Upscale(crate::temporal::Upscaler::Fsr, scale) =
-            crate::temporal::chosen(display)
-        && let Some(window) = windows.iter().next()
-        && window.physical_width() >= 2
-        && window.physical_height() >= 2
-    {
-        commands.insert_resource(FsrPrewarm {
-            window: UVec2::new(window.physical_width(), window.physical_height()),
-            scale,
+    let scale = display
+        .as_deref()
+        .and_then(|display| match crate::temporal::chosen(display) {
+            crate::temporal::Antialias::Upscale(crate::temporal::Upscaler::Fsr, scale) => {
+                Some(scale)
+            }
+            _ => None,
         });
-    } else if mirrored {
-        commands.remove_resource::<FsrPrewarm>();
-    }
+    let prewarm = scale
+        .filter(|_| !mirrored && !headless.as_deref().is_some_and(|h| h.0))
+        .and_then(|scale| {
+            let window = windows.iter().next()?;
+            let size = UVec2::new(window.physical_width(), window.physical_height());
+            (size.x >= 2 && size.y >= 2).then_some((size, scale))
+        });
+    // A headset's eyes may have FSR by the VR settings alone. A camera that
+    // does not draw for a while keeps its context.
+    let eyes = (cameras.iter()).any(|(_, _, fsr, _)| fsr.is_some_and(|fsr| fsr.slot != 0));
+    commands.insert_resource(FsrChoice {
+        chosen: scale.is_some(),
+        eyes,
+        prewarm,
+    });
     for (entity, camera, fsr, starting) in &cameras {
         let Ok(mut render) = commands.get_entity(entity) else {
             continue;
@@ -332,7 +353,7 @@ fn prepare(
     frame: Res<FrameCount>,
     worker: Option<Res<FsrWorker>>,
     status: Res<FsrStatus>,
-    prewarm: Option<Res<FsrPrewarm>>,
+    choice: Option<Res<FsrChoice>>,
     disk_cache: Option<Res<crate::pipeline_disk_cache::SharedPipelineCache>>,
     starting: Query<(&ExtractedView, &FsrStarting), Without<Fsr>>,
     mut views: Query<(
@@ -357,26 +378,26 @@ fn prepare(
     let attempt = status.attempt();
     if state.attempt != attempt {
         state.attempt = attempt;
-        state.asked.clear();
-        state.ready.clear();
+        state.known.iter_mut().for_each(Contexts::forget);
     }
     if state.take_contexts(&status)
         && let Some(cache) = disk_cache.as_deref()
     {
         cache.save_async();
     }
-    if starting.is_empty()
-        && views.is_empty()
-        && state.asked.is_empty()
-        && let Some(prewarm) = prewarm.as_deref()
+    let choice = choice.map_or_else(FsrChoice::default, |choice| *choice);
+    let mut in_use = [false; SLOTS];
+    in_use[0] = !starting.is_empty();
+    for (_, _, fsr, ..) in &views {
+        in_use[usize::from(fsr.slot)] = true;
+    }
+    if in_use == [false; SLOTS]
+        && state.known.iter().all(|known| known.asked.is_none())
+        && let Some((window, scale)) = choice.prewarm
     {
-        let drawn = crate::upscale::drawn(prewarm.window, prewarm.scale.share());
-        if prewarm.window.x >= 2 && prewarm.window.y >= 2 && drawn.x >= 2 && drawn.y >= 2 {
-            state.ask(
-                &worker.requests,
-                &status,
-                context_key(prewarm.window, drawn, 0),
-            );
+        let drawn = crate::upscale::drawn(window, scale.share());
+        if drawn.x >= 2 && drawn.y >= 2 {
+            state.ask(&worker.requests, &status, context_key(window, drawn, 0));
         }
     }
     for (view, starting) in &starting {
@@ -403,7 +424,7 @@ fn prepare(
         }
         let key = context_key(window, drawn, fsr.slot);
         state.ask(&worker.requests, &status, key);
-        let ready_here = state.ready.get(&fsr.slot) == Some(&key);
+        let ready_here = state.known[usize::from(fsr.slot)].ready == Some(key);
         if ready_here {
             match size {
                 Some(mut size) if size.0 != drawn => size.0 = drawn,
@@ -440,19 +461,19 @@ fn prepare(
             }
         }
     }
+    for (slot, in_use) in in_use.into_iter().enumerate() {
+        let chosen = choice.chosen || (slot != 0 && choice.eyes);
+        state.let_go(&worker.requests, slot, chosen, in_use);
+    }
     // Ready when the window's context is (or, with FSR on the eyes alone,
     // every context asked for).
-    let ready = match state.asked.get(&0) {
-        Some(key) => state.ready.get(&0) == Some(key),
-        None => {
-            !state.asked.is_empty()
-                && state
-                    .asked
-                    .iter()
-                    .all(|(slot, key)| state.ready.get(slot) == Some(key))
-        }
+    let mut asked = state.known.iter().filter(|known| known.asked.is_some());
+    let ready = match state.known[0].asked {
+        Some(_) => state.known[0].is_ready(),
+        None => asked.clone().count() > 0 && asked.all(Contexts::is_ready),
     };
     status.set_ready(ready);
+    status.set_holds_context(state.known.iter().any(|known| known.held));
 }
 
 type FsrViewItems<'a> = (
@@ -495,7 +516,7 @@ fn upscale(
         return;
     }
     let key = context_key(window, drawn.0, fsr.slot);
-    if state.ready.get(&fsr.slot) != Some(&key) || state.asked.get(&fsr.slot) != Some(&key) {
+    if !state.known[usize::from(fsr.slot)].ready_for(key) {
         if !state.said_waiting {
             state.said_waiting = true;
             info!(
