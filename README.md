@@ -49,7 +49,7 @@ in any release.**
 4. Put the headset on. The menus float in front of you. Point at them with the right controller and pull the trigger or press A to choose.
 5. To switch from third person into first person VR mode, long-press the menu button.
 
-kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk vr.exe`, which is written on first start. If you have issues with your game not launching, try first to download the regular [kjk launcher]([url](https://kjkengine.com/) and run it once.
+kjk VR uses kjk's settings and saves folder (`%APPDATA%\kjk`). Its own settings are in **`vr.ini`**, next to `kjk vr.exe`, which is written on first start. If you have issues with your game not launching, try first to download the regular [kjk launcher](https://kjkengine.com/) and run it once.
 
 
 ## KJK VR Features
@@ -103,17 +103,17 @@ Choose one of three body modes:
 - **Forearm HUD:** On your left forearm, you find your health and Force bars, as well as pressable buttons to enable stealth mode, solo mode, and bringing up a holo-map of your current area
 - **Power Wheel:** pressing right grip and right trigger on any controller opens the power wheel, where you can select any item or force power your character has.
 - **Action Wheel:** configure your action bar wheel from the ingame menu (feats), adding feats, force powers or items. While playing, press left grip and left trigger at the same time: Your action wheel opens around your left hand. Move your hand over one of the elements and let go of left grip and trigger. This is now your active element, and pressing left trigger activates it (e.g. firing a force power, using a medpack, readying a grenade)
-- **Utility Belt:** in addition to your action wheel, in the same menu you can also put items onto your utility belt. These items will then appear on your belt. To use one, use grip on either hand while hovering over an item and pull it away. Sort through the available items of a type (e.g. grenades) by holding your hand over the belt zone and pressing trigger. You can then use grenades as usual (holding right trigger, throw and release), and activate med- and stimpacks by pulling them fast towards your body.
+- **Utility Belt:** in addition to your action wheel, in the same menu you can also put items onto your utility belt. These items will then appear on your belt. To use one, use grip on either hand while hovering over an item and pull it away. Sort through the available items of a type (e.g. grenades) by holding your hand over the belt zone and pressing trigger. You can then use grenades as usual (hold the trigger of the hand that holds the grenade, throw and release), and activate med- and stimpacks by pulling them fast towards your body.
 - **Shoulder Shield Activation**: if you have a shield equipped on one or both of your shoulders, you can activate it by hovering your hand over your bicep, and pressing the holo-button that pops up by holding trigger.
 - **Consoles:** terminals, slicing, camera feeds and pazaak appear as a console in front of you. You use terminals from where you stand: if one is out of reach, walk up to it.
 - **Flat or 3D Scenes & Dialogues:** You have two options when it comes to how you want to see cutscenes and dialogue interactions. The default is to have scenes play around you in 3D, with dialogue showing in a floating box (you have settings to adjust where this box is placed, how translucent it is, text size, etc.). The second option is to have cutscenes and dialogue play out in a flat window in front of you. Movie cutscenes always play in flat.
 
 ### Settings
-Everything VR-specific (about 140 settings) can be set in the game:
+Everything VR-specific (about 175 settings) can be set in the game:
 - **Options → Gameplay → Virtual Reality**, in the main menu and in the in-game menu;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting is explained in a description box. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes and locks, Menu panel and HUD, Body Interfaces, Consoles and talk, Scenes and minigames, and Headset image. Each setting is explained in a description box. **Default** puts a page back to its defaults.
 
 ## Controls (Meta Touch)
 
@@ -167,7 +167,7 @@ The pages are Comfort, Body and hands, Weapons, VR combat, Force Gestures, Foes 
 
 ## Known issues & limitations (alpha)
 
-- Crash in combat if a gamepad is connected: If your PC is connected to a gamepad or virtual gamepad, the game can CTD in combat.[Fixed as of 0.25.-vr.1, please report if it still occurs]
+- Crash in combat if a gamepad is connected: If your PC is connected to a gamepad or virtual gamepad, the game can CTD in combat. [Fixed as of v0.25.0-vr.1, please report if it still occurs]
 - Limited advanced graphics support: No raytraced shadows in the headset.
 - When loading a save, your player body may be turned in the wrong direction initially. You can reset this quickly by switching to third party camera and back.
 - In hands-only and weapons-only modes the hands' lighting may flicker.
@@ -191,7 +191,7 @@ In regular kjk, these feats unlock the game's different saber styles. In VR firs
 
 - **kjk** by the kjk contributors (MIT License), which this fork builds on. All of kjk's credits apply: see `NOTICE.txt`.
 - **bevy_oxr** (OpenXR for Bevy) by its contributors (MIT / Apache-2.0).
-- **The Khronos OpenXR loader**, linked into `kjk.exe` (Apache-2.0).
+- **The Khronos OpenXR loader**, linked into `kjk vr.exe` (Apache-2.0).
 - **Jedi Academy VR (JKXR)** by Team Beef was an inspiration and a reference for how VR lightsaber play and Touch controls can work. No code from it is included: see `NOTICE.txt`.
 - The VR fork's code was written with Claude (Anthropic) as the programming assistant.
 
