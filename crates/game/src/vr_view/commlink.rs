@@ -1242,7 +1242,11 @@ mod tests {
 
     #[test]
     fn the_buttons_show_with_the_arm_held_as_a_watch_is_read() {
-        let settings = VrSettings::default();
+        // On the arm's upper side.
+        let settings = VrSettings {
+            commlink_roll: 0.0,
+            ..VrSettings::default()
+        };
         let head = Vec3::new(0.0, 1.7, 0.0);
         // The left arm across the chest, the back of the hand up: the
         // controller points to the right.
@@ -1255,6 +1259,11 @@ mod tests {
         assert!((arm.rotation * Vec3::X).x > 0.99);
         assert!((arm.rotation * Vec3::Y).z < -0.99);
         assert!((arm.rotation * Vec3::Z).y > 0.99);
+        // Round the arm, as by default: with the arm turned to the eyes as far.
+        let turned = aim.rotation * Quat::from_rotation_z(-25f32.to_radians());
+        let round = aim.with_rotation(turned) * on_arm(&VrSettings::default());
+        let to_it = (round.translation - head).normalize();
+        assert!(looked_at(&round, head, to_it) > 0.9);
         // Looked past, or the arm turned over: gone.
         assert!(looked_at(&arm, head, Vec3::NEG_Z) < READY / 2.0);
         let over = aim.with_rotation(aim.rotation * Quat::from_rotation_z(std::f32::consts::PI));

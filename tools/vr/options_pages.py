@@ -63,7 +63,7 @@ PAGES = [
    ("->","Force gestures","options_vr_gestures"),
    ("->","Foes and locks","options_vr_foes"),
    ("->","Menu panel and HUD","options_vr_hud"),
-   ("->","Forearm HUD","options_vr_wrist"),
+   ("->","Body Interfaces","options_vr_wrist"),
    ("->","Consoles and talk","options_vr_talk"),
    ("->","Scenes and minigames","options_vr_scenes"),
    ("->","Headset image","options_vr_image"),
@@ -220,7 +220,7 @@ PAGES = [
    x("map_scale","Minimap",0.5,3.0,0.1,1),
    named("enemy_bars","Foe bars",[(0,"Hidden")]+[(round(v,2),f"{v:.2f} x") for v in rng(0.25,3.0,0.05)]),
  ]),
- ("options_vr_wrist","VR_WRIST","VR: Forearm HUD",[
+ ("options_vr_wrist","VR_WRIST","VR: Body Interfaces",[
    ("#","Forearm HUD"),
    tog("wrist_hud","Forearm HUD"),
    m("vitals_length","Size",0.04,0.3,0.01),

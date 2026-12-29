@@ -11,7 +11,7 @@ const VR_TITLE: [Line; 12] = [
     Line { name: Ours("Force gestures"), help: Ours(""), kind: LineKind::Open("options_vr_gestures") },
     Line { name: Ours("Foes and locks"), help: Ours(""), kind: LineKind::Open("options_vr_foes") },
     Line { name: Ours("Menu panel and HUD"), help: Ours(""), kind: LineKind::Open("options_vr_hud") },
-    Line { name: Ours("Forearm HUD"), help: Ours(""), kind: LineKind::Open("options_vr_wrist") },
+    Line { name: Ours("Body Interfaces"), help: Ours(""), kind: LineKind::Open("options_vr_wrist") },
     Line { name: Ours("Consoles and talk"), help: Ours(""), kind: LineKind::Open("options_vr_talk") },
     Line { name: Ours("Scenes and minigames"), help: Ours(""), kind: LineKind::Open("options_vr_scenes") },
     Line { name: Ours("Headset image"), help: Ours(""), kind: LineKind::Open("options_vr_image") },
@@ -401,7 +401,7 @@ const VR_PAGES: [Spec; 13] = [
         name: "options_vr_wrist",
         layout: "optfeedback",
         roles: &[
-            ("LBL_TITLE", Text("VR: Forearm HUD")),
+            ("LBL_TITLE", Text("VR: Body Interfaces")),
             ("LB_OPTIONS", List(&VR_WRIST)),
             ("BTN_DEFAULT", Defaults),
             ("BTN_BACK", Back),

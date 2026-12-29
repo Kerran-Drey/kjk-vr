@@ -94,7 +94,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - From the elbow to the hand: area map, stealth mode, solo mode. A button that is on is brighter. A red flash and two vibrations tell you that the button cannot be used now (for example, no stealth unit, or an area without a map).
   - The map floats above your forearm, in the light of its button, and always points to your head. To close it, push the button again or lower your left arm to your hip.
   - The bright points on the map are the notes of the menu's map. Push a point with your right index finger to see its name. Push it again, or push an empty part of the map, to hide the name.
-  - If your controllers hit each other, increase **Buttons back** (VR: Forearm HUD). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
+  - If your controllers hit each other, increase **Buttons back** (VR: Body Interfaces). If your sleeve hides the buttons, increase **Above sleeve**. **Color** makes the Commlink always blue or always green (default: blue in KOTOR 1, green in KOTOR 2). With **Commlink** set to Off, the stealth and solo icons show on your forearm as before.
 - **Quick wheel** (JA rules or Advanced Combat rules, first person and third person): select one of the first five elements of the action bar with your left hand.
   - Hold the left grip and pull the left trigger. The five elements float in a circle just above your left hand, clockwise from the top. The circle opens where your hand is when you press the second of the two buttons, and it stays there.
   - Items and feats show their own picture. A Force power also has a cloud: red for the dark side, blue for the light side, grey for neutral powers.
@@ -110,7 +110,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
   - **Change the item:** put your hand on it and press the trigger of that hand. Each press shows the next item of that kind. A light vibration tells you that you have only one kind.
   - **Put it back:** press the grip at the belt.
   - The weapon zones at the hips start beside the outer items. The nearer of the two counts.
-  - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
+  - Cannot see the items when you look down? Increase **Belt away** (VR: Body Interfaces).
 - **Arm shields** (on by default): start an energy shield at the arm that wears it.
   - The icon of the shield is in a hologram circle on the arm that wears it, at the lower end of the biceps, just before the elbow, on the side of your body. To see the icon, move your other hand to it: it shows only when that hand is very near. An arm without an energy shield shows nothing.
   - Use your right hand for the shield on your left arm, and your left hand for the shield on your right arm.
@@ -124,7 +124,7 @@ Everything VR-specific (about 150 settings) can be set in the game:
 - **Options → Gameplay → Virtual Reality**, from the main menu and in play;
 - or by editing `vr.ini`. The game picks up changes while running.
 
-The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Forearm HUD, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
+The pages are Comfort, Body and hands, Weapons, VR combat, Force gestures, Foes and locks, Menu panel and HUD, Body Interfaces, Consoles and talk, Scenes and minigames, and Headset image. Each setting's description box explains it. **Default** puts a page back to its defaults.
 
 **Upscaling** (Headset image page) makes the headset faster on a weaker graphics card: the eyes draw smaller and an upscaler brings them back to the headset's size. **Upscaler**: Off (the default) draws the eyes at full size, as before. Same as window follows Options → Graphics → Anti-aliasing and Upscaling: FSR there is FSR in the headset at the same size, kjk's own upscaler is kjk's own, DLSS is drawn by kjk's own (the eyes cannot use DLSS), Ultra Performance becomes Performance, and MSAA, TAA or DLAA leave the eyes at full size. Off, kjk's own or AMD FSR set the headset apart from the window, at **Eye size** (Quality two thirds of each side, Balanced 58%, Performance half). FSR falls back to kjk's own if it fails. While a headset is in use, the Graphics page's Anti-aliasing help says which of the two the headset follows (the window then shows the headset's view, so the window's own upscaling has nothing to draw). The menus and the HUD stay sharp: they draw after the upscaling. Smaller is faster but softer, and fast head turns can show faint trails.
 

@@ -583,7 +583,7 @@ const KEYS: [Key; 181] = [
     Key {
         name: "vitals_lift",
         about: "The distance between your forearm and the bars on it (metres; 0 = directly on the sleeve). Increase this value if your sleeve hides the bars.",
-        default: 0.004,
+        default: -0.004,
         range: (-0.03, 0.1),
         field: |s| &mut s.vitals_lift,
     },
@@ -611,7 +611,7 @@ const KEYS: [Key; 181] = [
     Key {
         name: "commlink_rest",
         about: "How clearly you see the Commlink buttons when you do not look at your forearm (0 = not visible; 1 = solid). A button that is on is always easier to see.",
-        default: 0.06,
+        default: 0.0,
         range: (0.0, 1.0),
         field: |s| &mut s.commlink_rest,
     },
@@ -625,7 +625,7 @@ const KEYS: [Key; 181] = [
     Key {
         name: "commlink_size",
         about: "The size of each Commlink button (metres).",
-        default: 0.035,
+        default: 0.03,
         range: (0.02, 0.08),
         field: |s| &mut s.commlink_size,
     },
@@ -639,21 +639,21 @@ const KEYS: [Key; 181] = [
     Key {
         name: "commlink_lift",
         about: "The distance between your forearm and the Commlink buttons (metres; 0 = directly on the sleeve). Increase this value if your sleeve hides the buttons.",
-        default: 0.006,
+        default: 0.0,
         range: (-0.03, 0.1),
         field: |s| &mut s.commlink_lift,
     },
     Key {
         name: "commlink_roll",
         about: "The position of the Commlink buttons around your forearm (degrees; 0 = the upper side).",
-        default: 0.0,
+        default: -25.0,
         range: (-180.0, 180.0),
         field: |s| &mut s.commlink_roll,
     },
     Key {
         name: "commlink_map",
         about: "The width of the Commlink map (metres).",
-        default: 0.28,
+        default: 0.32,
         range: (0.1, 0.8),
         field: |s| &mut s.commlink_map,
     },
