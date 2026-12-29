@@ -66,6 +66,9 @@ pub struct UiComposite {
     /// world alone with the brightness still applied (a photo mode
     /// screenshot: `photo_mode::bare_shot`).
     pub bare: bool,
+    /// The window mirrors a headset's eye (the VR fork): frame generation,
+    /// which draws the screens over the finished window, leaves them out.
+    pub mirrored: bool,
     /// The world drawn this frame is kept as a still, for the frames it
     /// rests behind a docked menu (`ui_view::rest_scene`).
     pub keep_world: bool,
@@ -152,6 +155,7 @@ impl UiComposite {
             tint: [0.0; 3],
             held: false,
             bare: false,
+            mirrored: false,
             keep_world: false,
             show_still: false,
             docked: false,
@@ -518,11 +522,13 @@ fn composite(
     #[cfg(feature = "fsr")]
     if fg_hudless {
         if let Some(fg_ui) = fg_ui.as_deref() {
-            fg_ui.set(Some(crate::frame_gen::ComposeUiInputs {
-                screens: wgpu::Texture::clone(&drawn.screens.texture),
-                previous: wgpu::Texture::clone(&drawn.previous.texture),
-                settings: composite.settings(0.0),
-            }));
+            fg_ui.set(
+                (!composite.mirrored).then(|| crate::frame_gen::ComposeUiInputs {
+                    screens: wgpu::Texture::clone(&drawn.screens.texture),
+                    previous: wgpu::Texture::clone(&drawn.previous.texture),
+                    settings: composite.settings(0.0),
+                }),
+            );
         }
         return;
     }

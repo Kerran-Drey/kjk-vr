@@ -1,7 +1,8 @@
 //! The window as a mirror of the headset: while a headset session runs
 //! (and the game asks for it, `WindowMirror`), a camera of ours draws the
-//! right eye's picture into the window, whole and as tall as the window,
-//! black at its sides, after the eyes are drawn. The game's own window
+//! right eye's picture into the window after the eyes are drawn. The
+//! picture fills the window; what does not fit its shape is cut off, as much
+//! above the way the eye looks as below it where it can. The game's own window
 //! camera then needs to draw almost nothing (`vr_view` gives it a few
 //! pixels in the corner, which ours draws over); its schedule still runs,
 //! for the work every view reads (the traced light's probe volume).
@@ -29,7 +30,11 @@ use bevy::render::texture::ManualTextureViews;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::Shader;
-use bevy_mod_openxr::{openxr_session_running, render::XR_TEXTURE_INDEX, resources::OxrFrameState};
+use bevy_mod_openxr::{
+    openxr_session_running,
+    render::XR_TEXTURE_INDEX,
+    resources::{OxrFrameState, OxrViews},
+};
 
 const SHADER: Handle<Shader> = uuid_handle!("5d0f7c3a-8b14-4e6f-a2c9-71e3b4d8f026");
 
@@ -200,24 +205,38 @@ fn report_camera(
     }
 }
 
-/// Where in a target of `target` pixels a picture of `picture` pixels
-/// stands whole, as tall or as wide as it fits, in the middle: its corner
-/// and size.
-fn fitted(picture: UVec2, target: UVec2) -> Option<(Vec2, Vec2)> {
+/// Where a picture of `picture` pixels stands to fill a target of `target`
+/// pixels: its corner (at or before the target's) and size. `ahead`: the
+/// point of the picture (0 to 1 from its top left) that stands in the
+/// target's middle, or as near it as leaves no edge bare.
+fn filling(picture: UVec2, target: UVec2, ahead: Vec2) -> Option<(Vec2, Vec2)> {
     if picture.x == 0 || picture.y == 0 || target.x == 0 || target.y == 0 {
         return None;
     }
     let (picture, target) = (picture.as_vec2(), target.as_vec2());
-    let scale = (target.x / picture.x).min(target.y / picture.y);
+    let scale = (target.x / picture.x).max(target.y / picture.y);
     let size = picture * scale;
-    Some(((target - size) * 0.5, size))
+    let corner = (target * 0.5 - size * ahead).clamp((target - size).min(Vec2::ZERO), Vec2::ZERO);
+    Some((corner, size))
+}
+
+/// The point of an eye's picture (0 to 1 from its top left) straight ahead
+/// of it, from the angles its view reaches (radians: left and down negative).
+fn straight_ahead([left, right, up, down]: [f32; 4]) -> Vec2 {
+    let [left, right, up, down] = [left, right, up, down].map(f32::tan);
+    let point = Vec2::new(-left / (right - left), up / (up - down));
+    if point.is_finite() {
+        point.clamp(Vec2::ZERO, Vec2::ONE)
+    } else {
+        Vec2::splat(0.5)
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw(
     view: ViewQuery<(&ViewTarget, &ExtractedCamera)>,
     views: Res<ManualTextureViews>,
-    frame: Option<Res<OxrFrameState>>,
+    (frame, looks): (Option<Res<OxrFrameState>>, Option<Res<OxrViews>>),
     fullscreen: Option<Res<FullscreenShader>>,
     cache: Res<PipelineCache>,
     (mut pipeline, mut made, mut was): (
@@ -281,11 +300,23 @@ fn draw(
     let device = ctx.render_device().clone();
     let mut drawn = false;
     let size = camera.physical_target_size.unwrap_or(UVec2::ZERO);
-    let fit = eye.and_then(|eye| fitted(eye.size, size));
+    let ahead = looks
+        .as_deref()
+        .and_then(|looks| looks.0.get(EYE as usize))
+        .map(|view| view.fov)
+        .map_or(Vec2::splat(0.5), |fov| {
+            straight_ahead([
+                fov.angle_left,
+                fov.angle_right,
+                fov.angle_up,
+                fov.angle_down,
+            ])
+        });
+    let fit = eye.and_then(|eye| filling(eye.size, size, ahead));
     let mut out = out;
     if ready.is_some() && fit.is_some() {
-        // Black at the sides, whatever the window's camera left there: the
-        // view clears the window for its first camera only.
+        // Nothing of the window's camera left: the view clears the window for
+        // its first camera only.
         out.ops.load = LoadOp::Clear(LinearRgba::BLACK.into());
     }
     {
@@ -352,17 +383,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_eye_stands_whole_in_the_middle_of_the_window() {
-        // A tall eye in a wide window: as tall as it, black at its sides.
-        let (corner, size) = fitted(UVec2::new(3040, 3100), UVec2::new(1920, 1080)).unwrap();
-        assert!((size.y - 1080.0).abs() < 1e-3, "{size}");
-        assert!((size.x - 3040.0 * 1080.0 / 3100.0).abs() < 1e-3, "{size}");
-        assert!((corner.x - (1920.0 - size.x) / 2.0).abs() < 1e-3);
-        assert_eq!(corner.y, 0.0);
-        // A wide eye in a tall window: as wide as it.
-        let (corner, size) = fitted(UVec2::new(2000, 1000), UVec2::new(800, 1200)).unwrap();
-        assert!((size.x - 800.0).abs() < 1e-3 && (size.y - 400.0).abs() < 1e-3);
-        assert_eq!(corner, Vec2::new(0.0, 400.0));
-        assert!(fitted(UVec2::ZERO, UVec2::new(1, 1)).is_none());
+    fn the_eye_fills_the_window_whatever_its_shape() {
+        let eye = UVec2::new(2444, 2940);
+        for window in [(1920, 1080), (1680, 1050), (1080, 1920), (3440, 1440)] {
+            let window = UVec2::from(window);
+            for ahead in [
+                Vec2::splat(0.5),
+                Vec2::new(0.45, 0.4),
+                Vec2::ZERO,
+                Vec2::ONE,
+            ] {
+                let (corner, size) = filling(eye, window, ahead).unwrap();
+                let end = corner + size;
+                let bare =
+                    corner.max_element() > 0.01 || (window.as_vec2() - end).max_element() > 0.01;
+                assert!(!bare, "{window} {ahead}: {corner} to {end}");
+                // Not stretched.
+                assert!((size.x / size.y - 2444.0 / 2940.0).abs() < 1e-3);
+            }
+        }
+        // Straight ahead is the window's middle where the picture reaches.
+        let (corner, size) = filling(eye, UVec2::new(1920, 1080), Vec2::new(0.5, 0.4)).unwrap();
+        assert!((corner.y + size.y * 0.4 - 540.0).abs() < 0.01);
+        assert!(filling(UVec2::ZERO, UVec2::ONE, Vec2::ZERO).is_none());
+    }
+
+    #[test]
+    fn straight_ahead_is_where_the_views_angles_part() {
+        let even = straight_ahead([-0.8, 0.8, 0.7, -0.7]);
+        assert!((even - Vec2::splat(0.5)).length() < 1e-5, "{even}");
+        // More to see below than above: ahead is above the middle.
+        assert!(straight_ahead([-0.8, 0.8, 0.7, -0.9]).y < 0.45);
+        assert_eq!(straight_ahead([0.0; 4]), Vec2::splat(0.5));
     }
 }

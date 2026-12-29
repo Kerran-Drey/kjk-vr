@@ -268,6 +268,9 @@ pub struct VrPanel {
     pub pointer_image: Option<Handle<Image>>,
     pub aspect: f32,
     pub focus: bool,
+    /// No dark backing behind the pieces while it has focus: they are boxes
+    /// with the world between them, not a whole screen.
+    pub bare: bool,
     pub shown: bool,
     /// Where each mount off the panel hangs under its controller's aim pose
     /// (`Mount::HUNG`'s order).
@@ -1005,7 +1008,7 @@ fn place(
     // and after the opaque pieces, the backing would darken it.
     let opaque = wanted.pieces.iter().any(|piece| piece.opaque);
     if let Ok(mut backing) = backings.get_mut(panel.backing) {
-        backing.set_if_neq(if wanted.focus && !opaque {
+        backing.set_if_neq(if wanted.focus && !wanted.bare && !opaque {
             Visibility::Inherited
         } else {
             Visibility::Hidden

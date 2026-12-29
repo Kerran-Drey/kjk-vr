@@ -3169,6 +3169,7 @@ fn feed_panel(
     panel.pointer_image = Some(composite.screens.clone());
     panel.aspect = size.x as f32 / size.y.max(1) as f32;
     panel.focus = menu || flat.is_some();
+    panel.bare = flat.is_none() && !boxes.is_empty();
     panel.shown = !composite.held || flat.is_some();
     // A computer's screen stands before the player as a console, smaller
     // and leaning back (`terminal_*`), while the view stays its eyes'; its
@@ -3929,7 +3930,14 @@ fn window_mirror(
     mirroring: Res<vr::Mirroring>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<(&mut Camera, &RenderTarget), SceneCamera>,
+    mut composites: Query<&mut crate::ui_composite::UiComposite>,
 ) {
+    // The window's own HUD stays off the eye's picture.
+    for mut composite in &mut composites {
+        if composite.mirrored != mirroring.0 {
+            composite.mirrored = mirroring.0;
+        }
+    }
     let want = settings.window_mirror >= 0.5;
     if wanted.0 != want {
         wanted.0 = want;

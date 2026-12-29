@@ -166,8 +166,6 @@ struct GateResources<'w> {
     photo_mode: Option<Res<'w, crate::photo_mode::PhotoMode>>,
     temporal_cut: Option<Res<'w, crate::temporal::TemporalCut>>,
     gpu_load: Option<Res<'w, crate::gpu_load::GpuLoad>>,
-    #[cfg(feature = "vr")]
-    mirroring: Option<Res<'w, vr::Mirroring>>,
     time: Res<'w, Time<Real>>,
 }
 
@@ -181,17 +179,10 @@ fn update_gate(
     mut active: ResMut<ActiveFrameGen>,
     mut prev: ResMut<PrevGateState>,
 ) {
-    // Not while the window mirrors a headset's eye (the VR fork): it would
-    // draw the HUD over the eye's picture, and make frames nobody sees.
-    #[cfg(feature = "vr")]
-    let mirrored = res.mirroring.as_deref().is_some_and(|m| m.0);
-    #[cfg(not(feature = "vr"))]
-    let mirrored = false;
-    let enabled = !mirrored
-        && res
-            .display
-            .as_deref()
-            .is_some_and(|d| d.frame_gen.enabled());
+    let enabled = res
+        .display
+        .as_deref()
+        .is_some_and(|d| d.frame_gen.enabled());
     if enabled {
         let scene_gpu = res
             .gpu_load
