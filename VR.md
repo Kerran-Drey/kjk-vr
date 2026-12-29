@@ -156,7 +156,7 @@ To try it on one PC, start a second game flat, without the headset, and join you
 | Fire the left hand's gun | left trigger |
 | Force gesture | hold the left stick in and move the left hand |
 | Use / interact | A |
-| Choose an action on a target (open, bash, disarm…) | left grip + left stick left / right, only while the target offers more than one (else the stick walks, two-handed grip or not); A uses it |
+| Choose an action on a target (open, bash, disarm…) | right grip + right stick left / right, only while the target offers more than one (else the stick turns you); A uses it |
 | Feat Attack (e.g. Power Blast) | B |
 | Next feat attack | right grip + B |
 | Switch party leader | X (double tap) |

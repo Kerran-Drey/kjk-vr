@@ -205,6 +205,22 @@ const MARK: &str = "# Scheme 2";
 const LEADER: (&str, &str) = ("a double", "x double");
 const USE: (&str, &str) = ("x press", "a press");
 const SETS: (&str, &str) = ("y tap, right_grip+y press", "y tap");
+const CHOICE: [(Does, (&str, &str)); 2] = [
+    (
+        Does::NextAction,
+        (
+            "left_grip+left_stick_right press",
+            "right_grip+right_stick_right press",
+        ),
+    ),
+    (
+        Does::PreviousAction,
+        (
+            "left_grip+left_stick_left press",
+            "right_grip+right_stick_left press",
+        ),
+    ),
+];
 
 /// How a binding's control plays it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +311,20 @@ impl Map {
         let text =
             format!("{MARK} (without this line, the game puts its newer defaults in once)\n{text}");
         let text = renew(text, Does::Act(Action::SwitchWeapons), SETS);
+        // The target's action, unless the player has another one there.
+        let there = |binding: &Binding| {
+            binding.grip == Grip::Right
+                && matches!(
+                    binding.control,
+                    Control::RightStickLeft | Control::RightStickRight
+                )
+                && !matches!(binding.does, Does::Pad(_) | Does::PadShifted(_))
+        };
+        let text = if own.iter().any(there) {
+            text
+        } else {
+            (CHOICE.into_iter()).fold(text, |text, (does, words)| renew(text, does, words))
+        };
         let moves = [Does::Act(Action::Use), Does::Act(Action::Leader)];
         let moved = renew(text.clone(), moves[0], USE);
         let moved = renew(moved, moves[1], LEADER);
@@ -1307,6 +1337,19 @@ mod tests {
             assert_eq!(kept, ["x press", "a double", "y tap"], "{taken}");
         }
         assert_eq!(played("switch_weapons = b long\n")[2], "b long");
+        // The target's action goes to the right hand, unless changed, or
+        // something else is there.
+        let next = |text: &str| {
+            let map = Map::over_default(&Map::renewed(text).unwrap()).0;
+            map.of(Does::NextAction)
+                .map(|b| written(&b))
+                .collect::<Vec<_>>()
+        };
+        let left = "next_action = left_grip+left_stick_right press\nprevious_action = left_grip+left_stick_left press\n";
+        assert_eq!(next(left), ["right_grip+right_stick_right press"]);
+        assert_eq!(next("next_action = extra_1 press\n"), ["extra_1 press"]);
+        let taken = format!("{left}stealth = right_grip+right_stick_left press\n");
+        assert_eq!(next(&taken), ["left_grip+left_stick_right press"]);
         assert_eq!(Map::renewed(DEFAULT_SCHEME), None);
     }
 
@@ -1332,9 +1375,15 @@ mod tests {
         assert!(held_at(&frames, 0, Action::Attack));
     }
 
+    /// The target's action on the left grip and stick, as before.
+    fn left_choice() -> Scheme {
+        let text = "next_action = left_grip+left_stick_right press\nprevious_action = left_grip+left_stick_left press\n";
+        Scheme::new(Map::over_default(text).0)
+    }
+
     #[test]
     fn with_nothing_to_choose_the_left_grip_leaves_the_stick_walking() {
-        let mut scheme = Scheme::default();
+        let mut scheme = left_choice();
         let mut controls = VrControls::default();
         let mut step = |held: &[Control], choices: bool| {
             let mut values = [0.0; Control::COUNT];
@@ -1365,8 +1414,8 @@ mod tests {
     }
 
     #[test]
-    fn the_left_grip_chooses_the_targets_action_on_the_left_stick_across() {
-        let mut scheme = Scheme::default();
+    fn the_left_grip_can_choose_the_targets_action_on_the_left_stick_across() {
+        let mut scheme = left_choice();
         let mut controls = VrControls::default();
         let mut step = |held: &[Control]| {
             let mut values = [0.0; Control::COUNT];
@@ -1392,7 +1441,7 @@ mod tests {
         let out = step(&[Control::LeftStickRight]);
         assert!(!out.sticks_taken.left_across && out.cycle == 0);
         assert!(step(&[Control::A]).pressed.contains(&Action::Use));
-        // The right grip no longer cycles on the right stick: it jumps.
+        // The right grip and the right stick up: a jump.
         let out = step(&[Control::RightGrip, Control::RightStickUp]);
         assert_eq!(out.cycle, 0);
         assert!(out.held.contains(&Action::Jump));
@@ -1437,20 +1486,28 @@ mod tests {
     }
 
     #[test]
-    fn the_right_grip_and_the_right_stick_across_can_choose_the_targets_action() {
-        let text = "next_action = right_grip+right_stick_right press\nprevious_action = right_grip+right_stick_left press\n";
-        let (map, notes) = Map::over_default(text);
-        assert!(notes.is_empty(), "{notes:?}");
-        let mut scheme = Scheme::new(map);
+    fn the_right_grip_and_the_right_stick_across_choose_the_targets_action() {
+        let mut scheme = Scheme::default();
         let mut controls = VrControls::default();
-        let mut step = |held: &[Control]| {
+        let mut choices = false;
+        let mut step = |held: &[Control], choices: bool| {
             let mut values = [0.0; Control::COUNT];
             for control in held {
                 values[control.index()] = 1.0;
             }
             controls.read(values);
-            scheme.step(&controls, &context(), 0.05)
+            let context = Context {
+                choices,
+                ..context()
+            };
+            scheme.step(&controls, &context, 0.05)
         };
+        // Nothing to choose: the stick turns, the grip held or not.
+        let out = step(&[Control::RightGrip, Control::RightStickRight], choices);
+        assert!(!out.sticks_taken.right_across && out.cycle == 0);
+        step(&[], choices);
+        choices = true;
+        let mut step = |held: &[Control]| step(held, choices);
         let out = step(&[Control::RightGrip]);
         assert!(out.sticks_taken.right_across, "no turning meanwhile");
         assert!(!out.sticks_taken.left_across, "the left stick walks again");

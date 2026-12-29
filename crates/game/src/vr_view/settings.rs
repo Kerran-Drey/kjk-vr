@@ -1458,7 +1458,7 @@ const KEYS: [Key; 181] = [
     Key {
         name: "body_back",
         about: "How far behind your view the body stands (metres), so its collar and shoulders do not fill the view.",
-        default: 0.15,
+        default: 0.1,
         range: (-0.5, 0.5),
         field: |s| &mut s.body_back,
     },
