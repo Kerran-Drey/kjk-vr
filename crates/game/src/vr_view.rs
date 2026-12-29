@@ -3018,16 +3018,17 @@ fn feed_panel(
         part.inflate(BAR_MARGIN)
             .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
     });
-    // A container's box, and what pops up over it (`box_pieces`).
+    // The boxes of the popups over play: a container's, a message's
+    // (`box_pieces`).
     let boxes: Vec<Rect> = window
         .filter(|_| menu)
         .zip(ui_state.as_deref())
-        .map(|(window, ui)| ui.container_boxes(window))
+        .map(|(window, ui)| ui.popup_boxes(window))
         .unwrap_or_default()
         .into_iter()
         .map(|[left, top, right, bottom]| Rect::new(left, top, right, bottom))
         .collect();
-    // A container's box alone, the HUD and the dark round it left out; any
+    // Popups' boxes alone, the HUD and the dark round them left out; any
     // other menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
     // columns spread.
@@ -4348,7 +4349,7 @@ mod piece_tests {
     }
 
     #[test]
-    fn an_open_containers_box_shows_alone_and_no_part_of_it_twice() {
+    fn a_popups_box_shows_alone_and_no_part_of_it_twice() {
         let item_box = Rect::new(0.31, 0.23, 0.69, 0.77);
         let asked = Rect::new(0.22, 0.24, 0.58, 0.56);
         let screens = Handle::<Image>::default();

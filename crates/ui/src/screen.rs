@@ -1745,14 +1745,14 @@ impl Stack {
         Some([x + middle[0] * scale, y + middle[1] * scale])
     }
 
-    /// Where an open container's box stands, and any popup over it (its
+    /// Where the boxes of the popups over play stand (a container and its
     /// number box, a message), bottom first, as shares of a window of
-    /// `window` pixels (left, top, right, bottom). Empty while no container
-    /// is the screen right over play. The VR fork's panel shows these parts
-    /// alone.
-    pub fn container_boxes(&self, window: (f32, f32)) -> Vec<[f32; 4]> {
-        let over_play = self.entries.first();
-        if over_play.is_none_or(|entry| entry.screen.id() != ScreenId("container")) {
+    /// `window` pixels (left, top, right, bottom). Empty while a whole
+    /// screen is open, or no world is under them. The VR fork's panel shows
+    /// these parts alone.
+    pub fn popup_boxes(&self, window: (f32, f32)) -> Vec<[f32; 4]> {
+        let popups = |entry: &Entry| entry.popup && entry.gui.is_some();
+        if !self.veil_world || !self.entries.iter().all(popups) {
             return Vec::new();
         }
         let share = |at: f32, whole: f32| (at / whole.max(1.0)).clamp(0.0, 1.0);

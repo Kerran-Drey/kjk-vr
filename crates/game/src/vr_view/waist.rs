@@ -15,11 +15,11 @@ use crate::scene::to_mat4;
 
 /// How many places the belt has.
 pub(super) const PLACES: usize = 5;
-/// The belt from a little left of the front to the right hip, where either
-/// hand comes without turning the body: ways round it, from the
-/// front to the right (degrees), read at so many of them.
-const FROM_DEG: f32 = -18.0;
-const TO_DEG: f32 = 88.0;
+/// The belt across the front, as far to the left as to the right, and
+/// clear of the weapons at both hips (`draw_zones::Zone`): ways round it,
+/// from the front to the right (degrees), read at so many of them.
+const FROM_DEG: f32 = -53.0;
+const TO_DEG: f32 = 53.0;
 const READS: usize = 26;
 
 /// The way round the body from its front, to the right, a `share` along.
@@ -269,9 +269,10 @@ mod tests {
         let apart: Vec<f32> = (places.windows(2))
             .map(|pair| pair[0].translation.distance(pair[1].translation))
             .collect();
-        // Wider apart than a grenade there is wide (`belt::GRENADE_SIZE`).
-        assert!(apart.iter().all(|apart| *apart > 0.08), "{apart:?}");
-        assert!(places[0].translation.x < 0.0 && places[4].translation.x > 0.15);
+        // No nearer than a grenade there is wide (`belt::GRENADE_SIZE`).
+        assert!(apart.iter().all(|apart| *apart > 0.068), "{apart:?}");
+        let x = places.map(|place| place.translation.x);
+        assert!((x[0] + x[4]).abs() < 0.005 && x[2].abs() < 0.005, "{x:?}");
         for (n, place) in places.iter().enumerate() {
             let ahead = (place.rotation * Vec3::Y).truncate();
             let out = place.translation.truncate().normalize();
@@ -303,7 +304,7 @@ mod tests {
     #[test]
     fn a_place_is_seen_past_the_chest() {
         let (flat, broad) = (waist(0.0), waist(0.16));
-        let ahead = |waist: &Waist, back| waist.places(back, [0.0; 2])[1].translation.y;
+        let ahead = |waist: &Waist, back| waist.places(back, [0.0; 2])[2].translation.y;
         assert!(ahead(&broad, 0.05) > ahead(&flat, 0.05) + 0.05);
         // The body well behind the eyes: nothing in the way.
         assert!((ahead(&broad, 0.2) - ahead(&flat, 0.2)).abs() < 1e-5);

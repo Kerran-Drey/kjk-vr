@@ -65,7 +65,7 @@ const HAND_ICON_M: f32 = 0.08;
 /// palm does not cut it.
 const IN_HAND_M: f32 = 0.015;
 /// A grenade's size on the belt, times its own (10 cm), and under the hand.
-const GRENADE_SIZE: [f32; 2] = [0.75, 0.88];
+const GRENADE_SIZE: [f32; 2] = [0.68, 0.88];
 /// A name's line (metres), and how long it stays over what was taken.
 pub(super) const LINE_M: f32 = 0.013;
 const NAMED_S: f32 = 2.0;

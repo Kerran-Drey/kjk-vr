@@ -104,12 +104,12 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 - **Utility belt** (first person, JA rules or Advanced Combat rules; on by default): grenades, medpacs and stims in the action bar's slots 6 to 10 hang on your character's belt. Put them there on the action bar page (abilities page → Action bar), in the row **Utility belt**. Each slot holds a kind of item, as in regular kjk.
   - You can use your right hand or your left hand, one hand at a time. Put your hand on an item (the controller vibrates, and its name shows). Hold the grip of that hand and pull the item away. A click tells you that it is in your hand.
   - The hand can hold a weapon. The weapon goes away while the item is in that hand. It comes back when you use the item or put it back on the belt. A lightsaber that was on comes back on. While you hold a grenade, the weapon in your other hand is away too. (For medpacs and stims, **Grip draw** and **Separate weapons** must be on. If not, your hand must be empty.)
-  - The items hang from the front of the belt to your right side.
+  - The items hang across the front of the belt: slot 8 in the middle, slots 6 and 7 to its left, slots 9 and 10 to its right.
   - **Grenades:** hold the trigger of the same hand until the controller vibrates strongly (a third of a second). The grenade is now armed and stays armed, also when you release the trigger. To throw it, swing your arm and release the trigger during the swing, or release the grip. The speed and the direction of your swing set the throw. If you release the grip without a swing, the armed grenade falls to the floor. Put the grenade back on the belt to disarm it.
   - **Medpacs and stims** show their own picture. With one in your hand, move your hand very fast to your body to use it. A red flash and two vibrations tell you that you cannot use it now (for example, a stim is already active).
   - **Change the item:** put your hand on it and press the trigger of that hand. Each press shows the next item of that kind. A light vibration tells you that you have only one kind.
   - **Put it back:** press the grip at the belt.
-  - The weapon zone on the right hip is near these items. The nearer of the two counts.
+  - The weapon zones at the hips start beside the outer items. The nearer of the two counts.
   - Cannot see the items when you look down? Increase **Belt away** (VR: Forearm HUD).
 - **Arm shields** (on by default): start an energy shield at the arm that wears it.
   - The icon of the shield is in a hologram circle on the arm that wears it, at the lower end of the biceps, just before the elbow, on the side of your body. To see the icon, move your other hand to it: it shows only when that hand is very near. An arm without an energy shield shows nothing.
