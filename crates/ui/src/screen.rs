@@ -876,6 +876,29 @@ fn popup(gui: &Gui) -> bool {
 /// drawn up and to the left of the window's middle.
 const FRAMED: &[&str] = &["pazaakwager"];
 
+/// The edges of the box of a popup's layout (left, top, right, bottom, in
+/// the layout's pixels): its root, or what its controls cover where the root
+/// is the whole frame round it (`framed`: `FRAMED`).
+fn box_of(gui: &Gui, framed: bool) -> [i32; 4] {
+    let root = gui.extent;
+    let edges = |rect: Rect, by: (i32, i32)| {
+        let (left, top) = (rect.left + by.0, rect.top + by.1);
+        [left, top, left + rect.width, top + rect.height]
+    };
+    (gui.controls.iter())
+        .filter(|_| framed)
+        .map(|control| edges(control.extent, (root.left, root.top)))
+        .reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
+        .unwrap_or_else(|| edges(root, (0, 0)))
+}
+
 /// Whether the layout `gui`, named `name`, is placed as a popup: by its
 /// shape (`popup`), or by its name (`FRAMED`).
 fn popup_named(gui: &Gui, name: &str) -> bool {
@@ -1720,6 +1743,35 @@ impl Stack {
             (gui.extent.top + extent.top) as f32 + extent.height as f32 / 2.0,
         ];
         Some([x + middle[0] * scale, y + middle[1] * scale])
+    }
+
+    /// Where an open container's box stands, and any popup over it (its
+    /// number box, a message), bottom first, as shares of a window of
+    /// `window` pixels (left, top, right, bottom). Empty while no container
+    /// is the screen right over play. The VR fork's panel shows these parts
+    /// alone.
+    pub fn container_boxes(&self, window: (f32, f32)) -> Vec<[f32; 4]> {
+        let over_play = self.entries.first();
+        if over_play.is_none_or(|entry| entry.screen.id() != ScreenId("container")) {
+            return Vec::new();
+        }
+        let share = |at: f32, whole: f32| (at / whole.max(1.0)).clamp(0.0, 1.0);
+        (self.entries.iter())
+            .filter_map(|entry| {
+                let gui = entry.shown()?;
+                let (width, height) = entry.frame(gui);
+                let (scale, [x, y]) = entry.placed(window, (width as f32, height as f32));
+                let [left, top, right, bottom] =
+                    box_of(gui, FRAMED.contains(&entry.screen.layout()))
+                        .map(|at| at as f32 * scale);
+                Some([
+                    share(x + left, window.0),
+                    share(y + top, window.1),
+                    share(x + right, window.0),
+                    share(y + bottom, window.1),
+                ])
+            })
+            .collect()
     }
 
     /// The pad's hints for the top screen as its bar shows them.

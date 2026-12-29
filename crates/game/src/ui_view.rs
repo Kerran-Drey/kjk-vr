@@ -290,6 +290,13 @@ impl Ui {
         over.transition_rect(&mut frame, window)
     }
 
+    /// Where an open container's box and the popups over it stand in a
+    /// window of `window` pixels (the VR fork's panel:
+    /// `ui::screen::Stack::container_boxes`).
+    pub fn container_boxes(&self, window: (f32, f32)) -> Vec<[f32; 4]> {
+        self.stack.container_boxes(window)
+    }
+
     /// Where KOTOR's HUD draws its parts in a window of `window` pixels (the
     /// VR fork's wrists: `ui::hud_layer::Hud::parts`).
     pub fn hud_parts(

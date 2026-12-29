@@ -2470,6 +2470,16 @@ fn without_all(whole: Rect, holes: &[Rect]) -> Vec<Rect> {
     })
 }
 
+/// `boxes` (shares of the view) of the screens' image `screens`, each where
+/// it stands on the panel, and nothing twice where they overlap (what is
+/// drawn there would darken the world twice).
+fn box_pieces(screens: &Handle<Image>, boxes: &[Rect]) -> Vec<vr::Piece> {
+    (boxes.iter().enumerate())
+        .flat_map(|(at, part)| without_all(*part, &boxes[..at]))
+        .map(|part| vr::Piece::part(screens.clone(), part, Vec2::ZERO))
+        .collect()
+}
+
 /// How long a HUD part shown a while takes to fade in or out (seconds).
 const FADE_S: f32 = 0.3;
 
@@ -3008,7 +3018,17 @@ fn feed_panel(
         part.inflate(BAR_MARGIN)
             .intersect(Rect::new(0.0, 0.0, 1.0, 1.0))
     });
-    // A menu whole; the power wheel whole but for the quick menu's
+    // A container's box, and what pops up over it (`box_pieces`).
+    let boxes: Vec<Rect> = window
+        .filter(|_| menu)
+        .zip(ui_state.as_deref())
+        .map(|(window, ui)| ui.container_boxes(window))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|[left, top, right, bottom]| Rect::new(left, top, right, bottom))
+        .collect();
+    // A container's box alone, the HUD and the dark round it left out; any
+    // other menu whole; the power wheel whole but for the quick menu's
     // buttons; a conversation's two boxes of words; in play the HUD's
     // columns spread.
     let flat = theatre.on.then(|| theatre.image.clone()).flatten();
@@ -3020,6 +3040,8 @@ fn feed_panel(
         })
         .chain(images.iter().cloned().map(vr::Piece::whole))
         .collect()
+    } else if !boxes.is_empty() {
+        box_pieces(&composite.screens, &boxes)
     } else if menu {
         images.iter().cloned().map(vr::Piece::whole).collect()
     } else if wheeling {
@@ -4315,6 +4337,22 @@ mod piece_tests {
         // In play nothing plays the pad (the menu button's tap is the
         // scheme's).
         assert!(layered(false).0.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn an_open_containers_box_shows_alone_and_no_part_of_it_twice() {
+        let item_box = Rect::new(0.31, 0.23, 0.69, 0.77);
+        let asked = Rect::new(0.22, 0.24, 0.58, 0.56);
+        let screens = Handle::<Image>::default();
+        let pieces = box_pieces(&screens, &[item_box]);
+        assert_eq!(pieces, [vr::Piece::part(screens.clone(), item_box, Vec2::ZERO)]);
+        // The number box over it: only what stands out is added.
+        let pieces = box_pieces(&screens, &[item_box, asked]);
+        let area = |rect: Rect| rect.width() * rect.height();
+        let shown: f32 = pieces.iter().map(|piece| area(piece.uv)).sum();
+        let both = area(item_box) + area(asked) - area(item_box.intersect(asked));
+        assert!((shown - both).abs() < 1e-5, "{shown} {both}");
+        assert!(box_pieces(&screens, &[]).is_empty());
     }
 
     #[test]

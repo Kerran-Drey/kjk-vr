@@ -280,6 +280,14 @@ fn draw(
     };
     let device = ctx.render_device().clone();
     let mut drawn = false;
+    let size = camera.physical_target_size.unwrap_or(UVec2::ZERO);
+    let fit = eye.and_then(|eye| fitted(eye.size, size));
+    let mut out = out;
+    if ready.is_some() && fit.is_some() {
+        // Black at the sides, whatever the window's camera left there: the
+        // view clears the window for its first camera only.
+        out.ops.load = LoadOp::Clear(LinearRgba::BLACK.into());
+    }
     {
         let mut pass = ctx
             .command_encoder()
@@ -291,10 +299,7 @@ fn draw(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-        let size = camera.physical_target_size.unwrap_or(UVec2::ZERO);
-        if let (Some(eye), Some((pipeline, render)), Some((corner, fit))) =
-            (eye, ready, eye.and_then(|eye| fitted(eye.size, size)))
-        {
+        if let (Some(eye), Some((pipeline, render)), Some((corner, fit))) = (eye, ready, fit) {
             let bind_group = device.create_bind_group(
                 "vr_mirror",
                 &cache.get_bind_group_layout(&pipeline.layout),
