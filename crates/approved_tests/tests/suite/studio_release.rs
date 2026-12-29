@@ -366,8 +366,8 @@ fn release_and_nexus_workflows_enforce_studio_packaging_invariants() {
     assert_clears_packages_after_upload("package", package_job);
 
     for expected in [
-        // A tag builds Studio, and a run by hand only when somebody asks.
-        "if: github.event_name != 'workflow_dispatch' || inputs.studio",
+        // The VR fork builds Studio only by hand, when somebody asks.
+        "if: github.event_name == 'workflow_dispatch' && inputs.studio",
         "cargo xtask dist --studio",
         "shared-key: studio-dist-fat-v3",
         "workspaces: \". -> target/studio\"",

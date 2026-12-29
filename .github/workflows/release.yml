@@ -13,8 +13,8 @@
 # owner's call; the player's readme says how to open the app).
 #
 # kjk Studio has a package of its own for each OS (`kjk-studio-…`, the
-# `studio` job). A `v*` tag builds it and puts it on the draft beside the
-# player's package. A run by hand builds it when `studio` is ticked. The
+# `studio` job). The VR fork (kjk VR) does not release it: a tag builds the
+# player's package only. A run by hand builds it when `studio` is ticked. The
 # player's package never has Studio in it.
 name: release
 
@@ -242,10 +242,9 @@ jobs:
   # unchanged and neither build waits for the other.
   studio:
     name: Studio package (${{ matrix.name }})
-    # A tag builds it, and so does main when the dependencies change, because
-    # a tag can only read the caches that main saved. A run by hand builds it
-    # when `studio` is ticked.
-    if: github.event_name != 'workflow_dispatch' || inputs.studio
+    # The VR fork (kjk VR) does not release kjk Studio: only a run by hand
+    # with `studio` ticked builds it (upstream: every tag, and main).
+    if: github.event_name == 'workflow_dispatch' && inputs.studio
     runs-on: ${{ matrix.runner }}
     # The attestation's signing identity and its store.
     permissions:

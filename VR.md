@@ -120,7 +120,7 @@ With **Combat Mode** set to Classic KOTOR, you fight with KOTOR's own rules (rou
 - **Conversation box:** with scenes around you, dialogue shows in a box you can place, turn and make see-through.
 
 ### Settings
-Everything VR-specific (about 150 settings) can be set in the game:
+Everything VR-specific (about 175 settings) can be set in the game:
 - **Options → Gameplay → Virtual Reality**, from the main menu and in play;
 - or by editing `vr.ini`. The game picks up changes while running.
 
